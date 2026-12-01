@@ -299,7 +299,7 @@ fn the_locale_verdicts_of_s1_to_s5_are_unchanged() {
     for call in [
         "sprintf('%f', 1.5)", "localeconv()", "strcoll($s, $s)", "basename($s)",
         "ctype_alpha('a')", "strftime('%A')", "sort($a, SORT_LOCALE_STRING)",
-        "preg_match('/\\w/', $s)", "pathinfo($s)", "substr_compare($s, $s, 0, 1, true)",
+        "preg_match('/\\w/', $s)", "pathinfo($s)", "strnatcmp('a', 'b')",
     ] {
         let s = row("string $s, array $a", &format!("return {call};"));
         assert!(s.labels.iter().any(|l| l == LOCALE_READ), "{call}: {s:?}");

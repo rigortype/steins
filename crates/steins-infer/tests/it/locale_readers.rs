@@ -1,6 +1,6 @@
 //! The locale readers beyond printf in the effect lane (ADR-0101 §3.9, issue #1000, S4): the
 //! `ctype_*` predicates, the byte and path readers, `strftime`, the sort family under the flags
-//! that read, `substr_compare` under case-insensitivity, `number_format` certified with no read
+//! that read, `substr_compare`'s case switch, `number_format` certified with no read
 //! and `setlocale($c, '0')` narrowed to the read.
 //!
 //! A name whose read is unconditional for the call as written is a label. A name whose read
@@ -260,20 +260,14 @@ fn a_sort_reads_the_locale_only_under_a_flag_that_does() {
     }
 }
 
-/// `ksort` and `krsort` compare string keys case-insensitively through `tolower`, a C-library
-/// call (`php_array_key_compare_string_case_unstable_i` uses `zend_binary_strcasecmp_l`), where
-/// the data sorts use the engine's ASCII folding from 8.2 and `tolower` before: only the key
-/// sorts read under `SORT_STRING | SORT_FLAG_CASE`, and a data sort is undecided there, since a
-/// per-file summary cannot know the project's PHP floor.
+/// Under `SORT_STRING | SORT_FLAG_CASE` a sort folds case through `tolower`, a C-library call,
+/// only on an older engine: the data sorts use the engine's ASCII folding from 8.2, and the key
+/// sorts from 8.4.28 and 8.5.13, where GH-24552 moved
+/// `php_array_key_compare_string_case_unstable_i` off `zend_binary_strcasecmp_l`. Every sort is
+/// undecided there, since a per-file summary cannot know the project's PHP version.
 #[test]
-fn the_key_sorts_read_under_a_case_folding_string_flag() {
-    for name in ["ksort", "krsort"] {
-        let call = format!("{name}($a, SORT_STRING | SORT_FLAG_CASE)");
-        let s = row("array $a", &format!("{call};"));
-        assert_eq!(s.labels, [READ, "mutate.local"], "{call}: {s:?}");
-        assert!(!s.gaps.contains(&DEPENDS), "{call}: {s:?}");
-    }
-    for name in ["sort", "rsort", "asort", "arsort"] {
+fn a_case_folding_string_sort_is_undecided() {
+    for name in ["sort", "rsort", "asort", "arsort", "ksort", "krsort"] {
         let call = format!("{name}($a, SORT_STRING | SORT_FLAG_CASE)");
         let s = row("array $a", &format!("{call};"));
         assert_eq!(s.labels, ["mutate.local"], "{call}: {s:?}");
@@ -299,7 +293,9 @@ fn a_sort_flag_the_site_cannot_read_is_a_gap_and_not_a_label() {
     }
 }
 
-/// `substr_compare` folds case through `tolower` only when its fifth argument is true.
+/// `substr_compare` compares bytes when its fifth argument is false or omitted. When it is true
+/// it folds case through `tolower` only below 8.4.28 and 8.5.13 (GH-24552), so even a literal
+/// `true` is undecided.
 #[test]
 fn substr_compare_reads_the_locale_only_when_case_insensitive() {
     for call in [
@@ -315,10 +311,6 @@ fn substr_compare_reads_the_locale_only_when_case_insensitive() {
         "substr_compare($s, 'ab', 0, 2, true)",
         "substr_compare($s, 'ab', 0, null, true)",
         "substr_compare($s, 'ab', 0, null, TRUE)",
-    ] {
-        proves("string $s", call, &[READ]);
-    }
-    for call in [
         "substr_compare($s, 'ab', 0, 2, $ci)",
         "substr_compare($s, 'ab', 0, 2, 1)",
         "substr_compare($s, 'ab', 0, 2, !false)",

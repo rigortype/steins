@@ -233,8 +233,10 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
         "basename" => Some(LOCALE_READ),
         // The readers whose read the call decides (`setting_read_gate`): the row is the upper
         // bound, and the call site proves it, drops it or gaps it. A mode argument selects it
-        // (the sorts under `SORT_LOCALE_STRING` and `SORT_NATURAL`, `substr_compare` when
-        // case-insensitive, `pathinfo` unless only the directory name is asked for), or the
+        // (the sorts under `SORT_LOCALE_STRING` and `SORT_NATURAL`, `pathinfo` unless only the
+        // directory name is asked for; `substr_compare` when case-insensitive, and a sort under
+        // `SORT_STRING | SORT_FLAG_CASE`, read only on an engine older than GH-24552 and stay
+        // undecided), or the
         // content the call hands the routine does: `ctype_*` classify a non-empty string or a
         // small `int` and return `false` for every other type before a table, `strnatcmp` and
         // `strnatcasecmp` return on an empty operand, `escapeshellarg` walks `php_mblen` over

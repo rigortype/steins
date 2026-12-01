@@ -14,7 +14,7 @@ use steins_catalog::format_reads_locale;
 pub(super) fn oracle_unavailable(reason: &str) {
     assert!(
         std::env::var_os("CI").is_none(),
-        "the locale oracle cannot run on CI: {reason}; the test job installs php and generates de_DE.UTF-8"
+        "the oracle cannot run on CI: {reason}; the test job installs php, generates de_DE.UTF-8 and installs tzdata-legacy"
     );
     eprintln!("SKIP: {reason}; oracle comparison not run");
 }

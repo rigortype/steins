@@ -18,7 +18,10 @@
 //!
 //! The rows also pin why the design's lexical blacklist is unsound: `'2020-01-01 est'`, `'… a'`,
 //! `'… Japan'`, `'…-05'` and `'… +1'` name zones the blacklist would have proven reads of. Like
-//! the other oracles, the test skips loudly without `php` unless `CI` is set.
+//! the other oracles, the test skips loudly without `php`, or without the zone `Japan` in the
+//! engine's database, unless `CI` is set. `Japan` is a backward-compatible link: an engine built
+//! on the system's zone database (Debian's and Ubuntu's, which setup-php installs) has it only
+//! with `tzdata-legacy`, which the CI test job installs.
 
 use std::process::{Command, Stdio};
 
@@ -374,16 +377,27 @@ const ROWS: &[Row] = &[
     ),
 ];
 
-/// The bare ini the table runs under.
-const BASE: [&str; 3] = ["error_reporting=0", "display_errors=0", "date.timezone=UTC"];
+/// The bare ini the table runs under: only a fatal error is reported, and on stderr, so a probe
+/// that dies says why and stdout stays the verdicts.
+const BASE: [&str; 3] = ["error_reporting=E_ERROR", "display_errors=stderr", "date.timezone=UTC"];
 
 fn run(script: &str) -> String {
     let mut cmd = Command::new("php");
     for entry in BASE {
         cmd.args(["-d", entry]);
     }
-    let out = cmd.args(["-r", script]).stdout(Stdio::piped()).output().expect("run php");
-    assert!(out.status.success(), "php failed on {script}");
+    let out = cmd
+        .args(["-r", script])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run php");
+    assert!(
+        out.status.success(),
+        "php failed ({}) on {script}\nstderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -399,6 +413,12 @@ fn script(body: &str) -> String {
 fn php_ready() -> bool {
     if Command::new("php").arg("--version").output().is_err() {
         oracle_unavailable("php is not on PATH");
+        return false;
+    }
+    let probe = "try { new DateTimeZone('Japan'); echo 'zone'; } catch (Exception $e) {}";
+    let out = Command::new("php").args(["-r", probe]).output().expect("run php");
+    if out.stdout != b"zone" {
+        oracle_unavailable("the engine's zone database has no `Japan` (install tzdata-legacy)");
         return false;
     }
     true
