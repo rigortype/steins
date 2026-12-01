@@ -165,6 +165,17 @@ jobs:
           php -r 'if (setlocale(LC_ALL, "de_DE.UTF-8") === false) { fwrite(STDERR, "de_DE.UTF-8 is not selectable\n"); exit(1); } echo setlocale(LC_ALL, "0"), "\n";'
           php -r 'foreach (["de_DE.ISO8859-1", "de_DE.ISO-8859-1", "de_DE.iso88591"] as $l) { if (setlocale(LC_ALL, $l) !== false) { echo setlocale(LC_ALL, "0"), "\n"; exit(0); } } fwrite(STDERR, "no de_DE Latin-1 locale is selectable\n"); exit(1);'
 
+      # `setting_datetime_oracle` parses `'2020-01-01 Japan'`, a backward-compatible
+      # zone link. setup-php's Linux engine reads the system zone database, and from
+      # Ubuntu 26.04 the image ships the links only in `tzdata-legacy`. macOS's
+      # engine bundles its own database.
+      - name: Provide the backward-compatible zone names
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get install -y --no-install-recommends tzdata-legacy
+          fi
+          php -r 'new DateTimeZone("Japan"); echo "Japan resolves\n";'
+
       - name: Install Rust toolchain (MSRV)
         uses: dtolnay/rust-toolchain@master
         with:
