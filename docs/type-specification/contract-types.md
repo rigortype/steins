@@ -57,7 +57,12 @@ rules instead of a keyword zoo:
   widening is monotone): `int<6, max>` violates `float<0, 1>`. Against a float
   fact it is `Maybe` — `float` holds `NAN`. `subsumes` between two intervals is
   `Yes` on containment, `No` when they share no float, and `Maybe` on a partial
-  overlap.
+  overlap. An interval **accepts** an int but is never its **supertype**
+  (PHPStan's `isSuperTypeOf` is `No` for any int): `subsumes` of an int arm by
+  an interval keeps an acceptance `No` and turns an acceptance `Yes` the
+  intervals alone carry into `Maybe`, so `exclude-from<int<0, 5>, float<0, 10>>`
+  keeps `int<0, 5>` instead of reaching `never`. Plain `float` still subsumes
+  `int`.
 - The **refined-string grid** (issue #240) → `StrWith`: a core rung ∈ {—,
   `non-empty-`, `non-falsy-`, `numeric-`, `non-falsy-numeric-`} followed by a
   casing rung ∈ {—, `lowercase-`, `uppercase-`, `uncased-`}, suffixed `-string`.
