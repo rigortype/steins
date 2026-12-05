@@ -109,8 +109,8 @@
 //!   the `p` parameter kind), the stream reads that take a length (`fread` and
 //!   `fgets` raise a `ValueError` for a length below one), `define` (a class
 //!   constant name is a `ValueError`) and `constant` (an undefined one is an
-//!   `Error`). PHP 8.6.0 moved the stat questions (`file_exists`, `is_dir`,
-//!   `filesize`…) and `getenv` onto the same path parameter, where 8.5 answered
+//!   `Error`). PHP 8.6.0 moved ten stat questions (`file_exists`, `is_dir`,
+//!   `filesize`…; [`refuses_nul_byte`] lists them) and `getenv` onto the same path parameter, where 8.5 answered
 //!   `false` for a NUL byte, so they left the table and carry the path row. The
 //!   stream operations on a handle (`fwrite`, `fseek`, `rewind`…) are on it: a
 //!   closed handle is the `TypeError` that argument checking sets aside;
@@ -262,7 +262,7 @@ const NUL_BYTE_VALUE_ERROR: &[&str] = &[
 /// (`date_create`, `date_create_immutable`) and an uninitialised
 /// `SimpleXMLElement` subclass cast to `bool` (`boolval`). `array_filter`'s row
 /// is that `Error` only without a `$mode` ([`throws_at_arity`]): PHP 8.6 raises a
-/// `ValueError` for a literal one. In byte order.
+/// `ValueError` for a mode outside its constants. In byte order.
 const REFERENCE_VALUE_ERROR: &[&str] = &[
     "array_filter",
     "array_keys",
