@@ -929,12 +929,20 @@ on 8.5.11 stay what they were.
 1. **The throwless table is re-audited, not carried.** `audit_throwless.py` reads the new tag
    and a `Z_PARAM_PATH*` parse as the `ValueError` a NUL byte raises, and the value and
    uninitialised-object fuzzes were repeated on 8.6.0. What 8.6 added is a row: `pathinfo`'s
-   `$flags` and `array_filter`'s `$mode` raise a `ValueError` (the call without that argument
-   raises what it did, `throws_at_arity`), and the stat family and `getenv` moved onto the path
-   parser, so a NUL byte is a `ValueError` where 8.5 answered `false`; those names left the
-   table for a row. The table has no version axis, so a row 8.6 added holds for an older
-   target as well; that is the conservative side (a gap or a declared throw, never a missed
-   one).
+   `$flags` and `array_filter`'s `$mode` raise a `ValueError` for a value outside their
+   constants (the call without that argument raises what it did, `throws_at_arity`), and
+   `file_exists`, `filemtime`, `filesize`, `getenv`, `is_dir`, `is_executable`, `is_file`,
+   `is_link`, `is_readable` and `is_writable` moved onto the path parser, so a NUL byte is a
+   `ValueError` where 8.5 answered `false`; those ten names left the table for a row. The rest
+   of the stat family (`fileatime`, `stat`, `is_writeable`, ...) was never on it and stays a
+   `NoThrowRow` gap. The table has no version axis, so a row 8.6 added holds for an older
+   target as well. `ValueError` is unchecked (ADR-0007), so no throw finding moves; the reader
+   that does move is `statement.no-effect`, which needs an empty row. It reads the arity's row
+   and rules a NUL byte out at the call, so `pathinfo('/a/b.c');` and `getenv('HOME');` are
+   still reported. Left open: a call that passes a valid flag or mode
+   (`pathinfo('/a/b.c', PATHINFO_EXTENSION);`, `array_filter([1], null, ARRAY_FILTER_USE_KEY);`)
+   raises nothing on 8.6 either, but the row is per argument count, not per value, so such a
+   dead statement is now silent.
 2. **8.6's stream errors are attributed to the context, as §4.5 attributes a stream
    wrapper.** The context options `error_mode`, `error_store` and `error_handler` make a later
    `fwrite`, `fseek`, `fclose` or `stream_get_meta_data` raise a `StreamException`, raise a
@@ -943,15 +951,21 @@ on 8.5.11 stay what they were.
    siblings, which carry no throw row and so leave the registering body a gap), never from the
    handle operation alone, so the handle operations stay on the table.
 3. **A project on another minor is at skew, and that is the designed answer.** The lanes that
-   require the project's minor to equal the pin (the resource folds, parameters, producers and
-   values, the engine's fold seam, and ADR-0052 A11's is-a demotion) stand down for an 8.5
-   target or an 8.5 runtime, exactly as they stood down for 8.6 before this amendment. The
-   three witnesses of issue #1153 report again on 8.6.0, and on an 8.5 target or runtime the
-   resource and descendant-closure findings among them go quiet: the mirror of the issue, and
-   the cost of a single-minor pin. A target that declares 8.5 on an 8.6 runtime is skewed twice
-   (the runtime is outside the declared range as well), and reports nothing from those lanes or
-   the absence family; it did the same before the move. The playground's php-wasm is 8.5, so it
-   now runs at skew too.
+   require the project's minor to equal the pin stand down for an 8.5 target or an 8.5
+   runtime, exactly as they stood down for 8.6 before this amendment: the curated return facts
+   (ADR-0056 §2, so `strlen($s)` against `@return negative-int` and `md5($s)` against
+   `@return ''` are no longer `phpdoc.return-mismatch`), the resource returns, parameters,
+   producers and values behind the same gate, and ADR-0052 A11's catalog-backed is-a verdicts.
+   The three witnesses of issue #1153 report again on 8.6.0, and on an 8.5 target or runtime
+   they go quiet: the mirror of the issue, and the cost of a single-minor pin. A target that
+   declares 8.5 on an 8.6 runtime is skewed twice (the runtime is outside the declared range as
+   well), and reports nothing from those lanes or the absence family; it did the same before
+   the move. The playground's php-wasm is a 32-bit 8.5, whose width had already turned the
+   curated and resource lanes off; what the move costs it is A11.
+   The value fold is **not** among these lanes: it runs on the runtime engine whatever the skew,
+   before this move and after it, so a target on one minor folds with another minor's
+   behaviour (an 8.5 target on an 8.6 runtime folds `trim("\f")` to `''`, which 8.5 does not
+   strip). That is a gap of its own, outside this amendment.
 4. **The PECL rows left with the 8.5 engine.** The mining engine set's PECL extensions (`ast`,
    `brotli`, `gnupg`, `pcov`) are built for the 8.5 ABI only, so the 8.6 top engine has none of
    them, and their constant, parameter and declared-return rows are gone until the top engine

@@ -17,9 +17,10 @@ pub const PINNED_PHP: (u16, u16) = (8, 6);
 The generated tables are mined from php-src at the `php-8.6.0` tag
 (`8aaada3f96…`) and cross-checked against **PHP 8.6.0** (issue #1153; the pin was
 8.5 until then). A project whose minor is not the pin's runs at skew: the
-pin-gated lanes (the resource folds and producers, the engine's fold seam and
-this demotion) stand down for it rather than answer from another minor's
-tables.
+pin-gated lanes (the curated return facts, the resource returns, parameters,
+producers and values, and this demotion) stand down for it rather than answer
+from another minor's tables. The value fold is not one of them: it runs on the
+runtime engine at any skew.
 
 Only `(major, minor)` is pinned: builtin type edges are stable within a minor
 line, so the patch component is irrelevant. A catalog-backed is-a verdict used
@@ -796,7 +797,8 @@ arguments are all flat literals cannot pass such a value (`throws_of_literals`).
 The raises PHP 8.6.0 added are rows of the pin: `pathinfo`'s `$flags` and
 `array_filter`'s `$mode` raise a `ValueError` (the call without that argument
 raises what it did on 8.5, `throws_at_arity`), and the names 8.6 moved onto the
-path parser (`file_exists`, the `is_*`/`file*` stat family, `getenv`) raise one
+path parser (`file_exists`, `filemtime`, `filesize`, `getenv`, `is_dir`,
+`is_executable`, `is_file`, `is_link`, `is_readable`, `is_writable`) raise one
 for a NUL byte, so a literal call none of whose strings holds one raises nothing
 (`refuses_nul_byte`). The stream error options 8.6 added (`error_mode`,
 `error_handler`) make a stream operation raise or run user code, and that is

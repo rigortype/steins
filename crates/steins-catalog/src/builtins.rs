@@ -194,7 +194,7 @@ pub fn builtin_throws(name: &str) -> Option<&'static [&'static str]> {
         | "tempnam" | "file_put_contents" | "realpath" | "fopen" | "glob" | "chdir" | "chmod"
         | "putenv" | "flock" | "trigger_error" | "sleep" | "usleep" | "escapeshellarg"
         | "escapeshellcmd" | "clearstatcache" => Some(VALUE_ERROR),
-        // PHP 8.6.0 moved the stat family and `getenv` onto the path parameter
+        // PHP 8.6.0 moved these stat names and `getenv` onto the path parameter
         // (`Z_PARAM_PATH*`), so a NUL byte is a `ValueError` where 8.5 answered `false`
         // (witnessed on both, and by the re-pin's throwless audit and fuzz). A row is
         // the pin's: a target below it reads the wider row.
