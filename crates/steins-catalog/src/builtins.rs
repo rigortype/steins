@@ -194,6 +194,12 @@ pub fn builtin_throws(name: &str) -> Option<&'static [&'static str]> {
         | "tempnam" | "file_put_contents" | "realpath" | "fopen" | "glob" | "chdir" | "chmod"
         | "putenv" | "flock" | "trigger_error" | "sleep" | "usleep" | "escapeshellarg"
         | "escapeshellcmd" | "clearstatcache" => Some(VALUE_ERROR),
+        // PHP 8.6.0 moved the stat family and `getenv` onto the path parameter
+        // (`Z_PARAM_PATH*`), so a NUL byte is a `ValueError` where 8.5 answered `false`
+        // (witnessed on both, and by the re-pin's throwless audit and fuzz). A row is
+        // the pin's: a target below it reads the wider row.
+        "file_exists" | "filemtime" | "filesize" | "getenv" | "is_dir" | "is_executable"
+        | "is_file" | "is_link" | "is_readable" | "is_writable" => Some(VALUE_ERROR),
         // The two `*_from_format` spellings take the same `DateTimeZone` as
         // `date_create` and raise its `Error` for an uninitialised subclass
         // (witnessed on 8.5.11), beside the NUL byte of `$datetime`.
@@ -224,7 +230,15 @@ pub fn builtin_throws(name: &str) -> Option<&'static [&'static str]> {
         // other non-argument throw on the table.
         "in_array" | "array_search" | "array_keys" | "array_unique" | "sort" | "rsort" | "asort"
         | "arsort" | "array_replace_recursive" | "array_walk_recursive" | "date_create"
-        | "date_create_immutable" | "boolval" | "array_filter" => Some(ERROR),
+        | "date_create_immutable" | "boolval" => Some(ERROR),
+        // The raises PHP 8.6.0 added to a name the rows above did not cover (the re-pin's
+        // throwless audit, `throwless_audit.md`): `array_filter`'s `$mode` outside the
+        // `ARRAY_FILTER_USE_*` constants is a `ValueError` beside the `SimpleXMLElement`
+        // `Error` above, and `pathinfo`'s `$flags` outside the `PATHINFO_*` constants, or
+        // naming two of them, is a `ValueError` (`pathinfo('/a/b.c', 3)`). 8.5 accepted
+        // both; a row is the pin's, so a target below it reads the wider row.
+        "array_filter" => Some(VALUE_ERROR_AND_ERROR),
+        "pathinfo" => Some(VALUE_ERROR),
         // `array_column`'s value-dependent `TypeError` (issue #864's review): a row
         // value that is an array or an object is no usable key, so the column or
         // index it names raises "Cannot access offset of type array on array"
