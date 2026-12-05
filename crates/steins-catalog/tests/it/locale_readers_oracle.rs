@@ -547,12 +547,16 @@ fn a_zero_locale_queries_the_cell_and_writes_nothing() {
         $numeric = setlocale(LC_NUMERIC, '0');
         $time = setlocale(LC_TIME, '0');
         echo $first === 'de_DE.UTF-8' && $first === $second && $numeric === $first && $time === $first ? 'same' : 'moved', "\n";
-        echo var_export(setlocale(LC_ALL, "0\0x"), true), "\n";
+        try { echo var_export(setlocale(LC_ALL, "0\0x"), true), "\n"; }
+        catch (\ValueError $e) { echo "refused\n"; }
         echo setlocale(LC_ALL, '0'), "\n";
         setlocale(LC_ALL, 'C');
         echo setlocale(LC_ALL, '0'), "\n";
     "#;
     let Some(text) = run_php(script) else { return };
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines, ["same", "false", "de_DE.UTF-8", "C"], "{text}");
+    // PHP 8.6 refuses the NUL byte with a `ValueError`; below it the call answers `false`.
+    // Either way it is not the query, and the locale stays.
+    let refused = if lines.get(1) == Some(&"refused") { "refused" } else { "false" };
+    assert_eq!(lines, ["same", refused, "de_DE.UTF-8", "C"], "{text}");
 }
