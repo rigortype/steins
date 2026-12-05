@@ -16,8 +16,8 @@
 //! 2026-08-02): [`subsumes`], [`arm_eq`], [`dedup_arms`], [`summarize_vals`]
 //! (value-set → normal-form), [`subtract`], and [`merge_int_arms`] /
 //! [`merge_float_arms`] (interval absorption behind [`dedup_arms`], reusable by
-//! a stratified arm carrier such as steins-infer's contract lane). Deliberately no generic `union(A, B)` or
-//! `remove(T, S)` (joins stay the value domain's job, ADR-0030);
+//! a stratified arm carrier such as steins-infer's contract lane). Deliberately
+//! no generic `union(A, B)` or `remove(T, S)` (joins stay the value domain's job, ADR-0030);
 //! `merge_int_arms` answers only where the union of two arms IS a single arm,
 //! mirrored on subtraction by [`subtract_arm`]'s endpoint clip.
 //! `subtract`/`subtract_arm` consult a real is-a [`IsaOracle`]
@@ -37,8 +37,8 @@
 
 use crate::{CField, CKey, ContractTy, MixedCut, ResourceState, admits_fact, admits_val};
 use steins_domain::{
-    Base, Certainty, Fact, FloatRange, IntRange, Key, KeyClass, PhpStr, Presence, Refinement, ShapeFact,
-    StrPreds, Tail, Val, php_is_falsy,
+    Base, Certainty, Fact, FloatRange, IntRange, Key, KeyClass, PhpStr, Presence, Refinement,
+    ShapeFact, StrPreds, Tail, Val, php_is_falsy,
 };
 
 /// The set a guard's negative information removes from an arm list (ADR-0052
