@@ -154,8 +154,8 @@ pub fn php_is_falsy(v: &crate::Val) -> bool {
 /// `ConstantFloatType::castFloatToString`, the form every float in a dumped type
 /// or a diagnostic takes (`1.5`, `5.0`, `1.0E+17`, `5.0E-324`, `INF`, `-0.0`).
 ///
-/// The digits are the shortest that round-trip (Rust's `{:e}` and PHP's
-/// `zend_gcvt` agree there). The layout is `zend_gcvt`'s with 17 significant
+/// The digits are the shortest that round-trip, a tie between two such going to
+/// the even one, as `zend_dtoa` picks them. The layout is `zend_gcvt`'s with 17 significant
 /// digits: with `p` the position of the decimal point (`1.5` has `p = 1`), an
 /// exponent form is used when `p < -3` or `p > 17` — so `0.0001` and
 /// `10000000000000000.0` (1e16) stay fixed while `1.0E-5` and `1.0E+17` do not —
@@ -169,10 +169,7 @@ pub fn php_float_repr(f: f64) -> String {
         return if f > 0.0 { "INF" } else { "-INF" }.to_owned();
     }
     let sign = if f.is_sign_negative() { "-" } else { "" };
-    let sci = format!("{:e}", f.abs());
-    let (mantissa, exp) = sci.split_once('e').expect("`{:e}` always has an exponent");
-    let exp: i32 = exp.parse().expect("`{:e}` exponent is an integer");
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let (digits, exp) = php_shortest_digits(f.abs());
     // `{:e}` writes one digit before the point, so the point sits after `exp + 1`.
     let point = exp + 1;
     if !(-3..=17).contains(&point) {
@@ -191,6 +188,33 @@ pub fn php_float_repr(f: f64) -> String {
         format!("{int}.{frac}")
     };
     format!("{sign}{body}")
+}
+
+/// The significant digits and decimal exponent of a finite non-negative `f` as
+/// `zend_dtoa` mode 0 picks them: as few digits as round-trip, and of the
+/// candidates of that length the one nearest `f`, an exact tie going to the even
+/// digit. Rust's shortest `{:e}` gives the length but breaks a tie upward
+/// (`1500000000000000.25` spells `…000.3` there, `…000.2` in PHP), so the value is
+/// rounded again, correctly and half-even, to that many digits.
+fn php_shortest_digits(f: f64) -> (String, i32) {
+    let split = |sci: &str| -> (String, i32) {
+        let (mantissa, exp) = sci.split_once('e').expect("`{:e}` always has an exponent");
+        let exp = exp.parse().expect("`{:e}` exponent is an integer");
+        let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+        (digits, exp)
+    };
+    let shortest = split(&format!("{f:e}"));
+    let precision = shortest.0.len() - 1;
+    let rounded = format!("{f:.precision$e}");
+    // A nearest candidate outside `f`'s rounding interval would not read back;
+    // the shortest form then stands.
+    if rounded.parse::<f64>().ok() != Some(f) {
+        return shortest;
+    }
+    let (mut digits, exp) = split(&rounded);
+    let kept = digits.trim_end_matches('0').len().max(1);
+    digits.truncate(kept);
+    (digits, exp)
 }
 
 #[cfg(test)]
@@ -273,6 +297,8 @@ mod tests {
             (123_456_789_012_345.0, "123456789012345.0"),
             (1e16, "10000000000000000.0"),
             (1.5e16, "15000000000000000.0"),
+            (1_500_000_000_000_000.25, "1500000000000000.2"),
+            (f64::from_bits(0x42e9_4bd1_3631_6c04), "222507385850720.12"),
             (1e17, "1.0E+17"),
             (1e19, "1.0E+19"),
             (1e100, "1.0E+100"),
