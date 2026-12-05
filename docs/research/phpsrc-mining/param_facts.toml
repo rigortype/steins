@@ -35,7 +35,7 @@
 # by-ref), which is why the fold-side rule reads all three columns.
 
 [meta]
-php = "8.5.10"
+php = "8.6.0"
 os = "Darwin"
 miner = "docs/research/phpsrc-mining/mine_param_facts.php"
 generator = "cargo xtask mine-param-facts"
@@ -46,6 +46,7 @@ engines = [
   ["8.3.33", "Darwin"],
   ["8.4.25", "Darwin"],
   ["8.5.10", "Darwin"],
+  ["8.6.0", "Darwin"],
 ]
 # The UNION over `engines` above — an extension ANY build has. Read back
 # by `mine-constants` as its allowlist, so a narrower build joining the
@@ -60,9 +61,7 @@ extensions = [
   "SPL",
   "SimpleXML",
   "Zend OPcache",
-  "ast",
   "bcmath",
-  "brotli",
   "bz2",
   "calendar",
   "ctype",
@@ -77,7 +76,6 @@ extensions = [
   "gd",
   "gettext",
   "gmp",
-  "gnupg",
   "hash",
   "iconv",
   "imap",
@@ -92,7 +90,6 @@ extensions = [
   "odbc",
   "openssl",
   "pcntl",
-  "pcov",
   "pcre",
   "pdo_dblib",
   "pdo_mysql",
@@ -131,17 +128,18 @@ extensions = [
 # platforms           distinct `PHP_OS_FAMILY` values the union covers
 # refused_by_ref      names the sources disagree about, left out entirely
 # catalog_absent      names the catalog knows and NO build has
-internal_functions = 2192
-rows = 2269
-hazardous = 196
+internal_functions = 2200
+rows = 2276
+hazardous = 195
 platforms = 1
-refused_by_ref = 1
+refused_by_ref = 2
 catalog_absent = 0
 
 [refused.by_ref]
 # name = [["<php version> (<os>)", [<position>, …]], …] — every build that
 # HAS the name, in the order asked. Two spellings here are what refused it.
-"pcntl_waitid" = [["8.4.25 (Darwin)", [2]], ["8.5.10 (Darwin)", [2, 4]]]
+"pcntl_waitid" = [["8.4.25 (Darwin)", [2]], ["8.5.10 (Darwin)", [2, 4]], ["8.6.0 (Darwin)", [2, 4]]]
+"socket_addrinfo_lookup" = [["8.2.33 (Darwin)", []], ["8.3.33 (Darwin)", []], ["8.4.25 (Darwin)", []], ["8.5.10 (Darwin)", []], ["8.6.0 (Darwin)", [3]]]
 
 [fn."_"]
 by_ref = []
@@ -853,66 +851,6 @@ param_names = ["option", "value"]
 params_required = 1
 platforms = ["Darwin"]
 
-[fn."ast\\get_kind_name"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["int"]
-param_names = ["kind"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."ast\\get_metadata"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = []
-param_names = []
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."ast\\get_supported_versions"]
-by_ref = []
-callable = []
-variadic = []
-optional = [0]
-params = ["bool"]
-param_names = ["exclude_deprecated"]
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."ast\\kind_uses_flags"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["int"]
-param_names = ["kind"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."ast\\parse_code"]
-by_ref = []
-callable = []
-variadic = []
-optional = [2]
-params = ["string", "int", "string"]
-param_names = ["code", "version", "filename"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."ast\\parse_file"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["string", "int"]
-param_names = ["filename", "version"]
-params_required = 2
-platforms = ["Darwin"]
-
 [fn."atan"]
 by_ref = []
 callable = []
@@ -1173,126 +1111,6 @@ param_names = ["value"]
 params_required = 1
 platforms = ["Darwin"]
 
-[fn."brotli\\compress"]
-by_ref = []
-callable = []
-variadic = []
-optional = [1, 2, 3]
-params = ["string", "int", "int", "?string"]
-param_names = ["data", "level", "mode", "dict"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."brotli\\compress_add"]
-by_ref = []
-callable = []
-variadic = []
-optional = [2]
-params = ["Brotli\\Compress\\Context", "string", "int"]
-param_names = ["context", "data", "mode"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."brotli\\compress_init"]
-by_ref = []
-callable = []
-variadic = []
-optional = [0, 1, 2]
-params = ["int", "int", "?string"]
-param_names = ["level", "mode", "dict"]
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."brotli\\uncompress"]
-by_ref = []
-callable = []
-variadic = []
-optional = [1]
-params = ["string", "?string"]
-param_names = ["data", "dict"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."brotli\\uncompress_add"]
-by_ref = []
-callable = []
-variadic = []
-optional = [2]
-params = ["Brotli\\UnCompress\\Context", "string", "int"]
-param_names = ["context", "data", "mode"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."brotli\\uncompress_init"]
-by_ref = []
-callable = []
-variadic = []
-optional = [0]
-params = ["?string"]
-param_names = ["dict"]
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."brotli_compress"]
-by_ref = []
-callable = []
-variadic = []
-optional = [1, 2, 3]
-params = ["string", "int", "int", "?string"]
-param_names = ["data", "level", "mode", "dict"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."brotli_compress_add"]
-by_ref = []
-callable = []
-variadic = []
-optional = [2]
-params = ["Brotli\\Compress\\Context", "string", "int"]
-param_names = ["context", "data", "mode"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."brotli_compress_init"]
-by_ref = []
-callable = []
-variadic = []
-optional = [0, 1, 2]
-params = ["int", "int", "?string"]
-param_names = ["level", "mode", "dict"]
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."brotli_uncompress"]
-by_ref = []
-callable = []
-variadic = []
-optional = [1]
-params = ["string", "?string"]
-param_names = ["data", "dict"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."brotli_uncompress_add"]
-by_ref = []
-callable = []
-variadic = []
-optional = [2]
-params = ["Brotli\\UnCompress\\Context", "string", "int"]
-param_names = ["context", "data", "mode"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."brotli_uncompress_init"]
-by_ref = []
-callable = []
-variadic = []
-optional = [0]
-params = ["?string"]
-param_names = ["dict"]
-params_required = 0
-platforms = ["Darwin"]
-
 [fn."bzclose"]
 by_ref = []
 callable = []
@@ -1551,6 +1369,16 @@ optional = [1, 2]
 params = ["string", "int", "string"]
 param_names = ["string", "length", "separator"]
 params_required = 1
+platforms = ["Darwin"]
+
+[fn."clamp"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["mixed", "mixed", "mixed"]
+param_names = ["value", "min", "max"]
+params_required = 3
 platforms = ["Darwin"]
 
 [fn."class_alias"]
@@ -5493,6 +5321,26 @@ param_names = ["num", "exponent", "modulus"]
 params_required = 3
 platforms = ["Darwin"]
 
+[fn."gmp_powm_sec"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["GMP|string|int", "GMP|string|int", "GMP|string|int"]
+param_names = ["num", "exponent", "modulus"]
+params_required = 3
+platforms = ["Darwin"]
+
+[fn."gmp_prevprime"]
+by_ref = [1]
+callable = []
+variadic = []
+optional = [1]
+params = ["GMP|string|int", "mixed"]
+param_names = ["num", "definitely_prime"]
+params_required = 1
+platforms = ["Darwin"]
+
 [fn."gmp_prob_prime"]
 by_ref = []
 callable = []
@@ -5663,256 +5511,6 @@ param_names = ["format", "timestamp"]
 params_required = 1
 platforms = ["Darwin"]
 
-[fn."gnupg_adddecryptkey"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed", "mixed"]
-param_names = ["res", "kye", "passphrase"]
-params_required = 3
-platforms = ["Darwin"]
-
-[fn."gnupg_addencryptkey"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "kye"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_addsignkey"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed", "mixed"]
-param_names = ["res", "kye", "passphrase"]
-params_required = 3
-platforms = ["Darwin"]
-
-[fn."gnupg_cleardecryptkeys"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed"]
-param_names = ["res"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."gnupg_clearencryptkeys"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed"]
-param_names = ["res"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."gnupg_clearsignkeys"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed"]
-param_names = ["res"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."gnupg_decrypt"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "enctext"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_decryptverify"]
-by_ref = [2]
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed", "mixed"]
-param_names = ["res", "enctext", "plaintext"]
-params_required = 3
-platforms = ["Darwin"]
-
-[fn."gnupg_deletekey"]
-by_ref = []
-callable = []
-variadic = []
-optional = [2]
-params = ["mixed", "mixed", "mixed"]
-param_names = ["res", "kye", "allow_secret"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_encrypt"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "text"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_encryptsign"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "text"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_export"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "pattern"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_getengineinfo"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed"]
-param_names = ["res"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."gnupg_geterror"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed"]
-param_names = ["res"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."gnupg_geterrorinfo"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed"]
-param_names = ["res"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."gnupg_getprotocol"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed"]
-param_names = ["res"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."gnupg_import"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "kye"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_init"]
-by_ref = []
-callable = []
-variadic = []
-optional = [0]
-params = ["mixed"]
-param_names = ["options"]
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."gnupg_keyinfo"]
-by_ref = []
-callable = []
-variadic = []
-optional = [2]
-params = ["mixed", "mixed", "mixed"]
-param_names = ["res", "pattern", "secret_only"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_listsignatures"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "kyeid"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_setarmor"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "armor"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_seterrormode"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "errnmode"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_setsignmode"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "signmode"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_sign"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = ["mixed", "mixed"]
-param_names = ["res", "text"]
-params_required = 2
-platforms = ["Darwin"]
-
-[fn."gnupg_verify"]
-by_ref = [3]
-callable = []
-variadic = []
-optional = [3]
-params = ["mixed", "mixed", "mixed", "mixed"]
-param_names = ["res", "text", "signature", "plaintext"]
-params_required = 3
-platforms = ["Darwin"]
-
 [fn."grapheme_extract"]
 by_ref = [4]
 callable = []
@@ -5981,6 +5579,16 @@ optional = [2, 3]
 params = ["string", "string", "int", "string"]
 param_names = ["haystack", "needle", "offset", "locale"]
 params_required = 2
+platforms = ["Darwin"]
+
+[fn."grapheme_strrev"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["string"]
+params_required = 1
 platforms = ["Darwin"]
 
 [fn."grapheme_strripos"]
@@ -6758,7 +6366,7 @@ by_ref = []
 callable = []
 variadic = []
 optional = []
-params = ["int", "mixed"]
+params = ["int", "array|float"]
 param_names = ["type", "options"]
 params_required = 2
 platforms = ["Darwin"]
@@ -10813,6 +10421,26 @@ param_names = []
 params_required = 0
 platforms = ["Darwin"]
 
+[fn."locale_get_display_keyword"]
+by_ref = []
+callable = []
+variadic = []
+optional = [1]
+params = ["string", "?string"]
+param_names = ["keyword", "displayLocale"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."locale_get_display_keyword_value"]
+by_ref = []
+callable = []
+variadic = []
+optional = [2]
+params = ["string", "string", "?string"]
+param_names = ["locale", "keyword", "displayLocale"]
+params_required = 2
+platforms = ["Darwin"]
+
 [fn."locale_get_display_language"]
 by_ref = []
 callable = []
@@ -12663,6 +12291,16 @@ param_names = ["mysql", "query", "result_mode"]
 params_required = 2
 platforms = ["Darwin"]
 
+[fn."mysqli_quote_string"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["mysqli", "string"]
+param_names = ["mysql", "string"]
+params_required = 2
+platforms = ["Darwin"]
+
 [fn."mysqli_real_connect"]
 by_ref = []
 callable = []
@@ -14278,7 +13916,7 @@ by_ref = []
 callable = []
 variadic = []
 optional = [3, 4, 5, 6]
-params = ["string", "string", "string", "int", "string", "?string", "string"]
+params = ["string", "string", "string", "int", "string", "?string", "?string"]
 param_names = ["data", "cipher_algo", "passphrase", "options", "iv", "tag", "aad"]
 params_required = 3
 platforms = ["Darwin"]
@@ -14308,7 +13946,7 @@ by_ref = [5]
 callable = []
 variadic = []
 optional = [3, 4, 5, 6, 7]
-params = ["string", "string", "string", "int", "string", "mixed", "string", "int"]
+params = ["string", "string", "string", "int", "string", "mixed", "?string", "int"]
 param_names = ["data", "cipher_algo", "passphrase", "options", "iv", "tag", "aad", "tag_length"]
 params_required = 3
 platforms = ["Darwin"]
@@ -14637,9 +14275,9 @@ platforms = ["Darwin"]
 by_ref = [1]
 callable = []
 variadic = []
-optional = [3, 4]
-params = ["string", "mixed", "mixed", "string|int", "int"]
-param_names = ["data", "signature", "private_key", "algorithm", "padding"]
+optional = [3, 4, 5]
+params = ["string", "mixed", "mixed", "string|int", "int", "int"]
+param_names = ["data", "signature", "private_key", "algorithm", "padding", "salt_length"]
 params_required = 3
 platforms = ["Darwin"]
 
@@ -14687,9 +14325,9 @@ platforms = ["Darwin"]
 by_ref = []
 callable = []
 variadic = []
-optional = [3, 4]
-params = ["string", "string", "mixed", "string|int", "int"]
-param_names = ["data", "signature", "public_key", "algorithm", "padding"]
+optional = [3, 4, 5]
+params = ["string", "string", "mixed", "string|int", "int", "int"]
+param_names = ["data", "signature", "public_key", "algorithm", "padding", "salt_length"]
 params_required = 3
 platforms = ["Darwin"]
 
@@ -15048,7 +14686,7 @@ by_ref = []
 callable = []
 variadic = []
 optional = [2]
-params = ["int", "mixed", "bool"]
+params = ["int", "mixed", "?bool"]
 param_names = ["signal", "handler", "restart_syscalls"]
 params_required = 2
 platforms = ["Darwin"]
@@ -15183,66 +14821,6 @@ param_names = ["status"]
 params_required = 1
 platforms = ["Darwin"]
 
-[fn."pcov\\clear"]
-by_ref = []
-callable = []
-variadic = []
-optional = [0]
-params = ["bool"]
-param_names = ["files"]
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."pcov\\collect"]
-by_ref = []
-callable = []
-variadic = []
-optional = [0, 1]
-params = ["int", "array"]
-param_names = ["type", "filter"]
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."pcov\\memory"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = []
-param_names = []
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."pcov\\start"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = []
-param_names = []
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."pcov\\stop"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = []
-param_names = []
-params_required = 0
-platforms = ["Darwin"]
-
-[fn."pcov\\waiting"]
-by_ref = []
-callable = []
-variadic = []
-optional = []
-params = []
-param_names = []
-params_required = 0
-platforms = ["Darwin"]
-
 [fn."pdo_drivers"]
 by_ref = []
 callable = []
@@ -15328,7 +14906,7 @@ by_ref = []
 callable = []
 variadic = []
 optional = []
-params = ["Pgsql\\Connection", "string"]
+params = ["PgSql\\Connection", "string"]
 param_names = ["connection", "statement_name"]
 params_required = 2
 platforms = ["Darwin"]
@@ -18473,6 +18051,16 @@ param_names = []
 params_required = 0
 platforms = ["Darwin"]
 
+[fn."snmp_init_mib"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["?string"]
+param_names = ["mibdirs"]
+params_required = 1
+platforms = ["Darwin"]
+
 [fn."snmp_read_mib"]
 by_ref = []
 callable = []
@@ -18493,12 +18081,22 @@ param_names = ["enable"]
 params_required = 1
 platforms = ["Darwin"]
 
+[fn."snmp_set_mib_option"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["Snmp\\Mib", "bool"]
+param_names = ["option", "enable"]
+params_required = 2
+platforms = ["Darwin"]
+
 [fn."snmp_set_oid_numeric_print"]
 by_ref = []
 callable = []
 variadic = []
 optional = []
-params = ["int"]
+params = ["Snmp\\OidOutput|int"]
 param_names = ["format"]
 params_required = 1
 platforms = ["Darwin"]
@@ -18508,9 +18106,19 @@ by_ref = []
 callable = []
 variadic = []
 optional = []
-params = ["int"]
+params = ["Snmp\\OidOutput|int"]
 param_names = ["format"]
 params_required = 1
+platforms = ["Darwin"]
+
+[fn."snmp_set_output_option"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["Snmp\\Output", "bool"]
+param_names = ["option", "enable"]
+params_required = 2
 platforms = ["Darwin"]
 
 [fn."snmp_set_quick_print"]
@@ -18520,6 +18128,16 @@ variadic = []
 optional = []
 params = ["bool"]
 param_names = ["enable"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."snmp_set_string_output_format"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["Snmp\\StringOutput"]
+param_names = ["format"]
 params_required = 1
 platforms = ["Darwin"]
 
@@ -18630,16 +18248,6 @@ variadic = []
 optional = []
 params = ["AddressInfo"]
 param_names = ["address"]
-params_required = 1
-platforms = ["Darwin"]
-
-[fn."socket_addrinfo_lookup"]
-by_ref = []
-callable = []
-variadic = []
-optional = [1, 2]
-params = ["string", "?string", "array"]
-param_names = ["host", "service", "hints"]
 params_required = 1
 platforms = ["Darwin"]
 
@@ -19030,6 +18638,16 @@ variadic = []
 optional = []
 params = ["string"]
 param_names = ["string"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."sodium_bin2ip"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["bin"]
 params_required = 1
 platforms = ["Darwin"]
 
@@ -19543,6 +19161,126 @@ param_names = ["state", "message"]
 params_required = 2
 platforms = ["Darwin"]
 
+[fn."sodium_crypto_ipcrypt_decrypt"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["encrypted_ip", "key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_encrypt"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["ip", "key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_keygen"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = []
+param_names = []
+params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_nd_decrypt"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["ciphertext_hex", "key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_nd_encrypt"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["ip", "key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_nd_keygen"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = []
+param_names = []
+params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_ndx_decrypt"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["ciphertext_hex", "key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_ndx_encrypt"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["ip", "key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_ndx_keygen"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = []
+param_names = []
+params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_pfx_decrypt"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["encrypted_ip", "key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_pfx_encrypt"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["ip", "key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_ipcrypt_pfx_keygen"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = []
+param_names = []
+params_required = 0
+platforms = ["Darwin"]
+
 [fn."sodium_crypto_kdf_derive_from_key"]
 by_ref = []
 callable = []
@@ -19561,6 +19299,126 @@ optional = []
 params = []
 param_names = []
 params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_dec"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["ciphertext", "secret_key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_enc"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["public_key"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_keypair"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = []
+param_names = []
+params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_mlkem768_dec"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "string"]
+param_names = ["ciphertext", "secret_key"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_mlkem768_enc"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["public_key"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_mlkem768_keypair"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = []
+param_names = []
+params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_mlkem768_publickey"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["key_pair"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_mlkem768_secretkey"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["key_pair"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_mlkem768_seed_keypair"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["seed"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_publickey"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["key_pair"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_secretkey"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["key_pair"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_kem_seed_keypair"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["seed"]
+params_required = 1
 platforms = ["Darwin"]
 
 [fn."sodium_crypto_kx_client_session_keys"]
@@ -20033,6 +19891,166 @@ param_names = ["message", "nonce", "key"]
 params_required = 3
 platforms = ["Darwin"]
 
+[fn."sodium_crypto_xof_shake128"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["int", "string"]
+param_names = ["length", "message"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_shake128_init"]
+by_ref = []
+callable = []
+variadic = []
+optional = [0]
+params = ["?int"]
+param_names = ["domain"]
+params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_shake128_squeeze"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["SodiumCryptoXofShake128State", "int"]
+param_names = ["state", "length"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_shake128_update"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["SodiumCryptoXofShake128State", "string"]
+param_names = ["state", "message"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_shake256"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["int", "string"]
+param_names = ["length", "message"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_shake256_init"]
+by_ref = []
+callable = []
+variadic = []
+optional = [0]
+params = ["?int"]
+param_names = ["domain"]
+params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_shake256_squeeze"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["SodiumCryptoXofShake256State", "int"]
+param_names = ["state", "length"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_shake256_update"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["SodiumCryptoXofShake256State", "string"]
+param_names = ["state", "message"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_turboshake128"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["int", "string"]
+param_names = ["length", "message"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_turboshake128_init"]
+by_ref = []
+callable = []
+variadic = []
+optional = [0]
+params = ["?int"]
+param_names = ["domain"]
+params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_turboshake128_squeeze"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["SodiumCryptoXofTurboshake128State", "int"]
+param_names = ["state", "length"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_turboshake128_update"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["SodiumCryptoXofTurboshake128State", "string"]
+param_names = ["state", "message"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_turboshake256"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["int", "string"]
+param_names = ["length", "message"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_turboshake256_init"]
+by_ref = []
+callable = []
+variadic = []
+optional = [0]
+params = ["?int"]
+param_names = ["domain"]
+params_required = 0
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_turboshake256_squeeze"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["SodiumCryptoXofTurboshake256State", "int"]
+param_names = ["state", "length"]
+params_required = 2
+platforms = ["Darwin"]
+
+[fn."sodium_crypto_xof_turboshake256_update"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["SodiumCryptoXofTurboshake256State", "string"]
+param_names = ["state", "message"]
+params_required = 2
+platforms = ["Darwin"]
+
 [fn."sodium_hex2bin"]
 by_ref = []
 callable = []
@@ -20050,6 +20068,16 @@ variadic = []
 optional = []
 params = ["string"]
 param_names = ["string"]
+params_required = 1
+platforms = ["Darwin"]
+
+[fn."sodium_ip2bin"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string"]
+param_names = ["ip"]
 params_required = 1
 platforms = ["Darwin"]
 
@@ -20483,6 +20511,16 @@ param_names = ["brigade", "bucket"]
 params_required = 2
 platforms = ["Darwin"]
 
+[fn."stream_clear_errors"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = []
+param_names = []
+params_required = 0
+platforms = ["Darwin"]
+
 [fn."stream_context_create"]
 by_ref = []
 callable = []
@@ -20567,9 +20605,9 @@ platforms = ["Darwin"]
 by_ref = []
 callable = []
 variadic = []
-optional = [2, 3]
-params = ["mixed", "mixed", "?int", "int"]
-param_names = ["from", "to", "length", "offset"]
+optional = [2, 3, 4]
+params = ["mixed", "mixed", "?int", "int", "mixed"]
+param_names = ["from", "to", "length", "offset", "context"]
 params_required = 2
 platforms = ["Darwin"]
 
@@ -20677,9 +20715,9 @@ platforms = ["Darwin"]
 by_ref = []
 callable = []
 variadic = []
-optional = []
-params = ["mixed"]
-param_names = ["stream"]
+optional = [1]
+params = ["mixed", "mixed"]
+param_names = ["stream", "context"]
 params_required = 1
 platforms = ["Darwin"]
 
@@ -20691,6 +20729,16 @@ optional = []
 params = ["mixed"]
 param_names = ["stream"]
 params_required = 1
+platforms = ["Darwin"]
+
+[fn."stream_last_errors"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = []
+param_names = []
+params_required = 0
 platforms = ["Darwin"]
 
 [fn."stream_register_wrapper"]
@@ -20717,9 +20765,9 @@ platforms = ["Darwin"]
 by_ref = [0, 1, 2]
 callable = []
 variadic = []
-optional = [4]
-params = ["?array", "?array", "?array", "?int", "?int"]
-param_names = ["read", "write", "except", "seconds", "microseconds"]
+optional = [4, 5]
+params = ["?array", "?array", "?array", "?int", "?int", "mixed"]
+param_names = ["read", "write", "except", "seconds", "microseconds", "context"]
 params_required = 4
 platforms = ["Darwin"]
 
@@ -20803,6 +20851,16 @@ param_names = ["stream", "enable", "crypto_method", "session_stream"]
 params_required = 2
 platforms = ["Darwin"]
 
+[fn."stream_socket_get_crypto_status"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["mixed"]
+param_names = ["stream"]
+params_required = 1
+platforms = ["Darwin"]
+
 [fn."stream_socket_get_name"]
 by_ref = []
 callable = []
@@ -20817,9 +20875,9 @@ platforms = ["Darwin"]
 by_ref = []
 callable = []
 variadic = []
-optional = []
-params = ["int", "int", "int"]
-param_names = ["domain", "type", "protocol"]
+optional = [3]
+params = ["int", "int", "int", "mixed"]
+param_names = ["domain", "type", "protocol", "context"]
 params_required = 3
 platforms = ["Darwin"]
 
@@ -21901,6 +21959,16 @@ optional = [1]
 params = ["string", "array"]
 param_names = ["data", "options"]
 params_required = 1
+platforms = ["Darwin"]
+
+[fn."uri\\whatwg\\url_percent_encode"]
+by_ref = []
+callable = []
+variadic = []
+optional = []
+params = ["string", "Uri\\WhatWg\\UrlPercentEncodingMode"]
+param_names = ["input", "mode"]
+params_required = 2
 platforms = ["Darwin"]
 
 [fn."urldecode"]

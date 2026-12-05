@@ -302,7 +302,7 @@ pub(crate) fn has_effect_row(name: &str) -> bool {
 }
 
 /// Whether `class` (an FQN, case-insensitive) is an **engine class**: a row of the mined
-/// hierarchy, which is the pinned release's (`php-8.5.11`): a class, interface or enum its
+/// hierarchy, which is the pinned release's (`php-8.6.0`): a class, interface or enum its
 /// stubs declare, a namespaced one under its namespace (`Random\RandomException`), a global
 /// one under its bare name.
 ///

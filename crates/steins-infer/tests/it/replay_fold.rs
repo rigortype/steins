@@ -83,7 +83,7 @@ fn with_fold_strict(
 /// A 64-bit engine at the pinned minor — the "everything admitted" baseline.
 fn pinned_env_table() -> Table {
     let mut t = Table::new();
-    with_env(&mut t, "8.5.8", 8);
+    with_env(&mut t, "8.6.0", 8);
     t
 }
 
@@ -226,8 +226,8 @@ fn a_widen_answer_is_an_answer_not_a_miss() {
 #[test]
 fn env_drives_the_php_minor_and_the_boot_surface_label() {
     let mut folder = TableFolder::with_table(pinned_env_table());
-    assert_eq!(folder.php_minor(), Some((8, 5)));
-    assert_eq!(folder.boot_surface_label().as_deref(), Some("PHP 8.5.8 (2 extensions)"));
+    assert_eq!(folder.php_minor(), Some((8, 6)));
+    assert_eq!(folder.boot_surface_label().as_deref(), Some("PHP 8.6.0 (2 extensions)"));
     assert!(folder.absence_family_available(), "a clean env with no target admits the family");
     assert!(folder.pending().is_empty());
 }
@@ -279,12 +279,12 @@ fn reflect_drives_the_parameter_counts_over_the_replay_transport() {
 /// so counts are silent too.
 #[test]
 fn the_parameter_counts_are_withheld_without_a_live_engine() {
-    let engine = FakeEngine::new("8.5.8", Some(8)).with_arity("substr", "string", 3, 2);
+    let engine = FakeEngine::new("8.6.0", Some(8)).with_arity("substr", "string", 3, 2);
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(folder.builtin_param_counts("substr"), Some((3, 2)));
     // A monkey-patch extension voids the whole surface too (ADR-0049 A9): a redefined
     // builtin disowns its signature exactly as it disowns its declared type.
-    let mut engine = FakeEngine::new("8.5.8", Some(8)).with_arity("substr", "string", 3, 2);
+    let mut engine = FakeEngine::new("8.6.0", Some(8)).with_arity("substr", "string", 3, 2);
     engine.env.as_mut().expect("env").extensions.push("uopz".to_owned());
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(folder.builtin_param_counts("substr"), None);
@@ -397,15 +397,16 @@ fn a_non_pinned_minor_declines_the_curated_row_and_still_seeds_the_envelope() {
     let fact = folder.builtin_return_fact("strlen").expect("the envelope still seeds");
     assert_eq!(fact, Fact::General { base: Base::Int, nullable: false }, "envelope alone: {fact:?}");
     // The pin admits at the pinned minor, so this is a real gate, not a fact that never refines.
-    let engine = FakeEngine::new("8.5.2", Some(8)).with_function("strlen", "int");
+    let engine = FakeEngine::new("8.6.0", Some(8)).with_function("strlen", "int");
     let mut folder = EngineFolder::with_engine(engine);
     let pinned = folder.builtin_return_fact("strlen").expect("a seeded fact");
     assert!(matches!(pinned, Fact::Refined { .. }), "refined at the pin: {pinned:?}");
 }
 
-/// ADR-0056 Gate 2, machine leg (issue #64): php-wasm 0.1.0 is PHP **8.5.2** (the
-/// pinned minor) built **32-bit**. Curated rows are verified against the 64-bit
-/// engine at that minor and a narrow one can violate them (`hexdec` promoting to
+/// ADR-0056 Gate 2, machine leg (issue #64): a **32-bit** build at the pinned minor
+/// (php-wasm 0.1.0, PHP 8.5.2, was one at the 8.5 pin; the fakes here sit at the 8.6
+/// pin so the width leg stays the one under test). Curated rows are verified against
+/// the 64-bit engine at that minor and a narrow one can violate them (`hexdec` promoting to
 /// float where the row says int), so width declines the refinement while the
 /// envelope still seeds (a declared return type is platform-independent).
 ///
@@ -415,7 +416,7 @@ fn a_non_pinned_minor_declines_the_curated_row_and_still_seeds_the_envelope() {
 /// for the fold lane yet its curated row still declines here — that contrast IS the pin.
 #[test]
 fn a_32_bit_engine_at_the_pinned_minor_declines_the_curated_row_and_still_seeds() {
-    let engine = FakeEngine::new("8.5.2", Some(4)).with_function("strlen", "int");
+    let engine = FakeEngine::new("8.6.0", Some(4)).with_function("strlen", "int");
     let mut folder = EngineFolder::with_engine(engine);
     let fact = folder.builtin_return_fact("strlen").expect("the envelope still seeds");
     assert_eq!(fact, Fact::General { base: Base::Int, nullable: false }, "envelope alone: {fact:?}");
@@ -431,7 +432,7 @@ fn a_32_bit_engine_at_the_pinned_minor_declines_the_curated_row_and_still_seeds(
 #[test]
 fn the_replay_transport_folds_the_portable_subset_on_a_32_bit_table() {
     let mut t = Table::new();
-    with_env(&mut t, "8.5.2", 4); // php-wasm 0.1.0
+    with_env(&mut t, "8.6.0", 4); // a php-wasm-like 32-bit build
     with_fold(
         &mut t,
         "strtoupper",
@@ -461,7 +462,7 @@ fn the_replay_transport_folds_the_portable_subset_on_a_32_bit_table() {
 /// `3000000000` on 64-bit but the silently-saturated `2147483647` on 32-bit.
 #[test]
 fn a_width_refused_name_folds_nothing_on_a_32_bit_engine() {
-    let engine = FakeEngine::new("8.5.2", Some(4))
+    let engine = FakeEngine::new("8.6.0", Some(4))
         .with_fold("intval", FoldResult::Value(steins_sidecar::FoldValue::Int(7)));
     let mut folder = EngineFolder::with_engine(engine);
     // Innocent, in-range arguments: the refusal is per-NAME, arguments can't buy it back.
@@ -516,7 +517,7 @@ fn a_width_unverified_name_declines_on_a_32_bit_engine_and_folds_at_width_8() {
     // `Portable`, so the call reaches the engine and folds. This half asserted a
     // decline until the row was measured, and the flip is the whole user-visible
     // effect of measuring it.
-    let engine = FakeEngine::new("8.5.2", Some(4)).with_fold("explode", pieces());
+    let engine = FakeEngine::new("8.6.0", Some(4)).with_fold("explode", pieces());
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(
         folder.fold("explode", &args, false),
@@ -533,7 +534,7 @@ fn a_width_unverified_name_declines_on_a_32_bit_engine_and_folds_at_width_8() {
 
     // The same call on a proven 64-bit engine, unchanged since before the row was
     // measured — the pair together is what shows the width gate is class-blind.
-    let engine = FakeEngine::new("8.5.8", Some(8)).with_fold("explode", pieces());
+    let engine = FakeEngine::new("8.6.0", Some(8)).with_fold("explode", pieces());
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(
         folder.fold("explode", &args, false),
@@ -558,7 +559,7 @@ fn the_replay_transport_declines_an_unverified_name_on_a_32_bit_table() {
     let args = [FoldArg::Str(",".to_owned()), FoldArg::Str("a,b".to_owned())];
 
     let mut t = Table::new();
-    with_env(&mut t, "8.5.2", 4); // php-wasm 0.1.0
+    with_env(&mut t, "8.6.0", 4); // a php-wasm-like 32-bit build
     with_fold(&mut t, "explode", &args, fold_answer.clone());
     let mut folder = TableFolder::with_table(t);
     assert_eq!(
@@ -572,7 +573,7 @@ fn the_replay_transport_declines_an_unverified_name_on_a_32_bit_table() {
 
     // …and the identical table with `int_size: 8`, unchanged.
     let mut t = Table::new();
-    with_env(&mut t, "8.5.8", 8);
+    with_env(&mut t, "8.6.0", 8);
     with_fold(&mut t, "explode", &args, fold_answer);
     let mut folder = TableFolder::with_table(t);
     assert_eq!(
@@ -620,7 +621,7 @@ fn the_explode_rung_still_answers_where_the_unverified_fold_declines() {
     // visible only where the fold has nothing to say (no sidecar, a
     // non-literal argument), which the sound-subset test below pins.
     let mut t = Table::new();
-    with_env(&mut t, "8.5.2", 4);
+    with_env(&mut t, "8.6.0", 4);
     with_reflect(&mut t, "explode", fn_reflection("explode", "array"));
     with_fold(&mut t, "explode", &args, fold_answer.clone());
     assert_eq!(
@@ -631,7 +632,7 @@ fn the_explode_rung_still_answers_where_the_unverified_fold_declines() {
 
     // The same table at width 8: the fold answers instead, strictly stronger.
     let mut t = Table::new();
-    with_env(&mut t, "8.5.8", 8);
+    with_env(&mut t, "8.6.0", 8);
     with_reflect(&mut t, "explode", fn_reflection("explode", "array"));
     with_fold(&mut t, "explode", &args, fold_answer);
     assert_eq!(
@@ -647,7 +648,7 @@ fn the_explode_rung_still_answers_where_the_unverified_fold_declines() {
 /// folds nothing at all.
 #[test]
 fn a_32_bit_engine_folds_the_verified_portable_subset() {
-    let engine = FakeEngine::new("8.5.2", Some(4))
+    let engine = FakeEngine::new("8.6.0", Some(4))
         .with_fold("strtoupper", FoldResult::Value(steins_sidecar::FoldValue::Str("AB".to_owned())));
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(
@@ -677,7 +678,7 @@ fn the_issue_354_verdicts_split_the_lane_on_a_32_bit_engine() {
             (FoldKey::Int(1), FoldValue::Str("x".to_owned())),
         ]))
     }
-    let engine = FakeEngine::new("8.5.2", Some(4)).with_fold("array_fill", filled());
+    let engine = FakeEngine::new("8.6.0", Some(4)).with_fold("array_fill", filled());
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(
         folder.fold("array_fill", &[ArgValue::Int(0), ArgValue::Int(2), ArgValue::Str("x".into())], false),
@@ -689,7 +690,7 @@ fn the_issue_354_verdicts_split_the_lane_on_a_32_bit_engine() {
     assert_eq!(folder.engine_mut().dispatched, vec!["array_fill".to_owned()]);
 
     // The refusals, each handed the answer its 64-bit engine would have given.
-    let engine = FakeEngine::new("8.5.2", Some(4))
+    let engine = FakeEngine::new("8.6.0", Some(4))
         .with_fold("range", filled())
         .with_fold("preg_split", filled());
     let mut folder = EngineFolder::with_engine(engine);
@@ -724,7 +725,7 @@ fn an_out_of_range_key_buried_in_a_nested_array_declines_the_fold() {
         (ArrayKey::Int(2_147_483_648), ArgValue::Str("a".into())),
     ]);
     let outer = ArgValue::Array(vec![(ArrayKey::Auto, nested)]);
-    let engine = FakeEngine::new("8.5.2", Some(4))
+    let engine = FakeEngine::new("8.6.0", Some(4))
         .with_fold("count", FoldResult::Value(steins_sidecar::FoldValue::Int(1)));
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(folder.fold("count", std::slice::from_ref(&outer), false), None);
@@ -738,7 +739,7 @@ fn an_out_of_range_key_buried_in_a_nested_array_declines_the_fold() {
         (ArrayKey::Auto, ArgValue::Int(1)),
         (ArrayKey::Int(2_147_483_647), ArgValue::Str("a".into())),
     ]);
-    let engine = FakeEngine::new("8.5.2", Some(4))
+    let engine = FakeEngine::new("8.6.0", Some(4))
         .with_fold("count", FoldResult::Value(steins_sidecar::FoldValue::Int(1)));
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(
@@ -754,7 +755,7 @@ fn an_out_of_range_key_buried_in_a_nested_array_declines_the_fold() {
 #[test]
 fn the_range_guard_excludes_php_int_min_on_a_32_bit_machine() {
     for (arg, expected) in [(-2_147_483_648_i64, None), (-2_147_483_647_i64, Some(0_usize))] {
-        let engine = FakeEngine::new("8.5.2", Some(4))
+        let engine = FakeEngine::new("8.6.0", Some(4))
             .with_fold("strval", FoldResult::Value(steins_sidecar::FoldValue::Str("x".to_owned())));
         let mut folder = EngineFolder::with_engine(engine);
         let folded = folder.fold("strval", &[ArgValue::Int(arg)], false);
@@ -768,7 +769,7 @@ fn the_range_guard_excludes_php_int_min_on_a_32_bit_machine() {
 /// runner is unknown, not assumed; the subset is verified against a specific machine).
 #[test]
 fn an_unreported_width_declines_even_the_portable_subset() {
-    let engine = FakeEngine::new("8.5.2", None)
+    let engine = FakeEngine::new("8.6.0", None)
         .with_fold("strtoupper", FoldResult::Value(steins_sidecar::FoldValue::Str("AB".to_owned())));
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(folder.fold("strtoupper", &[ArgValue::Str("ab".into())], false), None);
@@ -779,7 +780,7 @@ fn an_unreported_width_declines_even_the_portable_subset() {
 /// flows — without this the width tests could pass for the wrong reason.
 #[test]
 fn a_64_bit_engine_folds_normally() {
-    let engine = FakeEngine::new("8.5.2", Some(8))
+    let engine = FakeEngine::new("8.6.0", Some(8))
         .with_fold("strtoupper", FoldResult::Value(steins_sidecar::FoldValue::Str("AB".to_owned())));
     let mut folder = EngineFolder::with_engine(engine);
     assert_eq!(
@@ -795,7 +796,7 @@ fn a_64_bit_engine_folds_normally() {
 /// machine every native run and corpus gate uses.
 #[test]
 fn a_64_bit_engine_is_untouched_by_the_portable_subset() {
-    let engine = FakeEngine::new("8.5.2", Some(8))
+    let engine = FakeEngine::new("8.6.0", Some(8))
         .with_fold("intval", FoldResult::Value(steins_sidecar::FoldValue::Int(3_000_000_000)))
         .with_fold("strval", FoldResult::Value(steins_sidecar::FoldValue::Str("9e18".to_owned())));
     let mut folder = EngineFolder::with_engine(engine);

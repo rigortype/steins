@@ -23,8 +23,8 @@
 
 /// The PHP minor version the builtin catalog is pinned to (`major`, `minor`):
 /// the class hierarchy (`docs/research/phpsrc-mining/hierarchy.toml`) is mined from
-/// the stubs at php-src tag **`php-8.5.11`**, so a row is a class PHP 8.5 declares when
-/// its extension is built in, and the reported hierarchy edges are those of the `8.5`
+/// the stubs at php-src tag **`php-8.6.0`**, so a row is a class PHP 8.6 declares when
+/// its extension is built in, and the reported hierarchy edges are those of the `8.6`
 /// line. Membership is the pin's, not the running engine's: `new \SNMPException` is
 /// answered by its row on a build without ext-snmp, and `new \Uri\InvalidUriException`
 /// on an 8.4 runtime, exactly as the function rows are. `steins doctor` reports the skew
@@ -35,7 +35,7 @@
 /// minor line. On a skew, the narrowing engine demotes such a verdict to
 /// `Unknown` (FP-safe). Only `(major, minor)` is pinned — builtin type edges
 /// are stable within a minor line.
-pub const PINNED_PHP: (u16, u16) = (8, 5);
+pub const PINNED_PHP: (u16, u16) = (8, 6);
 
 /// Builtin class-hierarchy table, from `docs/research/phpsrc-mining/hierarchy.toml`
 /// via `cargo xtask gen-catalog`. Consulted only by [`builtin_class_supers`].
@@ -157,6 +157,7 @@ pub use knowledge::{
     FlagGatedThrow,
     flag_gated_throw,
     knows,
+    refuses_nul_byte,
     throws_at_arity,
     throws_of,
     throws_of_literals,

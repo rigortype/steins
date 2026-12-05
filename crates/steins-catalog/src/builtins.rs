@@ -194,6 +194,12 @@ pub fn builtin_throws(name: &str) -> Option<&'static [&'static str]> {
         | "tempnam" | "file_put_contents" | "realpath" | "fopen" | "glob" | "chdir" | "chmod"
         | "putenv" | "flock" | "trigger_error" | "sleep" | "usleep" | "escapeshellarg"
         | "escapeshellcmd" | "clearstatcache" => Some(VALUE_ERROR),
+        // PHP 8.6.0 moved these stat names and `getenv` onto the path parameter
+        // (`Z_PARAM_PATH*`), so a NUL byte is a `ValueError` where 8.5 answered `false`
+        // (witnessed on both, and by the re-pin's throwless audit and fuzz). A row is
+        // the pin's: a target below it reads the wider row.
+        "file_exists" | "filemtime" | "filesize" | "getenv" | "is_dir" | "is_executable"
+        | "is_file" | "is_link" | "is_readable" | "is_writable" => Some(VALUE_ERROR),
         // The two `*_from_format` spellings take the same `DateTimeZone` as
         // `date_create` and raise its `Error` for an uninitialised subclass
         // (witnessed on 8.5.11), beside the NUL byte of `$datetime`.
@@ -224,7 +230,15 @@ pub fn builtin_throws(name: &str) -> Option<&'static [&'static str]> {
         // other non-argument throw on the table.
         "in_array" | "array_search" | "array_keys" | "array_unique" | "sort" | "rsort" | "asort"
         | "arsort" | "array_replace_recursive" | "array_walk_recursive" | "date_create"
-        | "date_create_immutable" | "boolval" | "array_filter" => Some(ERROR),
+        | "date_create_immutable" | "boolval" => Some(ERROR),
+        // The raises PHP 8.6.0 added to a name the rows above did not cover (the re-pin's
+        // throwless audit, `throwless_audit.md`): `array_filter`'s `$mode` outside the
+        // `ARRAY_FILTER_USE_*` constants is a `ValueError` beside the `SimpleXMLElement`
+        // `Error` above, and `pathinfo`'s `$flags` outside the `PATHINFO_*` constants, or
+        // naming two of them, is a `ValueError` (`pathinfo('/a/b.c', 3)`). 8.5 accepted
+        // both; a row is the pin's, so a target below it reads the wider row.
+        "array_filter" => Some(VALUE_ERROR_AND_ERROR),
+        "pathinfo" => Some(VALUE_ERROR),
         // `array_column`'s value-dependent `TypeError` (issue #864's review): a row
         // value that is an array or an object is no usable key, so the column or
         // index it names raises "Cannot access offset of type array on array"
@@ -1186,8 +1200,9 @@ mod tests {
         assert_eq!(super::declared_return("hash_init"), Some("HashContext"));
         assert_eq!(super::declared_return("collator_create"), Some("?Collator"));
         assert_eq!(super::declared_return("simplexml_load_string"), Some("SimpleXMLElement|false"));
-        // Namespaced builtin FQN: the consuming resolver must be the identity.
-        assert_eq!(super::declared_return("ast\\parse_code"), Some("ast\\Node"));
+        // A PECL extension's rows need an engine that loads it: the 8.6 engine the pin was
+        // mined with loads no `ast`, so `ast\parse_code` is no row (issue #1153).
+        assert_eq!(super::declared_return("ast\\parse_code"), None);
         assert_eq!(super::declared_return("curl_init"), Some("__benevolent<CurlHandle|false>"));
         assert_eq!(super::declared_return("STRSTR"), Some("string|false"));
         assert_eq!(super::declared_return("\\str_repeat"), Some("string"));
@@ -1199,9 +1214,11 @@ mod tests {
             assert!(!ty.is_empty(), "{name} carries an empty spelling");
         }
         let rich = t.iter().filter(|(_, ty)| !ENVELOPE_SPELLINGS.contains(ty)).count();
-        assert_eq!(t.len(), 1710, "admitted rows at this pin");
-        assert_eq!(t.len() - rich, 918, "the #73 envelope population must be preserved exactly");
-        assert_eq!(rich, 792, "the #79, ADR-0071, object-slice and class-string (#236) rich admissions");
+        // 28 fewer than at the 8.5 pin: the `ast\*` and `gnupg_*` rows, whose PECL
+        // extensions the 8.6 engine does not load (issue #1153).
+        assert_eq!(t.len(), 1682, "admitted rows at this pin");
+        assert_eq!(t.len() - rich, 906, "the #73 envelope population must be preserved exactly");
+        assert_eq!(rich, 776, "the #79, ADR-0071, object-slice and class-string (#236) rich admissions");
     }
 
     #[test]
@@ -1368,10 +1385,12 @@ mod tests {
         assert_eq!(crate::method_effect_labels("Dom\\Element", "__construct"), None);
     }
 
-    /// Issue #871: the hierarchy is the pinned release's, so a class only php-src's
-    /// development branch declares is no row, whatever its stub says.
+    /// Issue #871: the hierarchy is the pinned release's, so a row is a class the tag
+    /// declares. `php-8.5.11` declared none of the first six and `php-8.6.0` declares
+    /// them all, so the re-pin (issue #1153) made them rows; a name no stub declares
+    /// stays none.
     #[test]
-    fn a_class_the_tag_does_not_declare_is_no_row() {
+    fn a_row_is_a_class_the_tag_declares() {
         for class in [
             "Io\\Poll\\PollException",
             "\\io\\ioexception",
@@ -1380,6 +1399,9 @@ mod tests {
             "Openssl\\OpensslException",
             "SortDirection",
         ] {
+            assert!(super::builtin_class_display(class).is_some(), "{class}");
+        }
+        for class in ["Io\\Poll\\Selector", "StreamExceptionInterface"] {
             assert_eq!(super::builtin_class_display(class), None, "{class}");
             assert_eq!(super::builtin_class_supers(class), None, "{class}");
         }
@@ -1389,7 +1411,7 @@ mod tests {
         }
     }
 
-    /// Issue #871's converse: every namespaced class a PHP 8.5.11 build declares
+    /// Issue #871's converse: every namespaced class a PHP 8.6.0 build declares
     /// from php-src (`get_declared_classes()` and its siblings, each one
     /// `ReflectionClass::isInternal()` and named as listed; `ast\*` and
     /// `Brotli\*` are PECL, and `Dom\DOMException` is an alias of the global
@@ -1408,16 +1430,29 @@ mod tests {
             "Dom\\Text", "Dom\\TokenList", "Dom\\XMLDocument", "Dom\\XPath", "FFI\\CData",
             "FFI\\CType", "FFI\\Exception", "FFI\\ParserException", "FTP\\Connection",
             "Filter\\FilterException", "Filter\\FilterFailedException", "LDAP\\Connection",
+            "Io\\IoException", "Io\\Poll\\Backend", "Io\\Poll\\BackendUnavailableException",
+            "Io\\Poll\\Context", "Io\\Poll\\Event",
+            "Io\\Poll\\FailedContextInitializationException",
+            "Io\\Poll\\FailedHandleAddException", "Io\\Poll\\FailedPollOperationException",
+            "Io\\Poll\\FailedPollWaitException", "Io\\Poll\\FailedWatcherModificationException",
+            "Io\\Poll\\Handle", "Io\\Poll\\HandleAlreadyWatchedException",
+            "Io\\Poll\\InactiveWatcherException", "Io\\Poll\\InvalidHandleException",
+            "Io\\Poll\\PollException", "Io\\Poll\\Watcher",
             "LDAP\\Result", "LDAP\\ResultEntry", "Odbc\\Connection", "Odbc\\Result",
+            "Openssl\\OpensslException", "Openssl\\Psk", "Openssl\\Session",
             "Pcntl\\QosClass", "Pdo\\Dblib", "Pdo\\Mysql", "Pdo\\Odbc", "Pdo\\Pgsql",
             "Pdo\\Sqlite", "PgSql\\Connection", "PgSql\\Lob", "PgSql\\Result",
             "Random\\BrokenRandomEngineError", "Random\\CryptoSafeEngine", "Random\\Engine",
             "Random\\Engine\\Mt19937", "Random\\Engine\\PcgOneseq128XslRr64",
             "Random\\Engine\\Secure", "Random\\Engine\\Xoshiro256StarStar",
             "Random\\IntervalBoundary", "Random\\RandomError", "Random\\RandomException",
-            "Random\\Randomizer", "Soap\\Sdl", "Soap\\Url", "Uri\\InvalidUriException",
-            "Uri\\Rfc3986\\Uri", "Uri\\UriComparisonMode", "Uri\\UriError",
-            "Uri\\UriException", "Uri\\WhatWg\\InvalidUrlException", "Uri\\WhatWg\\Url",
+            "Random\\Randomizer", "Snmp\\Mib", "Snmp\\OidOutput", "Snmp\\Output",
+            "Snmp\\StringOutput", "Soap\\Sdl", "Soap\\Url", "Time\\Duration",
+            "Time\\TimeException", "Uri\\InvalidUriException", "Uri\\Rfc3986\\Uri",
+            "Uri\\Rfc3986\\UriBuilder", "Uri\\Rfc3986\\UriHostType", "Uri\\Rfc3986\\UriType",
+            "Uri\\UriComparisonMode", "Uri\\UriError", "Uri\\UriException",
+            "Uri\\WhatWg\\InvalidUrlException", "Uri\\WhatWg\\Url", "Uri\\WhatWg\\UrlBuilder",
+            "Uri\\WhatWg\\UrlHostType", "Uri\\WhatWg\\UrlPercentEncodingMode",
             "Uri\\WhatWg\\UrlValidationError", "Uri\\WhatWg\\UrlValidationErrorType",
         ];
         for class in NAMESPACED {

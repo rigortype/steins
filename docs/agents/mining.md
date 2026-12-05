@@ -34,22 +34,23 @@ artefact.
 `class_aliases_generated.rs` (a class-level `/** @alias X */` becomes `aliases = [...]` on the
 declared class's row; `Dom\DOMException` on `DOMException` is the only one at the pin, and a re-mine
 that finds another has found a second name for a class, so read it before committing).
-The pin is `php-8.5.11` (`steins_catalog::PINNED_PHP` is its minor):
+The pin is `php-8.6.0` (`steins_catalog::PINNED_PHP` is its minor):
 
 ```sh
-git -C <php-src> fetch origin tag php-8.5.11
-git -C <php-src> worktree add --detach <scratch>/php-src-8.5.11 php-8.5.11
-PHP_SRC_ROOT=<scratch>/php-src-8.5.11 python3 docs/research/phpsrc-mining/extract_hierarchy.py \
+git -C <php-src> fetch origin tag php-8.6.0
+git -C <php-src> worktree add --detach <scratch>/php-src-8.6.0 php-8.6.0
+PHP_SRC_ROOT=<scratch>/php-src-8.6.0 python3 docs/research/phpsrc-mining/extract_hierarchy.py \
   > docs/research/phpsrc-mining/hierarchy.toml
 cargo xtask gen-catalog
-git -C <php-src> worktree remove <scratch>/php-src-8.5.11
+git -C <php-src> worktree remove <scratch>/php-src-8.6.0
 ```
 
 The script refuses a checkout that is not exactly at a release tag, and writes the tag into the
-header. Reading `master` instead would list classes only php-src's development branch declares
-(`Io\Poll\PollException`, `StreamException`), and the lanes would answer for classes the pinned
-PHP does not have; that was the first mining (#871). A bump of the pin is a new tag, a re-mine and
-a `PINNED_PHP` change together.
+header. Reading `master` instead would list classes only php-src's development branch declares, and the
+lanes would answer for classes the pinned PHP does not have; that was the first mining (#871). A
+bump of the pin is a new tag, a re-mine of every table above at it, the throwless audit
+(`audit_throwless.py`, its `TAG` and `PINNED`) re-run and its new hits read, and a `PINNED_PHP`
+change, together (#1153 moved 8.5 to 8.6).
 
 Every key is the class's FQN: the script reads a `namespace` statement across lines and resolves a
 parent the way PHP does (a leading backslash is fully qualified, anything else is relative to the
@@ -60,18 +61,26 @@ the line before committing.
 Membership is the pin's, not the running engine's, as the function rows are: a class of an
 extension the build lacks (`SNMPException`, `com_exception`) is still a row. The
 `engine_hierarchy_keys` test holds each row to a live PHP's `ReflectionClass`; a row the running
-PHP lacks has to say why (its extension is not loaded, the PHP is an older minor than the pin, or
+PHP lacks has to say why (its extension is not loaded, the PHP is an older minor than the pin, the
+stub declares it under a preprocessor condition, which the script records as the row's `guard`, or
 it is a stub-only pseudo-class), and no share of unexplained absences is tolerated.
 
 ## The engine set
 
 One engine per PHP minor, low first, the top one last. On the maintainer's Mac
-they are the nix `php-with-extensions` derivations plus the Homebrew build:
+they are the nix `php-with-extensions` derivations plus the Homebrew build, run
+through a wrapper doing `exec php -n "$@"` so no `php.ini` loads an extension
+the build does not ship (`uopz` rewrites the engine the miners read):
 
 ```sh
-ls -d /nix/store/*php-with-extensions*/bin/php   # 8.2, 8.3, 8.4
-which php                                        # Homebrew, 8.5
+ls -d /nix/store/*php-with-extensions*/bin/php   # 8.2, 8.3, 8.4, 8.5
+which php                                        # Homebrew, 8.6, behind the `-n` wrapper
 ```
+
+The PECL extensions (`ast`, `brotli`, `gnupg`, `pcov`) are built for one ABI
+only, the 8.5 one on the maintainer's Mac, so an 8.6 top engine has none of
+them and their constant and function rows left the tables at the 8.6 re-mine
+(#1153). They come back the day the top engine loads them.
 
 `mine-constants` refuses two engines of the same minor outright: presence is read
 one engine per minor, and two answers for one column is not a table.
@@ -80,7 +89,7 @@ one engine per minor, and two answers for one column is not a table.
 
 The set above is **two packagers**, and that is a real cost. php-src registers
 whole blocks of constants behind the linked library's version or a configure-time
-feature, so the nix→Homebrew step between 8.4 and 8.5 carries differences that
+feature, so the nix→Homebrew step between 8.5 and 8.6 carries differences that
 have nothing to do with the minor: libxml2 2.15.3 against 2.9.13, `--with-mhash`
 on one side only, `HAVE_LDAP_SASL` on one side only, zlib compiled in against
 loaded as a shared module.
@@ -92,9 +101,9 @@ on; a departure (`until`) additionally needs the same packager on both sides.
 What this takes back is listed by name in `[declined.build_parity]` with the fact
 that differed — read it before concluding a constant arrived in a minor.
 
-The fingerprints are a mitigation and not a fix. **One packager for all four
-minors is the right answer** the day a PHP 8.5 build from the same source as the
-other three is reachable (`nix eval nixpkgs#php85.version`); re-mine then, and the
+The fingerprints are a mitigation and not a fix. **One packager for every
+minor is the right answer** the day a PHP 8.6 build from the same source as the
+others is reachable (`nix eval nixpkgs#php86.version`); re-mine then, and the
 declined boundaries above come back as real answers.
 
 ## The Linux half of `param_facts.toml`
@@ -121,7 +130,7 @@ merged deliberately:
 3. Merge it as one more source, with the local engines, and regenerate:
 
    ```sh
-   cargo xtask mine-param-facts --php <8.2> --php <8.3> --php <8.4> --php <8.5> \
+   cargo xtask mine-param-facts --php <8.2> --php <8.3> --php <8.4> --php <8.5> --php <8.6> \
      --merge /tmp/pf/param_facts.toml
    cargo xtask gen-catalog
    ```

@@ -14,8 +14,8 @@
 //                   Copyright (c) 2015 Andrew Morrison)
 //
 // phpstan-src pin: dcde2be6ca3caae0e0d4bee6bfbc9fd39ea560e7
-// cross-checked against PHP 8.5.10 via the real sidecar.
-// Every minor asked, low first: 8.2.33, 8.3.33, 8.4.25, 8.5.10.
+// cross-checked against PHP 8.6.0 via the real sidecar.
+// Every minor asked, low first: 8.2.33, 8.3.33, 8.4.25, 8.5.10, 8.6.0.
 //
 // Mining counts at the pin:
 //   12461  functionMap entries (after the delta ladder)
@@ -25,9 +25,9 @@
 //       0    shaped arrays / lists
 //     474    objects / class names / callable / resource
 //      76  rows the arm-wise engine countersign refuses
-//    2791  names the pinned engine does not know as functions
-//    1710  ADMITTED (the table below), of which
-//     792    RICHER than a single-base envelope (the #79 and ADR-0071 reach)
+//    2819  names the pinned engine does not know as functions
+//    1682  ADMITTED (the table below), of which
+//     776    RICHER than a single-base envelope (the #79 and ADR-0071 reach)
 //
 // The object half of that bucket is no longer deferred. ADR-0071 emptied the
 // shaped-array bucket by giving `array`/`list<T>`/`array<K, V>`/`array{…}` a
@@ -123,12 +123,6 @@ pub(crate) static DECLARED_RETURNS: &[(&str, &str)] = &[
     ("asinh", "float"),
     ("asort", "bool"),
     ("assert", "bool"),
-    ("ast\\get_kind_name", "string"),
-    ("ast\\get_metadata", "array<int,ast\\Metadata>"),
-    ("ast\\get_supported_versions", "array<int, int>"),
-    ("ast\\kind_uses_flags", "bool"),
-    ("ast\\parse_code", "ast\\Node"),
-    ("ast\\parse_file", "ast\\Node"),
     ("atan", "float"),
     ("atan2", "float"),
     ("atanh", "float"),
@@ -517,28 +511,6 @@ pub(crate) static DECLARED_RETURNS: &[(&str, &str)] = &[
     ("gmp_testbit", "bool"),
     ("gmp_xor", "GMP"),
     ("gmstrftime", "string|false"),
-    ("gnupg_adddecryptkey", "bool"),
-    ("gnupg_addencryptkey", "bool"),
-    ("gnupg_addsignkey", "bool"),
-    ("gnupg_cleardecryptkeys", "bool"),
-    ("gnupg_clearencryptkeys", "bool"),
-    ("gnupg_clearsignkeys", "bool"),
-    ("gnupg_decrypt", "string|false"),
-    ("gnupg_decryptverify", "array"),
-    ("gnupg_deletekey", "bool"),
-    ("gnupg_encrypt", "string|false"),
-    ("gnupg_encryptsign", "string|false"),
-    ("gnupg_export", "string|false"),
-    ("gnupg_getengineinfo", "array"),
-    ("gnupg_geterror", "string|false"),
-    ("gnupg_getprotocol", "int"),
-    ("gnupg_import", "false|array"),
-    ("gnupg_keyinfo", "false|array"),
-    ("gnupg_listsignatures", "null|array"),
-    ("gnupg_setarmor", "bool"),
-    ("gnupg_setsignmode", "bool"),
-    ("gnupg_sign", "string|false"),
-    ("gnupg_verify", "false|array"),
     ("grapheme_extract", "string|false"),
     ("grapheme_stripos", "int|false"),
     ("grapheme_stristr", "string|false"),

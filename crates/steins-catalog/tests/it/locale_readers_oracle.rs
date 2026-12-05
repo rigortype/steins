@@ -39,8 +39,9 @@ enum Expect {
     MovesOnMacos,
     /// Under none, and the catalog proves no read.
     Stable,
-    /// Under none on 8.2 and later, and the catalog leaves the read undecided: the read of an
-    /// older engine depends on a PHP floor a per-file summary cannot know.
+    /// Under none on an engine new enough (8.2, or 8.4.28 and 8.5.13 for GH-24552), and the
+    /// catalog leaves the read undecided: the read of an older engine depends on a PHP version a
+    /// per-file summary cannot know, so an older engine's probe skips.
     Undecided,
     /// The catalog proves the read by a lexical rule that is wider than any witness: the probe
     /// stood still on every locale of this machine (a caseless ASCII pattern, where a glibc
@@ -166,12 +167,13 @@ fn rows() -> Vec<Row> {
         // `toupper`, `isspace`.
         row("strnatcasecmp", r#"strnatcasecmp("\xE4", "\xC4")"#, Gate("strnatcasecmp", &[Some(Str("\u{e4}")), Some(Str("\u{c4}"))]), Moves),
         row("strnatcmp", r#"strnatcmp("\xA0", "a1")"#, Gate("strnatcmp", &[Some(Str("\u{a0}")), Some(Str("a1"))]), MovesOnMacos),
-        // `tolower`, only when case-insensitive.
+        // `tolower`, only when case-insensitive and only on an engine older than GH-24552 (8.4.28
+        // and 8.5.13 made it ASCII): the catalog cannot know the engine, so older ones skip.
         row(
             "substr_compare, case-insensitive",
-            r#"substr_compare("\xE4", "\xC4", 0, null, true)"#,
+            r#"PHP_VERSION_ID < 80428 || PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 80513 ? "skip" : substr_compare("\xE4", "\xC4", 0, null, true)"#,
             Gate("substr_compare", &[Some(GateArg::Bool(true))]),
-            Moves,
+            Undecided,
         ),
         row(
             "substr_compare, case-sensitive",
@@ -198,12 +200,13 @@ fn rows() -> Vec<Row> {
             Gate("rsort", &[Some(GateArg::Int(10))]),
             Undecided,
         ),
-        // The key sorts fold case through `tolower`.
+        // The key sorts fold case through `tolower` on an engine older than GH-24552, as
+        // `substr_compare` does.
         row(
             "krsort, SORT_STRING | SORT_FLAG_CASE",
-            r#"(function () { $a = ["\xC4" => 1, "\xE4" => 2, "b" => 3]; krsort($a, SORT_STRING | SORT_FLAG_CASE); return bin2hex(implode(",", array_keys($a))); })()"#,
+            r#"PHP_VERSION_ID < 80428 || PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 80513 ? "skip" : (function () { $a = ["\xC4" => 1, "\xE4" => 2, "b" => 3]; krsort($a, SORT_STRING | SORT_FLAG_CASE); return bin2hex(implode(",", array_keys($a))); })()"#,
             Gate("krsort", &[Some(GateArg::Int(10))]),
-            Moves,
+            Undecided,
         ),
         row(
             "ksort, SORT_STRING",
@@ -544,12 +547,16 @@ fn a_zero_locale_queries_the_cell_and_writes_nothing() {
         $numeric = setlocale(LC_NUMERIC, '0');
         $time = setlocale(LC_TIME, '0');
         echo $first === 'de_DE.UTF-8' && $first === $second && $numeric === $first && $time === $first ? 'same' : 'moved', "\n";
-        echo var_export(setlocale(LC_ALL, "0\0x"), true), "\n";
+        try { echo var_export(setlocale(LC_ALL, "0\0x"), true), "\n"; }
+        catch (\ValueError $e) { echo "refused\n"; }
         echo setlocale(LC_ALL, '0'), "\n";
         setlocale(LC_ALL, 'C');
         echo setlocale(LC_ALL, '0'), "\n";
     "#;
     let Some(text) = run_php(script) else { return };
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines, ["same", "false", "de_DE.UTF-8", "C"], "{text}");
+    // PHP 8.6 refuses the NUL byte with a `ValueError`; below it the call answers `false`.
+    // Either way it is not the query, and the locale stays.
+    let refused = if lines.get(1) == Some(&"refused") { "refused" } else { "false" };
+    assert_eq!(lines, ["same", refused, "de_DE.UTF-8", "C"], "{text}");
 }

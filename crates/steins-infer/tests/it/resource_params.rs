@@ -111,7 +111,7 @@ impl Engine {
                 optional("cwd", Some("?string")),
             ],
         );
-        Engine { params, absent: Vec::new(), version: "8.5.10".to_owned() }
+        Engine { params, absent: Vec::new(), version: "8.6.0".to_owned() }
     }
 
     /// The migrated shape: the engine declaring a type at the position is the

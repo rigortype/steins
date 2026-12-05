@@ -2,7 +2,7 @@
 """Audit `THROWLESS_NAMES` (crates/steins-catalog/src/knowledge.rs) against php-src.
 
 For each name on the table, at the php-src release the catalog is pinned to
-(`php-8.5.11`, the tag `hierarchy.toml` is mined from; the script exports that
+(`php-8.6.0`, the tag `hierarchy.toml` is mined from; the script exports that
 tag's tree from the checkout's object store, so a dirty or moved working tree
 cannot change the answer):
 
@@ -61,8 +61,8 @@ import sys
 import tarfile
 import tempfile
 
-TAG = "php-8.5.11"
-PINNED = "678778973bb4d4185c06ef1320de50f1a975d3c8"
+TAG = "php-8.6.0"
+PINNED = "8aaada3f9605d81a38b8240f93c7389dfbc77ef9"
 HERE = os.path.dirname(os.path.abspath(__file__))
 KNOWLEDGE = os.path.join(HERE, "..", "..", "..", "crates", "steins-catalog", "src", "knowledge.rs")
 REACH = os.path.join(HERE, "..", "..", "..", "crates", "steins-catalog", "src", "reach.rs")
@@ -100,7 +100,15 @@ PRIMITIVES = {
     "zend_wrong_param_count": "arg",
     "zend_unexpected_extra_named_error": "arg",
     "zend_argument_count_error_ex": "arg",
+    # Not a C function: the parameter parser's `Z_PARAM_PATH*` refuses a string with
+    # a NUL byte with a ValueError ("must not contain any null bytes"). That is a
+    # raise for a VALUE the `string` type admits, so the walk records it where the
+    # builtin's own parser declares one (8.6.0 moved the stat family and `getenv`
+    # onto it; 8.5.11 answered `false`).
+    "Z_PARAM_PATH": "value",
 }
+
+ZPP_PATH_RE = re.compile(r"\bZ_PARAM_PATH\w*\b")
 
 # Macros that raise through the parameter parser: argument checking by
 # construction (`ZEND_PARSE_PARAMETERS_END` ends in `zend_wrong_parameter_error`).
@@ -454,6 +462,11 @@ def walk(tree, root_func):
         arg_macro = ARG_MACROS.search(body)
         if arg_macro:
             tags.setdefault("zpp", (func.path, func.body_line + body.count("\n", 0, arg_macro.start())))
+        path_param = ZPP_PATH_RE.search(body) if depth == 0 else None
+        if path_param:
+            line = func.body_line + body.count("\n", 0, path_param.start())
+            r = Raise("Z_PARAM_PATH", func, line, "ValueError", "must not contain any null bytes", chain)
+            raises.setdefault(r.key(), r)
         for m in HANDLER_ARROW_RE.finditer(body):
             before = body[max(0, m.start() - 40):m.start()].rstrip()
             if "Z_OBJ_HT" in before or before.endswith("handlers"):
@@ -462,8 +475,8 @@ def walk(tree, root_func):
             handlers.setdefault(m.group(1), (func.path, func.body_line + body.count("\n", 0, m.start())))
         for m in CALL_RE.finditer(body):
             name = m.group(1)
-            if name in C_KEYWORDS:
-                continue
+            if name in C_KEYWORDS or name == "Z_PARAM_PATH":
+                continue  # a path parameter is the root's, recorded above
             line = func.body_line + body.count("\n", 0, m.start())
             if name in PRIMITIVES:
                 if body[:m.start()].rstrip().endswith("ZEND_UNREACHABLE();"):
@@ -516,6 +529,25 @@ _RANDOM = ("none", "RandomException (`php_random_bytes`) needs the operating sys
                    "seeding: environment. BrokenRandomEngineError (`generate`, `php_random_range32`, "
                    "`php_random_range64`) needs a `Random\\Engine` that returns nothing or a constant, and the "
                    "global MT engine these functions use is neither")
+# PHP 8.6's stream errors (`main/streams/stream_errors.c`): every operation on a
+# stream ends in `php_stream_error_operation_end_for_stream`, which reads the
+# stream's context. The raises there all come from options the program put on
+# that context, so they are attributed to the call that put them there.
+_STREAM_ERRORS = ("none", "the stream error report 8.6 added (`php_stream_error_operation_end_for_stream`) "
+                  "raises only from options on the stream's context: a `StreamException` under "
+                  "`error_mode` `StreamErrorMode::Exception`, a `TypeError` for an `error_mode` or "
+                  "`error_store` that is not the enum, and a call of the `error_handler` option, which "
+                  "is user code. A context holds those options only where the program set them "
+                  "(`stream_context_create`, `stream_context_set_option`, `stream_context_set_options`, "
+                  "`stream_context_set_params`, the default context's included; "
+                  "`stream_context_set_default` refuses them with a `ValueError`), each of those calls "
+                  "is a gap of its own, and the raise is attributed to it as a user stream wrapper's "
+                  "is to its registration (ADR-0099 §4.5). Witnessed on 8.6.0: a handle without such "
+                  "options raises nothing, and `fwrite` on a read-only stream under "
+                  "`StreamErrorMode::Exception` returns false")
+_NUL_PATH = ("needs-row", "ValueError 'must not contain any null bytes' (`Z_PARAM_PATH*`) for a "
+             "string with a NUL byte: 8.6.0 moved the parameter onto the path parser, where 8.5.11 "
+             "read it as a plain string and answered false (witnessed on both)")
 _RECURSIVE_COMPARE = ("needs-row", "Error 'Nesting level too deep - recursive dependency?' "
                       "(`zend_hash_compare`) when two distinct arrays that contain themselves by "
                       "reference are compared with `==`, `===` or `<=>` (witnessed on 8.5.11)")
@@ -524,7 +556,13 @@ DISPOSITIONS = {
                      "`SimpleXMLElement` subclass instance made without its constructor "
                      "(`ReflectionClass::newInstanceWithoutConstructor`) is an element and no "
                      "callback is given: `zend_is_true` runs the object's `cast_object` handler, "
-                     "which raises (witnessed on 8.5.11)"),
+                     "which raises (witnessed on 8.5.11); and from 8.6.0 a ValueError for a "
+                     "`$mode` that is not one of the `ARRAY_FILTER_USE_*` constants "
+                     "(`array_filter([1], null, 7)`, witnessed on 8.6.0)"),
+    "array_diff": ("argument-checking", "`zif_array_diff`'s Error 'The total number of elements must "
+                   "be lower than %u' (new at 8.6.0) is a total past the engine's table limit "
+                   "(`HT_MAX_SIZE`) across the arguments: capacity, as `array_merge`'s, and no "
+                   "admitted value short of it"),
     "array_keys": _RECURSIVE_COMPARE,
     "array_merge": ("argument-checking", "`php_array_merge_wrapper`'s two raises are an argument check "
                     "and a total of 2^30 elements (capacity: no admitted value); "
@@ -587,7 +625,31 @@ DISPOSITIONS = {
     "shuffle": _RANDOM,
     "sort": _RECURSIVE_COMPARE,
     "srand": _RANDOM,
-    "tmpfile": _RANDOM,
+    "tmpfile": ("none", _RANDOM[1] + "; and, as on every stream operation at 8.6.0, "
+                + _STREAM_ERRORS[1][0].lower() + _STREAM_ERRORS[1][1:]),
+    "fclose": _STREAM_ERRORS,
+    "file_exists": _NUL_PATH,
+    "filemtime": _NUL_PATH,
+    "filesize": _NUL_PATH,
+    "getenv": _NUL_PATH,
+    "is_dir": _NUL_PATH,
+    "is_executable": _NUL_PATH,
+    "is_file": _NUL_PATH,
+    "is_link": _NUL_PATH,
+    "is_readable": _NUL_PATH,
+    "is_writable": _NUL_PATH,
+    "feof": _STREAM_ERRORS,
+    "fflush": _STREAM_ERRORS,
+    "fputs": _STREAM_ERRORS,
+    "fseek": _STREAM_ERRORS,
+    "ftell": _STREAM_ERRORS,
+    "fwrite": _STREAM_ERRORS,
+    "pathinfo": ("needs-row", "ValueError 'must be one of the PATHINFO_* constants' and 'must be only "
+                 "one of the PATHINFO_* constants' (`zif_pathinfo`) for a `$flags` outside the "
+                 "constants or naming two of them, new at 8.6.0 (8.5.11 accepted any int; "
+                 "`pathinfo('/a/b.c', 3)` raises on 8.6.0)"),
+    "rewind": _STREAM_ERRORS,
+    "stream_get_meta_data": _STREAM_ERRORS,
     "stream_context_get_options": ("argument-checking", "the `zend_fetch_resource*` errors and "
                                    "`zif_stream_context_get_options`'s own are TypeErrors for a resource "
                                    "that is not an open stream or context"),
@@ -746,11 +808,11 @@ def emit(rows, a):
       "the name needs a recorded review, since an engine handler can raise for an object no "
       "constructor initialised. The column `reached` lists what a name's walk met.")
     w("")
-    w("What the walk cannot see: it reads the release the catalog is pinned to, so a raise that "
-      "php-src's development branch adds after it is invisible (8.6.0-dev as of mid-2026: "
-      "`array_filter`'s `$mode`, `pathinfo`'s `$flags` and the stream error mode are `ValueError`s "
-      "or exceptions there and no-ops on 8.5.11), and so is a raise that 8.5 had and the pin "
-      "removed. It is a regex reading of C, path-insensitive and not preprocessor-aware.")
+    w("What the walk cannot see: it reads the release the catalog is pinned to, so a raise a later "
+      "release adds is invisible to it, and so is a raise an earlier minor had and the pin removed "
+      "(the table is not per minor: a raise 8.6.0 added, such as `pathinfo`'s `$flags`, takes a name "
+      "off it for every target). It is a regex reading of C, path-insensitive and not "
+      "preprocessor-aware.")
     w("")
     counts = {}
     for r in rows:

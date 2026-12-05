@@ -15,23 +15,23 @@
 //                   Copyright (c) 2015 Andrew Morrison)
 //
 // phpstan-src pin: dcde2be6ca3caae0e0d4bee6bfbc9fd39ea560e7
-// cross-checked against PHP 8.5.10 via the real sidecar.
-// Every minor asked, low first: 8.2.33, 8.3.33, 8.4.25, 8.5.10.
+// cross-checked against PHP 8.6.0 via the real sidecar.
+// Every minor asked, low first: 8.2.33, 8.3.33, 8.4.25, 8.5.10, 8.6.0.
 //
 // Mining counts at the pin:
 //    6658  `Class::method` entries (after the delta ladder)
 //      12  keys whose alternate signatures disagree on the return type
 //    1687  rows the declared-contract arm lane cannot carry, of which
 //    1127    objects / `callable` / `resource` / `void` / the `self`-family keywords
-//    3593  rows on 325 classes the pinned engine does not have
-//      68  rows whose class the engine has WITHOUT the method
-//     229  rows the arm-wise engine countersign refuses
-//      67  rows REFUSED because the engine declares no return type
-//       9  rows REFUSED because the engine declares `mixed`
+//    3616  rows on 326 classes the pinned engine does not have
+//      66  rows whose class the engine has WITHOUT the method
+//     233  rows the arm-wise engine countersign refuses
+//      45  rows REFUSED because the engine declares no return type
+//       7  rows REFUSED because the engine declares `mixed`
 //      25  refused keys that SHADOW an ancestor's row (the second table below)
-//     953  ADMITTED (the table below), of which
-//      82    STATIC, by the engine's own reckoning
-//     304    RICHER than a single-base envelope
+//     952  ADMITTED (the table below), of which
+//      80    STATIC, by the engine's own reckoning
+//     302    RICHER than a single-base envelope
 //
 // GRADE: every row seeds `Asserted`, never `Verified` (ADR-0069 §2), and an
 // object-returning row is in the contract lane at all only because ADR-0093
@@ -132,7 +132,6 @@ pub(crate) static DECLARED_METHOD_RETURNS: &[(&str, &str, bool)] = &[
     ("curlfile::getfilename", "string", false),
     ("curlfile::getmimetype", "string", false),
     ("curlfile::getpostfilename", "string", false),
-    ("dateinterval::__set_state", "DateInterval", true),
     ("dateinterval::format", "string", false),
     ("dateperiod::getdateinterval", "DateInterval", false),
     ("dateperiod::getenddate", "?DateTimeInterface", false),
@@ -151,7 +150,6 @@ pub(crate) static DECLARED_METHOD_RETURNS: &[(&str, &str, bool)] = &[
     ("datetimeinterface::format", "string", false),
     ("datetimeinterface::getoffset", "int", false),
     ("datetimeinterface::gettimestamp", "int", false),
-    ("datetimezone::__set_state", "DateTimeZone", true),
     ("datetimezone::getlocation", "false|array{comments: string, country_code: string, latitude: float, longitude: float}", false),
     ("datetimezone::getname", "string", false),
     ("datetimezone::getoffset", "int", false),
@@ -699,6 +697,7 @@ pub(crate) static DECLARED_METHOD_RETURNS: &[(&str, &str, bool)] = &[
     ("sessionhandler::destroy", "bool", false),
     ("sessionhandler::gc", "int|false", false),
     ("sessionhandler::open", "bool", false),
+    ("sessionhandler::validateid", "bool", false),
     ("sessionhandler::write", "bool", false),
     ("sessionhandlerinterface::close", "bool", false),
     ("sessionhandlerinterface::destroy", "bool", false),

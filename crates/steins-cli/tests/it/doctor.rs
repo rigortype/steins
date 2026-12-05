@@ -973,10 +973,10 @@ fn doctor_require_catalog_pin_match_unconfirmed_is_a_failure() {
 
 #[test]
 fn doctor_require_catalog_pin_match_passes_on_a_confirmed_match() {
-    // steins_catalog::PINNED_PHP is 8.5 as of this writing — an exact match confirms.
+    // steins_catalog::PINNED_PHP is 8.6 as of this writing — an exact match confirms.
     let dir = workdir("require-catalog-confirmed");
     write(&dir, "a.php", THREE_THROWS);
-    write(&dir, "composer.json", r#"{"require":{"php":"8.5.*"}}"#);
+    write(&dir, "composer.json", r#"{"require":{"php":"8.6.*"}}"#);
     write(&dir, "steins.toml", "[doctor]\nrequire = [\"catalog-pin-match\"]\n");
     let r = run_in(&dir, &["doctor", "--no-php", "."]);
     assert_eq!(r.code, 0, "an exact pin match confirms and passes; stdout:\n{}", r.stdout);

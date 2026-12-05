@@ -24,6 +24,10 @@ their commands; `.github/workflows/composer.yml` defines the Composer channel.
   they fail instead, and the test job generates the locales before it runs. A
   `MovesOnMacos` row of the readers oracle asserts its positive direction only on
   macOS (a C-library table), so a Linux run checks those rows for soundness alone.
+- **The datetime oracle:** `setting_datetime_oracle` (steins-catalog) parses the
+  backward-compatible zone `Japan`. On Linux setup-php's engine reads the system
+  zone database, where Ubuntu 26.04 ships that link only in `tzdata-legacy`; the
+  test job installs it, and off CI the oracle skips with a `SKIP:` line without it.
 - **`nsrt`:** `cargo xtask nsrt [DIR]` needs a local `phpstan-src` checkout and
   does not run in CI. Run it alongside CI when the change affects inference
   compatibility.

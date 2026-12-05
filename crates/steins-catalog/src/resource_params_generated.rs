@@ -11,7 +11,7 @@
 // `fwrite` declares `Stream $stream`, the engine speaks and the row is
 // disowned), and the project PHP minor equalling PINNED_PHP.
 //
-// php-src pin 2c7c630e2873cbe4abc70d538c47521611cbd83f; probes at PHP 8.5.10.
+// php-src pin 8aaada3f9605d81a38b8240f93c7389dfbc77ef9; probes at PHP 8.6.0.
 //
 // Counts at the mining pin:
 //     100  rows (one per exactly-`resource` position on a free function)

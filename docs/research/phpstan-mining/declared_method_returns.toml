@@ -36,12 +36,13 @@
 
 [meta]
 phpstan_src_commit = "dcde2be6ca3caae0e0d4bee6bfbc9fd39ea560e7"
-crosscheck_php = "8.5.10"
+crosscheck_php = "8.6.0"
 crosscheck_diffed = [
   "8.2.33",
   "8.3.33",
   "8.4.25",
   "8.5.10",
+  "8.6.0",
 ]
 miner = "docs/research/phpstan-mining/mine_function_map.php"
 generator = "cargo xtask mine-function-map --methods"
@@ -89,16 +90,16 @@ not_lowerable_scalar_refinements = 0
 not_lowerable_object_or_resource = 1127
 not_lowerable_void_never_mixed = 218
 not_lowerable_unparseable = 327
-class_missing_rows = 3593
-class_missing_classes = 325
-method_missing = 68
-reflection_disagree = 229
-engine_untyped = 67
-engine_mixed = 9
+class_missing_rows = 3616
+class_missing_classes = 326
+method_missing = 66
+reflection_disagree = 233
+engine_untyped = 45
+engine_mixed = 7
 blocked = 25
-admitted = 953
-admitted_static = 82
-admitted_rich = 304
+admitted = 952
+admitted_static = 80
+admitted_rich = 302
 
 # The admitted rows: lowercased `class::method` -> [canonical phpdoc spelling,
 # whether the ENGINE declares the method static]. The consumer re-lowers the
@@ -173,7 +174,6 @@ admitted_rich = 304
 "curlfile::getfilename" = ["string", false]
 "curlfile::getmimetype" = ["string", false]
 "curlfile::getpostfilename" = ["string", false]
-"dateinterval::__set_state" = ["DateInterval", true]
 "dateinterval::format" = ["string", false]
 "dateperiod::getdateinterval" = ["DateInterval", false]
 "dateperiod::getenddate" = ["?DateTimeInterface", false]
@@ -192,7 +192,6 @@ admitted_rich = 304
 "datetimeinterface::format" = ["string", false]
 "datetimeinterface::getoffset" = ["int", false]
 "datetimeinterface::gettimestamp" = ["int", false]
-"datetimezone::__set_state" = ["DateTimeZone", true]
 "datetimezone::getlocation" = ["false|array{comments: string, country_code: string, latitude: float, longitude: float}", false]
 "datetimezone::getname" = ["string", false]
 "datetimezone::getoffset" = ["int", false]
@@ -740,6 +739,7 @@ admitted_rich = 304
 "sessionhandler::destroy" = ["bool", false]
 "sessionhandler::gc" = ["int|false", false]
 "sessionhandler::open" = ["bool", false]
+"sessionhandler::validateid" = ["bool", false]
 "sessionhandler::write" = ["bool", false]
 "sessionhandlerinterface::close" = ["bool", false]
 "sessionhandlerinterface::destroy" = ["bool", false]
@@ -1203,6 +1203,7 @@ class_missing = [
   "gmagick",
   "gmagickdraw",
   "gmagickpixel",
+  "gnupg",
   "gridobj",
   "grpc\\call",
   "grpc\\callcredentials",
@@ -1475,7 +1476,6 @@ method_missing = [
   "globiterator::cont",
   "gmp::__tostring",
   "gmp::serialize",
-  "gnupg::gettrustlist",
   "intlchar::getintpropertymxvalue",
   "intldateformatter::settimezoneid",
   "mysqli::disable_reads_from_master",
@@ -1508,7 +1508,6 @@ method_missing = [
   "reflectionclass::export",
   "reflector::export",
   "sessionhandler::updatetimestamp",
-  "sessionhandler::validateid",
   "soapclient::soapclient",
   "soapfault::soapfault",
   "soapheader::soapheader",
@@ -1558,28 +1557,6 @@ engine_untyped = [
   "domtext::splittext",
   "error::getcode",
   "errorexception::getcode",
-  "gnupg::adddecryptkey",
-  "gnupg::addencryptkey",
-  "gnupg::addsignkey",
-  "gnupg::cleardecryptkeys",
-  "gnupg::clearencryptkeys",
-  "gnupg::clearsignkeys",
-  "gnupg::decrypt",
-  "gnupg::decryptverify",
-  "gnupg::deletekey",
-  "gnupg::encrypt",
-  "gnupg::encryptsign",
-  "gnupg::export",
-  "gnupg::getengineinfo",
-  "gnupg::geterror",
-  "gnupg::getprotocol",
-  "gnupg::import",
-  "gnupg::keyinfo",
-  "gnupg::listsignatures",
-  "gnupg::setarmor",
-  "gnupg::setsignmode",
-  "gnupg::sign",
-  "gnupg::verify",
   "invalidargumentexception::getcode",
   "lengthexception::getcode",
   "logicexception::getcode",
@@ -1603,8 +1580,6 @@ engine_untyped = [
 # into no check. `directoryiterator::key` is the witness: the map says
 # `string`, `Iterator::key(): mixed` says nothing, PHP returns `int(0)`.
 engine_mixed = [
-  "directoryiterator::current",
-  "directoryiterator::key",
   "domxpath::query",
   "intliterator::key",
   "intlpartsiterator::current",
@@ -1647,10 +1622,13 @@ engine_mixed = [
 "collator::geterrormessage" = ["string", "string|false"]
 "collator::getlocale" = ["string", "string|false"]
 "collator::getsortkey" = ["string", "string|false"]
+"dateinterval::__set_state" = ["DateInterval", "static"]
 "datetime::gettimezone" = ["DateTimeZone", "DateTimeZone|false"]
 "datetimeimmutable::gettimezone" = ["DateTimeZone", "DateTimeZone|false"]
 "datetimeinterface::gettimezone" = ["DateTimeZone", "DateTimeZone|false"]
+"datetimezone::__set_state" = ["DateTimeZone", "static"]
 "datetimezone::gettransitions" = ["list<array{abbr: string, isdst: bool, offset: int, time: string, ts: int}>", "array|false"]
+"directoryiterator::current" = ["DirectoryIterator", "SplFileInfo|static|string"]
 "directoryiterator::getatime" = ["int", "int|false"]
 "directoryiterator::getctime" = ["int", "int|false"]
 "directoryiterator::getgroup" = ["int", "int|false"]
@@ -1663,11 +1641,12 @@ engine_mixed = [
 "directoryiterator::getrealpath" = ["string", "string|false"]
 "directoryiterator::getsize" = ["int", "int|false"]
 "directoryiterator::gettype" = ["string", "string|false"]
+"directoryiterator::key" = ["string", "string|int"]
 "domdocument::xinclude" = ["int", "int|false"]
 "domelement::removeattributens" = ["bool", "void"]
 "domnode::lookupprefix" = ["string", "?string"]
 "ffi::load" = ["FFI", "?FFI"]
-"filesystemiterator::current" = ["string|SplFileInfo", "SplFileInfo|FilesystemIterator|string"]
+"filesystemiterator::current" = ["string|SplFileInfo", "SplFileInfo|static|string"]
 "filteriterator::getinneriterator" = ["Iterator", "?Iterator"]
 "intlbreakiterator::createcharacterinstance" = ["IntlRuleBasedBreakIterator", "?IntlBreakIterator"]
 "intlbreakiterator::createlineinstance" = ["IntlRuleBasedBreakIterator", "?IntlBreakIterator"]

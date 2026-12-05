@@ -16,9 +16,8 @@
 //!
 //! | name | deciding argument | reads the locale when |
 //! | --- | --- | --- |
-//! | `sort`, `rsort`, `asort`, `arsort` | `$flags` (1) | its base type is `SORT_LOCALE_STRING` (`strcoll`) or `SORT_NATURAL` (`strnatcmp`'s `isspace`, `isdigit`, `toupper`); `SORT_STRING` with `SORT_FLAG_CASE` reads on a floor below 8.2, so it is undecided |
-//! | `ksort`, `krsort` | `$flags` (1) | the same, or `SORT_STRING` with `SORT_FLAG_CASE`: the key comparison folds case through `tolower` where the data sorts use the engine's ASCII table |
-//! | `substr_compare` | `$case_insensitive` (4) | it is true (`zend_binary_strncasecmp_l`) |
+//! | `sort`, `rsort`, `asort`, `arsort`, `ksort`, `krsort` | `$flags` (1) | its base type is `SORT_LOCALE_STRING` (`strcoll`) or `SORT_NATURAL` (`strnatcmp`'s `isspace`, `isdigit`, `toupper`); `SORT_STRING` with `SORT_FLAG_CASE` is undecided: the data sorts fold case through `tolower` below 8.2, and the key sorts below 8.4.28 and on 8.5 below 8.5.13 (GH-24552) |
+//! | `substr_compare` | `$case_insensitive` (4) | never when it is false or omitted; when true it is undecided, since `zend_binary_strncasecmp_l` folded through `tolower` below 8.4.28 and on 8.5 below 8.5.13 (GH-24552) |
 //! | `pathinfo` | `$flags` (1) | it asks for the basename, extension or filename (`php_basename`); the directory name alone reads nothing |
 //! | `ctype_*` (not digit, xdigit) | `$text` (0) | a string is not empty (the first byte is classified) or an `int` lies in -128..=255; every other type returns `false` before any table (`ctype_fallback`) |
 //! | `strnatcmp`, `strnatcasecmp` | both operands (0, 1) | neither is empty (`strnatcmp_ex` returns on a length of 0 before a table) |
@@ -34,9 +33,10 @@
 //! that starts with a colon, a conversion this table does not know) the verdict is undecided.
 //!
 //! The catalog states the decision ([`SettingReadGate::reads`]); the effects pass reads the call.
-//! The rows follow `PINNED_PHP` (8.5), as every row does, except that a verdict that differs on
-//! 8.1 (the data sorts' case folding) is left undecided: a summary is a per-file fact and cannot
-//! depend on the project's PHP floor.
+//! The rows follow `PINNED_PHP` (8.5), as every row does, except that a verdict that differs
+//! between supported engines (the case folding of the sorts and of `substr_compare`, which
+//! GH-24552 made ASCII in a patch release) is left undecided: a summary is a per-file fact and
+//! cannot depend on the project's PHP version.
 
 mod clock;
 mod datetime;
@@ -85,8 +85,7 @@ pub struct SettingReadGate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    DataSortFlags,
-    KeySortFlags,
+    SortFlags,
     CaseInsensitive,
     PathinfoFlags,
     Ctype,
@@ -117,8 +116,7 @@ pub fn setting_read_gate(name: &str) -> Option<SettingReadGate> {
         return Some(SettingReadGate { cell: SettingCell::Ini, kind: Kind::Ini(gate) });
     }
     let kind = match lower.as_str() {
-        "sort" | "rsort" | "asort" | "arsort" => Kind::DataSortFlags,
-        "ksort" | "krsort" => Kind::KeySortFlags,
+        "sort" | "rsort" | "asort" | "arsort" | "ksort" | "krsort" => Kind::SortFlags,
         "substr_compare" => Kind::CaseInsensitive,
         "pathinfo" => Kind::PathinfoFlags,
         "ctype_alnum" | "ctype_alpha" | "ctype_cntrl" | "ctype_graph" | "ctype_lower"
@@ -149,7 +147,7 @@ impl SettingReadGate {
     #[must_use]
     pub const fn positions(self) -> &'static [usize] {
         match self.kind {
-            Kind::DataSortFlags | Kind::KeySortFlags | Kind::PathinfoFlags => &[1],
+            Kind::SortFlags | Kind::PathinfoFlags => &[1],
             Kind::CaseInsensitive => &[4],
             Kind::StrNat => &[0, 1],
             Kind::Encoding(gate) => gate.positions(),
@@ -171,11 +169,11 @@ impl SettingReadGate {
     pub fn reads(self, args: &[Option<GateArg<'_>>]) -> Option<bool> {
         let first = args.first().copied().flatten();
         match self.kind {
-            Kind::DataSortFlags => sort_reads(first?, false),
-            Kind::KeySortFlags => sort_reads(first?, true),
+            Kind::SortFlags => sort_reads(first?),
+            // Case-sensitive compares bytes; case-insensitive folds through `tolower` only on an
+            // engine older than GH-24552, which a per-file summary cannot know.
             Kind::CaseInsensitive => match first? {
-                GateArg::Omitted => Some(false),
-                GateArg::Bool(flag) => Some(flag),
+                GateArg::Omitted | GateArg::Bool(false) => Some(false),
                 _ => None,
             },
             Kind::PathinfoFlags => match first? {
@@ -269,7 +267,7 @@ fn patterns_read_locale(patterns: &[String]) -> Option<bool> {
 
 /// `php_get_data_compare_func`'s and `php_get_key_compare_func`'s dispatch: the type is the flags
 /// with `SORT_FLAG_CASE` removed, and a type that is not one of the named ones is `SORT_REGULAR`.
-fn sort_reads(flags: GateArg<'_>, key_sort: bool) -> Option<bool> {
+fn sort_reads(flags: GateArg<'_>) -> Option<bool> {
     let flags = match flags {
         GateArg::Omitted => return Some(false),
         GateArg::Int(flags) => flags,
@@ -280,9 +278,11 @@ fn sort_reads(flags: GateArg<'_>, key_sort: bool) -> Option<bool> {
         return Some(true);
     }
     if base == SORT_STRING && flags & SORT_FLAG_CASE != 0 {
-        // A key sort folds case through `tolower` on every version; a data sort does so only
-        // before 8.2, which a per-file summary cannot know.
-        return key_sort.then_some(true);
+        // The case folding goes through `tolower` only on an older engine: below 8.2 for a
+        // data sort, and below 8.4.28 (8.5.13 on 8.5) for a key sort, where GH-24552 moved
+        // `php_array_key_compare_string_case_unstable_i` off `zend_binary_strcasecmp_l`. A
+        // per-file summary cannot know the engine.
+        return None;
     }
     Some(false)
 }
@@ -395,9 +395,9 @@ mod tests {
         }
     }
 
-    /// A data sort reads under `SORT_LOCALE_STRING` and `SORT_NATURAL` with or without
-    /// `SORT_FLAG_CASE`; a key sort also under the case-folding string sort; a data sort under
-    /// that flag pair reads on 8.1 and not on 8.2, so it is undecided.
+    /// A sort reads under `SORT_LOCALE_STRING` and `SORT_NATURAL` with or without
+    /// `SORT_FLAG_CASE`; under the case-folding string sort it reads only on an engine older
+    /// than 8.2 (a data sort) or than GH-24552 (a key sort), so it is undecided.
     #[test]
     fn the_sort_flags_that_read() {
         for flags in [5, 6, 5 | 8, 6 | 8, 13, 14] {
@@ -407,7 +407,7 @@ mod tests {
         for flags in [0, 1, 2, 3, 4, 8, 9, 7, 15, 16, -1] {
             assert_eq!(one("asort", GateArg::Int(flags)), Some(false), "{flags}");
         }
-        assert_eq!(one("ksort", GateArg::Int(2 | 8)), Some(true), "keys fold case by tolower");
+        assert_eq!(one("ksort", GateArg::Int(2 | 8)), None, "a key sort reads before 8.4.28");
         assert_eq!(one("sort", GateArg::Int(2 | 8)), None, "a data sort reads before 8.2");
         assert_eq!(one("ksort", GateArg::Int(2)), Some(false));
         assert_eq!(one("ksort", GateArg::Int(1 | 8)), Some(false));
@@ -416,13 +416,13 @@ mod tests {
         assert_eq!(reads("sort", &[None]), None);
     }
 
-    /// `substr_compare` reads only when case-insensitive, `pathinfo` unless only the
-    /// directory is asked for.
+    /// `substr_compare` reads nothing when case-sensitive and is undecided when not (GH-24552),
+    /// `pathinfo` reads unless only the directory is asked for.
     #[test]
     fn the_other_mode_gates() {
         assert_eq!(one("substr_compare", GateArg::Omitted), Some(false));
         assert_eq!(one("substr_compare", GateArg::Bool(false)), Some(false));
-        assert_eq!(one("substr_compare", GateArg::Bool(true)), Some(true));
+        assert_eq!(one("substr_compare", GateArg::Bool(true)), None, "reads before 8.4.28");
         assert_eq!(one("substr_compare", GateArg::Int(1)), None);
         assert_eq!(one("pathinfo", GateArg::Omitted), Some(true), "PATHINFO_ALL");
         for flags in [15, 2, 4, 8, 1 | 4, 3, 14] {

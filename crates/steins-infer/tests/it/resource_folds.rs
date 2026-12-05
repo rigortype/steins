@@ -199,7 +199,7 @@ impl Engine {
         ] {
             returns.insert(name.to_owned(), ty.to_owned());
         }
-        Engine { params, returns, absent: Vec::new(), version: "8.5.10".to_owned() }
+        Engine { params, returns, absent: Vec::new(), version: "8.6.0".to_owned() }
     }
 
     fn returning(mut self, name: &str, ty: &str) -> Self {

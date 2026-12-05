@@ -14,14 +14,18 @@
 //!
 //! * its extension is not loaded here (`extension_loaded` of the stub's extension);
 //! * this PHP is an older minor than the pin (`steins_catalog::PINNED_PHP`), which may
-//!   lack a class of a loaded extension that the pinned release added; or
+//!   lack a class of a loaded extension that the pinned release added;
+//! * the stub declares the class under a preprocessor condition (the row's `guard`), so a
+//!   build of its extension registers it only where the condition held: the four
+//!   `SodiumCryptoXof*State` classes need a libsodium with XOF, which a loaded `sodium`
+//!   linked against an older one lacks; or
 //! * the row is one of [`STUB_ONLY`].
 //!
-//! The table is the pinned release's (the stubs at tag `php-8.5.11`), so a row is a class
+//! The table is the pinned release's (the stubs at tag `php-8.6.0`), so a row is a class
 //! that release declares when its extension is built in. A row mined under a wrong key
 //! (`Dom\Text` as `Text`) is declared at the tag under that same wrong key, so it is
 //! absent with its extension loaded on a PHP of the pinned minor: unexplained. The
-//! catalog also holds the converse statically: every namespaced class PHP 8.5.11 declares
+//! catalog also holds the converse statically: every namespaced class PHP 8.6.0 declares
 //! is a row under its FQN (`every_namespaced_class_php_src_declares_is_keyed_by_fqn`).
 //!
 //! Skipped with a marker when no `php` answers.
@@ -40,6 +44,8 @@ struct Row {
     source: String,
     /// The stub's class-level `@alias` names (issue #917).
     aliases: Vec<String>,
+    /// The preprocessor condition the stub declares the class under, if any.
+    guard: Option<String>,
 }
 
 /// The committed hierarchy's rows. The file is the generator's input, written in one
@@ -53,10 +59,17 @@ fn rows() -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     for line in text.lines() {
         if line == "[[class]]" {
-            rows.push(Row { name: String::new(), source: String::new(), aliases: Vec::new() });
+            rows.push(Row {
+                name: String::new(),
+                source: String::new(),
+                aliases: Vec::new(),
+                guard: None,
+            });
         } else if let Some(row) = rows.last_mut() {
             if let Some(v) = line.strip_prefix("name = '") {
                 row.name = v.trim_end_matches('\'').to_owned();
+            } else if let Some(v) = line.strip_prefix("guard = '") {
+                row.guard = Some(v.trim_end_matches('\'').to_owned());
             } else if let Some(v) = line.strip_prefix("source = '") {
                 row.source = v.trim_end_matches('\'').to_owned();
             } else if let Some(v) = line.strip_prefix("aliases = [") {
@@ -110,8 +123,10 @@ fn every_hierarchy_key_resolves_under_the_key_it_is_stored_as() {
         let answer = sidecar.reflect_class(&key).expect("a live engine answers");
         let Some(class) = answer.declaration else {
             let ext = extension_of(&row.source);
-            let explained =
-                !loaded.contains(&ext) || older || STUB_ONLY.contains(&key.as_str());
+            let explained = !loaded.contains(&ext)
+                || older
+                || row.guard.is_some()
+                || STUB_ONLY.contains(&key.as_str());
             if !explained {
                 unexplained.push(format!("{} (extension `{ext}` is loaded)", row.name));
             }

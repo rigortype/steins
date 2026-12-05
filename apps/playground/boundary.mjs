@@ -129,7 +129,7 @@ export function composeBoundary(b) {
   }
   if (!b.curated_rows) {
     off.push(
-      `<strong>Curated refinements are off.</strong> A curated row is verified against the 64-bit engine at the pinned version, and a narrower machine at the same version can violate it — so <code>strlen()</code> is <code>int</code> here, not <code>int&lt;0, max&gt;</code>.`,
+      `<strong>Curated refinements are off.</strong> A curated row is verified against the 64-bit engine at the pinned version and nowhere else, and a narrower machine or another version can violate it — so <code>strlen()</code> is <code>int</code> here, not <code>int&lt;0, max&gt;</code>.`,
     );
   }
   if (b.fold_lane === "declined") {

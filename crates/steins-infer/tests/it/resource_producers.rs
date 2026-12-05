@@ -107,7 +107,7 @@ impl Engine {
         let mut returns = HashMap::new();
         returns.insert("stream_socket_pair".to_owned(), "array|false".to_owned());
         returns.insert("strlen".to_owned(), "int".to_owned());
-        Engine { params, returns, absent: Vec::new(), version: "8.5.10".to_owned() }
+        Engine { params, returns, absent: Vec::new(), version: "8.6.0".to_owned() }
     }
 
     /// The migration tripwire, in the shape a producer whose return type PHP

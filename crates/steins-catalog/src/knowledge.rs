@@ -29,11 +29,12 @@
 //! 1. **A body reading.** The function's body at `PINNED_PHP` contains no
 //!    `zend_throw_*`, `zend_value_error` or `zend_argument_value_error` outside
 //!    argument parsing, and calls nothing that raises on a value.
-//! 2. **A runtime witness** on PHP 8.5.11: 12,000 argument tuples per name,
-//!    drawn from every parameter's admitted values (integer extremes, `NAN` and
-//!    `INF`, empty and NUL-carrying strings, malformed encodings, nested arrays
-//!    holding an array key of `PHP_INT_MAX`, `Countable`, `Stringable` and plain
-//!    objects, closures, resources), each run with a swallowing error handler.
+//! 2. **A runtime witness** on PHP 8.5.11, repeated on 8.6.0 at the re-pin:
+//!    12,000 argument tuples per name, drawn from every parameter's admitted
+//!    values (integer extremes, `NAN` and `INF`, empty and NUL-carrying
+//!    strings, malformed encodings, nested arrays holding an array key of
+//!    `PHP_INT_MAX`, `Countable`, `Stringable` and plain objects, closures,
+//!    resources), each run with a swallowing error handler.
 //!    The audit's rule: no `Throwable` other than an `ArgumentCountError` and a
 //!    `TypeError` whose message is an argument check (`name(): Argument #N ($x)
 //!    must be …`). A `TypeError` that depends on *which value* an admitted
@@ -49,12 +50,12 @@
 //! `docs/research/phpsrc-mining/throwless_audit.md`, classifies every name as
 //! `none`, `argument-checking` or `destructor-hazard`, or `needs-row` for a name
 //! that left the table, and a test below holds the table to it. The walk reads
-//! the `php-8.5.11` tag, the release the catalog is pinned to, so a raise that
-//! php-src's development branch adds after it is invisible to it (`array_filter`'s
-//! `$mode` and `pathinfo`'s `$flags` are a `ValueError` on 8.6.0-dev and accepted
-//! on 8.5.11). The static walk cannot resolve a call through an object handler
-//! pointer, so a name with one at a position the reach table calls `Inert` needs a
-//! recorded review, and the two fuzzes beside the note
+//! the `php-8.6.0` tag, the release the catalog is pinned to, so a raise a later
+//! release adds is invisible to it. The table is not per minor: `pathinfo`'s
+//! `$flags` became a `ValueError` at 8.6.0, so it left the table for every
+//! target, 8.5 included, where it raises nothing. The static walk cannot resolve
+//! a call through an object handler pointer, so a name with one at a position the
+//! reach table calls `Inert` needs a recorded review, and the two fuzzes beside the note
 //! (`fuzz_throwless_values.php`, `fuzz_throwless_uninit.php`) are the run-time
 //! witness.
 //!
@@ -90,8 +91,12 @@
 //! whatever its methods throw; `stream_wrapper_register`,
 //! `stream_filter_register`, `stream_filter_append` and `stream_filter_prepend`
 //! carry an `Autoload` reach ([`crate::arg_reach`]) and no throw row, so the body
-//! that registers one has the gap. For the same reason `gc_collect_cycles` is off
-//! the table: it runs destructors.
+//! that registers one has the gap. PHP 8.6's stream errors are attributed the same
+//! way: a `StreamException`, a `TypeError` for a malformed option and a call of a
+//! user `error_handler` come from options the program set on the stream's context
+//! (`stream_context_create`, `stream_context_set_option` and its siblings, which
+//! carry no throw row), never from the handle operation alone. For the same reason
+//! `gc_collect_cycles` is off the table: it runs destructors.
 //!
 //! What the table deliberately leaves out, so each stays a gap:
 //!
@@ -104,10 +109,11 @@
 //!   the `p` parameter kind), the stream reads that take a length (`fread` and
 //!   `fgets` raise a `ValueError` for a length below one), `define` (a class
 //!   constant name is a `ValueError`) and `constant` (an undefined one is an
-//!   `Error`). The stat questions (`file_exists`, `is_dir`, `filesize`…) and the
-//!   stream operations on a handle (`fwrite`, `fseek`, `rewind`…) are on the
-//!   table: a NUL byte there answers `false`, and a closed handle is the
-//!   `TypeError` that argument checking sets aside;
+//!   `Error`). PHP 8.6.0 moved ten stat questions (`file_exists`, `is_dir`,
+//!   `filesize`…; [`refuses_nul_byte`] lists them) and `getenv` onto the same path parameter, where 8.5 answered
+//!   `false` for a NUL byte, so they left the table and carry the path row. The
+//!   stream operations on a handle (`fwrite`, `fseek`, `rewind`…) are on it: a
+//!   closed handle is the `TypeError` that argument checking sets aside;
 //! * `serialize` (`Exception` for a closure), and `number_format`, whose
 //!   audit did not finish (the fuzz exhausts memory on a huge `$decimals`);
 //! * every name nobody has audited yet. The table starts from the corpus's most
@@ -174,12 +180,19 @@ pub fn throws_of(name: &str) -> Option<&'static [&'static str]> {
 /// search value's; `date_create('now')` and `date_create_immutable('now')` read
 /// no `DateTimeZone`, so the `Error` of an uninitialised one needs the second
 /// argument, and the same holds of the third argument of the two
-/// `*_from_format` spellings, whose `ValueError` for a NUL byte stays. A named
+/// `*_from_format` spellings, whose `ValueError` for a NUL byte stays. The
+/// `ValueError` PHP 8.6 raises for `pathinfo`'s `$flags`, `array_filter`'s
+/// `$mode` and `getenv`'s `$name` needs that argument too, and `array_filter`'s
+/// `Error` stays. A named
 /// or spread argument list has no count to read, and answers with the full row.
 #[must_use]
 pub fn throws_at_arity(name: &str, positional: usize) -> Option<&'static [&'static str]> {
     match (lowercase(name).as_str(), positional) {
-        ("array_keys" | "date_create" | "date_create_immutable", 0 | 1) => Some(&[]),
+        ("array_keys" | "date_create" | "date_create_immutable" | "pathinfo", 0 | 1) => {
+            Some(&[])
+        }
+        ("array_filter", 0..=2) => Some(&["Error"]),
+        ("getenv", 0) => Some(&[]),
         ("date_create_from_format" | "date_create_immutable_from_format", 0..=2) => {
             Some(&["ValueError"])
         }
@@ -187,25 +200,59 @@ pub fn throws_at_arity(name: &str, positional: usize) -> Option<&'static [&'stat
     }
 }
 
-/// [`throws_of`] for a call whose every argument is a **flat literal** (a scalar,
-/// or an array literal of scalars): the one question where a value the row
-/// exists for cannot be passed.
+/// [`throws_of`] for a call of **`positional`** positional arguments, every one a
+/// **flat literal** (a scalar, or an array literal of scalars): the one question
+/// where a value the row exists for cannot be passed. The row read is the
+/// arity's ([`throws_at_arity`]) where that is narrower, so `pathinfo('/a/b.c')`
+/// is not charged the `ValueError` of a `$flags` it did not pass.
 ///
 /// A name in `REFERENCE_VALUE_ERROR` carries the row `["Error"]` because an
 /// `array` parameter admits an array that contains itself by reference, and a
 /// `DateTimeZone` parameter a subclass that never ran the parent's constructor.
 /// No literal is either, so such a call raises nothing, and the answer is the
-/// empty row. Any other name answers as [`throws_of`] does.
+/// empty row.
+///
+/// A name that [`refuses_nul_byte`] carries the row `["ValueError"]` for a NUL
+/// byte in its string argument and for nothing else, so a literal call raises
+/// nothing **once the caller has ruled the NUL byte out**: the empty row is the
+/// answer for a call none of whose string literals holds one, and a caller that
+/// cannot say so asks [`throws_of`]. Any other name answers as [`throws_of`] does.
 #[must_use]
-pub fn throws_of_literals(name: &str) -> Option<&'static [&'static str]> {
-    let row = throws_of(name);
+pub fn throws_of_literals(name: &str, positional: usize) -> Option<&'static [&'static str]> {
+    let row = throws_at_arity(name, positional).or_else(|| throws_of(name));
     if row.is_some_and(|r| r == ["Error"])
         && REFERENCE_VALUE_ERROR.binary_search(&lowercase(name).as_str()).is_ok()
     {
         return Some(&[]);
     }
+    if refuses_nul_byte(name) {
+        return Some(&[]);
+    }
     row
 }
+
+/// Whether `name`'s whole throw row is the `ValueError` PHP raises for a NUL byte
+/// in its string argument (`Z_PARAM_PATH*`): the names PHP 8.6.0 moved onto the
+/// path parser, which answered `false` for a NUL byte on 8.5. A call whose string
+/// literals hold no NUL byte raises nothing ([`throws_of_literals`]).
+#[must_use]
+pub fn refuses_nul_byte(name: &str) -> bool {
+    NUL_BYTE_VALUE_ERROR.binary_search(&lowercase(name).as_str()).is_ok()
+}
+
+/// The names [`refuses_nul_byte`] answers for, in byte order.
+const NUL_BYTE_VALUE_ERROR: &[&str] = &[
+    "file_exists",
+    "filemtime",
+    "filesize",
+    "getenv",
+    "is_dir",
+    "is_executable",
+    "is_file",
+    "is_link",
+    "is_readable",
+    "is_writable",
+];
 
 /// The names whose throw row is the `Error` a value that no literal is raises:
 /// two distinct arrays that contain themselves compared (`in_array`,
@@ -213,8 +260,9 @@ pub fn throws_of_literals(name: &str) -> Option<&'static [&'static str]> {
 /// `arsort`), a recursive array walked (`array_replace_recursive`,
 /// `array_walk_recursive`), an uninitialised `DateTimeZone` subclass
 /// (`date_create`, `date_create_immutable`) and an uninitialised
-/// `SimpleXMLElement` subclass cast to `bool` (`boolval`, `array_filter`
-/// without a callback). In byte order.
+/// `SimpleXMLElement` subclass cast to `bool` (`boolval`). `array_filter`'s row
+/// is that `Error` only without a `$mode` ([`throws_at_arity`]): PHP 8.6 raises a
+/// `ValueError` for a mode outside its constants. In byte order.
 const REFERENCE_VALUE_ERROR: &[&str] = &[
     "array_filter",
     "array_keys",
@@ -366,9 +414,6 @@ const THROWLESS_NAMES: &[&str] = &[
     "fclose",
     "feof",
     "fflush",
-    "file_exists",
-    "filemtime",
-    "filesize",
     "floatval",
     "floor",
     "fmod",
@@ -381,7 +426,6 @@ const THROWLESS_NAMES: &[&str] = &[
     "get_object_vars",
     "getcwd",
     "getdate",
-    "getenv",
     "gethostname",
     "getmypid",
     "getrandmax",
@@ -404,27 +448,21 @@ const THROWLESS_NAMES: &[&str] = &[
     "is_array",
     "is_bool",
     "is_countable",
-    "is_dir",
     "is_double",
-    "is_executable",
-    "is_file",
     "is_finite",
     "is_float",
     "is_infinite",
     "is_int",
     "is_integer",
     "is_iterable",
-    "is_link",
     "is_long",
     "is_nan",
     "is_null",
     "is_numeric",
     "is_object",
-    "is_readable",
     "is_resource",
     "is_scalar",
     "is_string",
-    "is_writable",
     "join",
     "key",
     "key_exists",
@@ -448,7 +486,6 @@ const THROWLESS_NAMES: &[&str] = &[
     "nl2br",
     "octdec",
     "ord",
-    "pathinfo",
     "phpversion",
     "pi",
     "posix_getpid",
@@ -602,13 +639,14 @@ mod tests {
         use super::{REFERENCE_VALUE_ERROR, throws_of_literals};
         assert!(REFERENCE_VALUE_ERROR.windows(2).all(|w| w[0] < w[1]), "sorted, no duplicates");
         for name in REFERENCE_VALUE_ERROR {
-            assert_eq!(throws_of(name), Some(&["Error"][..]), "{name}: the row");
-            assert_eq!(throws_of_literals(name), Some(&[][..]), "{name}: over literals");
+            let row = super::throws_at_arity(name, 2).or_else(|| throws_of(name));
+            assert_eq!(row, Some(&["Error"][..]), "{name}: the row at two arguments");
+            assert_eq!(throws_of_literals(name, 2), Some(&[][..]), "{name}: over literals");
         }
-        assert_eq!(throws_of_literals("IN_ARRAY"), Some(&[][..]), "case-insensitive");
+        assert_eq!(throws_of_literals("IN_ARRAY", 2), Some(&[][..]), "case-insensitive");
         // Every other answer is `throws_of`'s.
         for name in ["intdiv", "dirname", "strlen", "json_decode", "class_exists", "ksort"] {
-            assert_eq!(throws_of_literals(name), throws_of(name), "{name}");
+            assert_eq!(throws_of_literals(name, 1), throws_of(name), "{name}");
         }
     }
 
@@ -732,9 +770,40 @@ mod tests {
             ("date_create_immutable", "Error: an uninitialised DateTimeZone subclass"),
             ("boolval", "Error: an uninitialised SimpleXMLElement subclass"),
             ("array_filter", "Error: an uninitialised SimpleXMLElement subclass"),
+            ("pathinfo", "ValueError on 8.6: $flags outside PATHINFO_*"),
+            ("file_exists", "ValueError on 8.6: a NUL byte in the path"),
+            ("is_dir", "ValueError on 8.6: a NUL byte in the path"),
+            ("getenv", "ValueError on 8.6: a NUL byte in the name"),
         ];
         for (name, why) in refused {
             assert!(!THROWLESS_NAMES.contains(&name), "{name}: {why}");
+        }
+    }
+
+    /// The raises PHP 8.6.0 added to the pin (issue #1153), each witnessed on 8.6.0 and
+    /// absent on 8.5: the row is the pin's, and the call without the argument that
+    /// carries the value raises less.
+    #[test]
+    fn the_raises_the_8_6_pin_added_are_rows() {
+        use super::throws_at_arity;
+        assert_eq!(throws_of("pathinfo"), Some(&["ValueError"][..]));
+        assert_eq!(throws_at_arity("pathinfo", 1), Some(&[][..]));
+        assert_eq!(throws_at_arity("pathinfo", 2), None);
+        assert_eq!(throws_of("array_filter"), Some(&["ValueError", "Error"][..]));
+        assert_eq!(throws_at_arity("array_filter", 2), Some(&["Error"][..]));
+        assert_eq!(throws_at_arity("array_filter", 3), None);
+        // Over literals, the arity's row: the `Error` no literal raises, then `$mode`'s.
+        assert_eq!(super::throws_of_literals("array_filter", 1), Some(&[][..]));
+        assert_eq!(super::throws_of_literals("array_filter", 3), throws_of("array_filter"));
+        assert_eq!(super::throws_of_literals("pathinfo", 1), Some(&[][..]));
+        assert_eq!(super::throws_of_literals("pathinfo", 2), Some(&["ValueError"][..]));
+        for name in ["file_exists", "is_dir", "filesize", "is_readable", "getenv"] {
+            assert_eq!(throws_of(name), Some(&["ValueError"][..]), "{name}");
+        }
+        assert_eq!(throws_at_arity("getenv", 0), Some(&[][..]));
+        // The stream operations stay on the table: 8.6's stream errors are the context's.
+        for name in ["fwrite", "fclose", "fseek", "stream_get_meta_data"] {
+            assert_eq!(throws_of(name), Some(&[][..]), "{name}");
         }
     }
 }

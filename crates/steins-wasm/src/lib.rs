@@ -597,12 +597,13 @@ mod replay {
     /// other name — and answered, honestly, with a structured not-found.
     const REFLECT_DUMPTYPE_KEY: &str = r#"{"method":"reflect","params":{"target":"dumptype"}}"#;
 
+    /// The flagship's answers from a 64-bit engine at the catalog's pinned minor.
     fn answered_table() -> HashMap<String, serde_json::Value> {
         HashMap::from([
             (
                 ENV_KEY.to_owned(),
                 serde_json::json!({
-                    "php_version": "8.5.8",
+                    "php_version": "8.6.0",
                     "extensions": ["Core", "standard"],
                     "sapi": "cli",
                     "int_size": 8,
@@ -661,9 +662,9 @@ mod replay {
         ])
     }
 
-    /// The `env` answer php-wasm 0.1.0 actually gives: PHP 8.5.2 (pinned minor)
-    /// on a 32-bit `embed` build — this row, not the version string alone,
-    /// decides what is live.
+    /// The `env` answer php-wasm 0.1.0 actually gives: PHP 8.5.2 on a 32-bit
+    /// `embed` build. The width decides most of what is live; since the catalog
+    /// pin moved to 8.6 (issue #1153) the minor is a skew as well.
     fn php_wasm_env() -> serde_json::Value {
         serde_json::json!({
             "php_version": "8.5.2",
@@ -952,13 +953,93 @@ mod replay {
         let v = check_replay(FLAGSHIP, answered_table());
         assert_eq!(pending_of(&v), Vec::<String>::new());
         let boot = &v["boot"];
-        assert_eq!(boot["php_version"], "8.5.8");
+        assert_eq!(boot["php_version"], "8.6.0");
         assert_eq!(boot["int_size"], 8);
         assert_eq!(boot["fold_lane"], "full");
         assert_eq!(boot["curated_rows"], true);
         assert_eq!(boot["absence_family"], true);
         assert!(boot.get("refused_folds").is_none(), "nothing is refused on the full lane");
         assert!(boot.get("unverified_folds").is_none(), "…and nothing is unverified there either");
+    }
+
+    /// The same 64-bit machine one minor below the pin (issue #1153): the folds and
+    /// the absence family do not depend on the pin, and the curated rows do. A
+    /// curated row is verified at `PINNED_PHP` and nowhere else, so an 8.5 engine
+    /// loses the refinements and, through the same gate, the resource lanes.
+    #[test]
+    fn a_64_bit_engine_off_the_pinned_minor_loses_the_curated_rows() {
+        let mut table = answered_table();
+        table.insert(
+            ENV_KEY.to_owned(),
+            serde_json::json!({
+                "php_version": "8.5.8",
+                "extensions": ["Core", "standard"],
+                "sapi": "cli",
+                "int_size": 8,
+            }),
+        );
+        let v = check_replay(FLAGSHIP, table);
+        assert_eq!(pending_of(&v), Vec::<String>::new());
+        let boot = &v["boot"];
+        assert_eq!(boot["fold_lane"], "full", "a fold is the engine's own answer");
+        assert_eq!(boot["absence_family"], true, "existence is the engine's own answer");
+        assert_eq!(boot["curated_rows"], false, "8.5 is not the pinned minor");
+    }
+
+    /// Run `source` under `contracts` against `env`, answering every reflection
+    /// question with not-found until the run settles (the names it asks about are
+    /// the snippet's own classes), and return the finding ids.
+    fn contract_ids_at(source: &str, env: serde_json::Value) -> Vec<String> {
+        let mut table = HashMap::from([(ENV_KEY.to_owned(), env)]);
+        let mut v = serde_json::Value::Null;
+        for _ in 0..4 {
+            let mut folder = TableFolder::with_table(table.clone());
+            let mut envelope = check_with_folder(source, Some("contracts"), &mut folder);
+            v = with_replay_extras(&mut envelope, &mut folder);
+            let pending = pending_of(&v);
+            if pending.is_empty() {
+                break;
+            }
+            for key in pending {
+                let ask: serde_json::Value = serde_json::from_str(&key).expect("a key parses");
+                let answer = serde_json::json!({
+                    "kind": "reflection",
+                    "target": ask["params"]["target"],
+                    "exists": false,
+                    "function": false,
+                    "class_like": false,
+                    "return_type": serde_json::Value::Null,
+                    "return_type_tentative": false,
+                });
+                table.insert(key, answer);
+            }
+        }
+        assert_eq!(pending_of(&v), Vec::<String>::new(), "the run settles");
+        let findings = v["findings"].as_array().expect("findings");
+        findings.iter().map(|f| f["id"].as_str().expect("id").to_owned()).collect()
+    }
+
+    /// What the playground's PHP 8.5 loses beyond the curated rows, which its
+    /// 32-bit width already turned off: the catalog-backed is-a verdict (ADR-0052
+    /// A11) is demoted at a minor other than the pin, so a method missing on every
+    /// class that can pass an `instanceof` against an interface is no longer
+    /// reported. The same 32-bit machine at the pinned minor reports it.
+    #[test]
+    fn the_playground_engine_off_the_pinned_minor_loses_the_descendant_closure() {
+        const SRC: &str = "<?php
+interface Named { public function name(): string; }
+class Account { public function id(): int { return 1; } }
+final class NamedAccount extends Account implements Named {
+    public function name(): string { return 'n'; }
+}
+function f(Account $a): void {
+    if ($a instanceof Named) { echo $a->missing(); }
+}
+";
+        assert_eq!(contract_ids_at(SRC, php_wasm_env()), Vec::<String>::new(), "8.5 is skewed");
+        let mut pinned = php_wasm_env();
+        pinned["php_version"] = serde_json::json!("8.6.0");
+        assert_eq!(contract_ids_at(SRC, pinned), vec!["call.undefined-method"], "the pin reports it");
     }
 
     /// A run that could not reach the engine describes nothing, and SAYS so:
