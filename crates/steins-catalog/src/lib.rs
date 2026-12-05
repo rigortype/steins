@@ -157,6 +157,7 @@ pub use knowledge::{
     FlagGatedThrow,
     flag_gated_throw,
     knows,
+    refuses_nul_byte,
     throws_at_arity,
     throws_of,
     throws_of_literals,

@@ -200,25 +200,59 @@ pub fn throws_at_arity(name: &str, positional: usize) -> Option<&'static [&'stat
     }
 }
 
-/// [`throws_of`] for a call whose every argument is a **flat literal** (a scalar,
-/// or an array literal of scalars): the one question where a value the row
-/// exists for cannot be passed.
+/// [`throws_of`] for a call of **`positional`** positional arguments, every one a
+/// **flat literal** (a scalar, or an array literal of scalars): the one question
+/// where a value the row exists for cannot be passed. The row read is the
+/// arity's ([`throws_at_arity`]) where that is narrower, so `pathinfo('/a/b.c')`
+/// is not charged the `ValueError` of a `$flags` it did not pass.
 ///
 /// A name in `REFERENCE_VALUE_ERROR` carries the row `["Error"]` because an
 /// `array` parameter admits an array that contains itself by reference, and a
 /// `DateTimeZone` parameter a subclass that never ran the parent's constructor.
 /// No literal is either, so such a call raises nothing, and the answer is the
-/// empty row. Any other name answers as [`throws_of`] does.
+/// empty row.
+///
+/// A name that [`refuses_nul_byte`] carries the row `["ValueError"]` for a NUL
+/// byte in its string argument and for nothing else, so a literal call raises
+/// nothing **once the caller has ruled the NUL byte out**: the empty row is the
+/// answer for a call none of whose string literals holds one, and a caller that
+/// cannot say so asks [`throws_of`]. Any other name answers as [`throws_of`] does.
 #[must_use]
-pub fn throws_of_literals(name: &str) -> Option<&'static [&'static str]> {
-    let row = throws_of(name);
+pub fn throws_of_literals(name: &str, positional: usize) -> Option<&'static [&'static str]> {
+    let row = throws_at_arity(name, positional).or_else(|| throws_of(name));
     if row.is_some_and(|r| r == ["Error"])
         && REFERENCE_VALUE_ERROR.binary_search(&lowercase(name).as_str()).is_ok()
     {
         return Some(&[]);
     }
+    if refuses_nul_byte(name) {
+        return Some(&[]);
+    }
     row
 }
+
+/// Whether `name`'s whole throw row is the `ValueError` PHP raises for a NUL byte
+/// in its string argument (`Z_PARAM_PATH*`): the names PHP 8.6.0 moved onto the
+/// path parser, which answered `false` for a NUL byte on 8.5. A call whose string
+/// literals hold no NUL byte raises nothing ([`throws_of_literals`]).
+#[must_use]
+pub fn refuses_nul_byte(name: &str) -> bool {
+    NUL_BYTE_VALUE_ERROR.binary_search(&lowercase(name).as_str()).is_ok()
+}
+
+/// The names [`refuses_nul_byte`] answers for, in byte order.
+const NUL_BYTE_VALUE_ERROR: &[&str] = &[
+    "file_exists",
+    "filemtime",
+    "filesize",
+    "getenv",
+    "is_dir",
+    "is_executable",
+    "is_file",
+    "is_link",
+    "is_readable",
+    "is_writable",
+];
 
 /// The names whose throw row is the `Error` a value that no literal is raises:
 /// two distinct arrays that contain themselves compared (`in_array`,
@@ -226,10 +260,11 @@ pub fn throws_of_literals(name: &str) -> Option<&'static [&'static str]> {
 /// `arsort`), a recursive array walked (`array_replace_recursive`,
 /// `array_walk_recursive`), an uninitialised `DateTimeZone` subclass
 /// (`date_create`, `date_create_immutable`) and an uninitialised
-/// `SimpleXMLElement` subclass cast to `bool` (`boolval`). `array_filter` raises
-/// that `Error` too, and is not here since its row also carries the `ValueError`
-/// PHP 8.6 raises for a literal `$mode`. In byte order.
+/// `SimpleXMLElement` subclass cast to `bool` (`boolval`). `array_filter`'s row
+/// is that `Error` only without a `$mode` ([`throws_at_arity`]): PHP 8.6 raises a
+/// `ValueError` for a literal one. In byte order.
 const REFERENCE_VALUE_ERROR: &[&str] = &[
+    "array_filter",
     "array_keys",
     "array_replace_recursive",
     "array_search",
@@ -604,13 +639,14 @@ mod tests {
         use super::{REFERENCE_VALUE_ERROR, throws_of_literals};
         assert!(REFERENCE_VALUE_ERROR.windows(2).all(|w| w[0] < w[1]), "sorted, no duplicates");
         for name in REFERENCE_VALUE_ERROR {
-            assert_eq!(throws_of(name), Some(&["Error"][..]), "{name}: the row");
-            assert_eq!(throws_of_literals(name), Some(&[][..]), "{name}: over literals");
+            let row = super::throws_at_arity(name, 2).or_else(|| throws_of(name));
+            assert_eq!(row, Some(&["Error"][..]), "{name}: the row at two arguments");
+            assert_eq!(throws_of_literals(name, 2), Some(&[][..]), "{name}: over literals");
         }
-        assert_eq!(throws_of_literals("IN_ARRAY"), Some(&[][..]), "case-insensitive");
+        assert_eq!(throws_of_literals("IN_ARRAY", 2), Some(&[][..]), "case-insensitive");
         // Every other answer is `throws_of`'s.
         for name in ["intdiv", "dirname", "strlen", "json_decode", "class_exists", "ksort"] {
-            assert_eq!(throws_of_literals(name), throws_of(name), "{name}");
+            assert_eq!(throws_of_literals(name, 1), throws_of(name), "{name}");
         }
     }
 
@@ -756,7 +792,11 @@ mod tests {
         assert_eq!(throws_of("array_filter"), Some(&["ValueError", "Error"][..]));
         assert_eq!(throws_at_arity("array_filter", 2), Some(&["Error"][..]));
         assert_eq!(throws_at_arity("array_filter", 3), None);
-        assert_eq!(super::throws_of_literals("array_filter"), throws_of("array_filter"));
+        // Over literals, the arity's row: the `Error` no literal raises, then `$mode`'s.
+        assert_eq!(super::throws_of_literals("array_filter", 1), Some(&[][..]));
+        assert_eq!(super::throws_of_literals("array_filter", 3), throws_of("array_filter"));
+        assert_eq!(super::throws_of_literals("pathinfo", 1), Some(&[][..]));
+        assert_eq!(super::throws_of_literals("pathinfo", 2), Some(&["ValueError"][..]));
         for name in ["file_exists", "is_dir", "filesize", "is_readable", "getenv"] {
             assert_eq!(throws_of(name), Some(&["ValueError"][..]), "{name}");
         }
