@@ -350,8 +350,16 @@ fn spell_nested(ty: &ContractTy) -> String {
                 format!("iterable<{}, {}>", spell_nested(key), spell_nested(val))
             }
         }
-        ContractTy::Union(members) => spell_arms(members)
-            .unwrap_or_else(|| members.iter().map(spell_nested).collect::<Vec<_>>().join("|")),
+        // A nested union prints its float family as a top-level dump does
+        // (`list<float<0, 1>|float<1, 2>>` is `list<float<0.0, 2.0>>`); the
+        // absorption is denotation-preserving and touches no other arm.
+        ContractTy::Union(members) => {
+            let mut members = members.clone();
+            crate::normalize::absorb_float_arms(&mut members);
+            spell_arms(&members).unwrap_or_else(|| {
+                members.iter().map(spell_nested).collect::<Vec<_>>().join("|")
+            })
+        }
         ContractTy::Inter(members) => {
             members.iter().map(spell_nested).collect::<Vec<_>>().join("&")
         }
