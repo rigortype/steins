@@ -3614,7 +3614,10 @@ mod float_range_tests {
         assert_eq!(range("float<min, 100.0>").hi(), 100.0);
         assert_eq!(range("float<min, 100.0>").lo(), f64::NEG_INFINITY);
         assert_eq!(range("float<0.5, max>").hi(), f64::INFINITY);
-        assert_eq!(range("float<MIN, Max>"), FloatRange::new(f64::NEG_INFINITY, f64::INFINITY).unwrap());
+        assert_eq!(
+            range("float<MIN, Max>"),
+            FloatRange::new(f64::NEG_INFINITY, f64::INFINITY).unwrap()
+        );
         // A point is a legal interval.
         assert_eq!(range("float<1, 1>"), FloatRange::new(1.0, 1.0).unwrap());
     }
@@ -3699,13 +3702,16 @@ mod float_range_tests {
         assert_eq!(admits_fact(&ty, &wide), Certainty::Maybe);
         // No int of a disjoint fact widens into the interval: an exact `No`, as
         // `int<0, 100>` answers the same fact.
-        let above = Fact::refined(Base::Int, Refinement::Int(IntRange::new(101, i64::MAX).unwrap()), false);
+        let above =
+            Fact::refined(Base::Int, Refinement::Int(IntRange::new(101, i64::MAX).unwrap()), false);
         assert_eq!(admits_fact(&ty, &above), Certainty::No);
         assert_eq!(admits_fact(&lower_str("int<0, 100>").expect("lowers"), &above), Certainty::No);
         let any_int = Fact::General { base: Base::Int, nullable: false };
         assert_eq!(admits_fact(&ty, &any_int), Certainty::Maybe);
-        assert_eq!(admits_fact(&lower_str("float<min, max>").expect("lowers"), &any_int), Certainty::Yes);
-        assert_eq!(admits_fact(&lower_str("positive-float").expect("lowers"), &any_int), Certainty::Maybe);
+        let all = lower_str("float<min, max>").expect("lowers");
+        assert_eq!(admits_fact(&all, &any_int), Certainty::Yes);
+        let positive = lower_str("positive-float").expect("lowers");
+        assert_eq!(admits_fact(&positive, &any_int), Certainty::Maybe);
         let string = Fact::General { base: Base::String, nullable: false };
         assert_eq!(admits_fact(&ty, &string), Certainty::No);
         // A declared interval seeds the honest `float`, never a narrower claim.
@@ -3719,7 +3725,10 @@ mod float_range_tests {
     fn an_open_end_and_its_closed_spelling_are_one_range() {
         assert_eq!(range("float<5.0E-324, max>"), FloatRange::POSITIVE);
         assert_eq!(range("float<min, -5.0E-324>"), FloatRange::NEGATIVE);
-        assert_eq!(range("float<-1.7976931348623157E+308, 1.7976931348623157E+308>"), FloatRange::FINITE);
+        assert_eq!(
+            range("float<-1.7976931348623157E+308, 1.7976931348623157E+308>"),
+            FloatRange::FINITE
+        );
         assert_eq!(range("float<-0.0, 0.0>"), range("float<0, 0>"));
         assert_eq!(
             lower_str("extract-from<positive-float, float<5.0E-324, max>>"),
@@ -3767,7 +3776,11 @@ mod float_range_tests {
         assert_eq!(kw(range("float<1e-5, 1e17>")), "float<1.0E-5, 1.0E+17>");
         assert_eq!(kw(range("float<1.5, 1.5>")), "1.5");
         assert_eq!(kw(range("float<-0.0, 0>")), "0.0");
-        let arms = [ContractTy::Base(Base::Int), ContractTy::FloatIn(FloatRange::POSITIVE), ContractTy::Null];
+        let arms = [
+            ContractTy::Base(Base::Int),
+            ContractTy::FloatIn(FloatRange::POSITIVE),
+            ContractTy::Null,
+        ];
         assert_eq!(spell::spell_arms(&arms).as_deref(), Some("int|float<5.0E-324, max>|null"));
     }
 
@@ -3821,7 +3834,10 @@ mod float_range_tests {
         assert_eq!(deduped(vec![f("float<0, 1>"), f("float<0.5, 2>")]), vec![f("float<0, 2>")]);
         assert_eq!(deduped(vec![f("positive-float"), f("0.0")]), vec![f("non-negative-float")]);
         assert_eq!(deduped(vec![f("positive-float"), f("-0.0")]), vec![f("non-negative-float")]);
-        assert_eq!(deduped(vec![f("negative-float"), f("non-negative-float")]), vec![f("float<min, max>")]);
+        assert_eq!(
+            deduped(vec![f("negative-float"), f("non-negative-float")]),
+            vec![f("float<min, max>")]
+        );
         // An interior literal is subsumed; a gap is kept.
         assert_eq!(deduped(vec![f("float<0, 2>"), f("1.0")]), vec![f("float<0, 2>")]);
         assert_eq!(deduped(vec![f("float<0, 1>"), f("float<2, 3>")]).len(), 2);
@@ -3933,6 +3949,23 @@ mod float_range_tests {
         ] {
             assert_eq!(lowered(src), lowered(want), "{src}");
         }
+    }
+
+    /// A union nested in a container prints its float family merged, as the
+    /// top-level dump does, and leaves every other arm as written.
+    #[test]
+    fn a_nested_union_merges_its_float_arms() {
+        let spelled = |src: &str| spell::spell_nested_for_test(&lower_str(src).expect("lowers"));
+        assert_eq!(spelled("list<float<0, 1>|float<1, 2>>"), "list<float<0.0, 2.0>>");
+        assert_eq!(
+            spelled("array<string, float<0, 1>|0.5|null>"),
+            "array<string, float<0.0, 1.0>|null>"
+        );
+        assert_eq!(
+            spelled("list<float<0, 1>|float<2, 3>>"),
+            "list<float<0.0, 1.0>|float<2.0, 3.0>>"
+        );
+        assert_eq!(spelled("list<int|float>"), "list<int|float>");
     }
 
     /// A float literal covers an interval only when the interval is that point.
