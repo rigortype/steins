@@ -197,7 +197,7 @@ fn float_repr_matches_the_engine() {
         f64::MAX, f64::INFINITY, f64::NEG_INFINITY, 12_345_678_901_234_567.0, 0.000_123_456_789,
         // Exact ties between two shortest spellings: PHP keeps the even digit
         // (`1500000000000000.2`, `222507385850720.12`), Rust's `{:e}` rounds up.
-        1_500_000_000_000_000.25, f64::from_bits(0x42e9_4bd1_3631_6c04),
+        f64::from_bits(0x4315_50f7_dca7_0001), f64::from_bits(0x42e9_4bd1_3631_6c04),
         f64::from_bits(0x431f_9ec5_83bd_c705),
     ];
     let negated: Vec<f64> = cases.iter().map(|f| -f).collect();
