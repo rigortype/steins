@@ -51,9 +51,32 @@ def parse_file(path):
     i = 0
     n = len(lines)
     cur_ns = ""
+    # The preprocessor conditions open at the current line (gen_stub copies a stub's
+    # `#if`/`#ifdef` into the arginfo, so a class under one is registered only by a
+    # build where it holds: `SodiumCryptoXofShake128State` needs a libsodium with XOF).
+    guards = []
     while i < n:
         raw = lines[i]
         stripped = raw.lstrip()
+        pp = re.match(r'#\s*(ifdef|ifndef|if|elif|else|endif)\b\s*(.*)', stripped)
+        if pp:
+            # One frame per open `#if`: the conditions of its branches so far, and the
+            # condition in force, which for `#elif`/`#else` negates every earlier branch.
+            op, cond = pp.group(1), pp.group(2).strip()
+            if op in ('ifdef', 'ifndef'):
+                cond = f'defined({cond})'
+                cond = cond if op == 'ifdef' else f'!{cond}'
+            if op in ('ifdef', 'ifndef', 'if'):
+                guards.append({'seen': [cond], 'now': cond})
+            elif op in ('elif', 'else') and guards:
+                frame = guards[-1]
+                parts = [f'!({c})' for c in frame['seen']] + ([cond] if op == 'elif' else [])
+                frame['now'] = ' && '.join(parts)
+                frame['seen'].append(cond)
+            elif op == 'endif' and guards:
+                guards.pop()
+            i += 1
+            continue
         # A `namespace` statement: `namespace X {`, `namespace X;`, `namespace {`, and
         # the same with the brace on a following line (`namespace Random` then `{`,
         # which random.stub.php and php_dom.stub.php use). Accumulate lines up to the
@@ -109,6 +132,7 @@ def parse_file(path):
                 'extends': extends,
                 'implements': implements,
                 'aliases': class_aliases(lines, i),
+                'guard': ' && '.join(g['now'] for g in guards),
                 'file': os.path.relpath(path, ROOT),
                 'line': i + 1,
             })
@@ -161,7 +185,7 @@ try:
     commit = git("rev-parse", "HEAD")
 except (OSError, subprocess.CalledProcessError):
     sys.exit(f"extract_hierarchy.py: {ROOT} is not a checkout of a release tag "
-             "(set PHP_SRC_ROOT to one, e.g. a worktree of php-8.5.11)")
+             "(set PHP_SRC_ROOT to one, e.g. a worktree of php-8.6.0)")
 
 print(f"# total declarations parsed: {len(all_decls)}, unique names: {len(seen)}", file=sys.stderr)
 if dups:
@@ -200,5 +224,7 @@ for d in rows:
             print(f'{k} = {v}')
     if d['aliases']:
         print(f'aliases = {toml_list(d["aliases"])}')
+    if d['guard']:
+        print(f"guard = '{d['guard']}'")
     print(f"source = '{d['file']}:{d['line']}'")
     print()
