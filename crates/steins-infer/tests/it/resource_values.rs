@@ -57,7 +57,7 @@ impl Engine {
         Engine {
             declares: HashMap::new(),
             absent: Vec::new(),
-            version: "8.5.9".to_owned(),
+            version: "8.6.0".to_owned(),
             params: HashMap::new(),
         }
     }

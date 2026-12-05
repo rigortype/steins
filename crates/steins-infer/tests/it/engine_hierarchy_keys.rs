@@ -17,11 +17,11 @@
 //!   lack a class of a loaded extension that the pinned release added; or
 //! * the row is one of [`STUB_ONLY`].
 //!
-//! The table is the pinned release's (the stubs at tag `php-8.5.11`), so a row is a class
+//! The table is the pinned release's (the stubs at tag `php-8.6.0`), so a row is a class
 //! that release declares when its extension is built in. A row mined under a wrong key
 //! (`Dom\Text` as `Text`) is declared at the tag under that same wrong key, so it is
 //! absent with its extension loaded on a PHP of the pinned minor: unexplained. The
-//! catalog also holds the converse statically: every namespaced class PHP 8.5.11 declares
+//! catalog also holds the converse statically: every namespaced class PHP 8.6.0 declares
 //! is a row under its FQN (`every_namespaced_class_php_src_declares_is_keyed_by_fqn`).
 //!
 //! Skipped with a marker when no `php` answers.
