@@ -232,6 +232,14 @@ fn a_null_literal_is_admitted_only_where_the_parameter_is_nullable() {
     silent("", "strlen(null)", "`string $string` does not");
 }
 
+/// PHP 8.6 moved `getenv` onto the path parser (issue #1153): a NUL byte in the name is a
+/// `ValueError`, so the statement is a check and not dead; without one it still does nothing.
+#[test]
+fn a_nul_byte_the_path_parser_refuses_is_silence() {
+    silent("", "getenv(\"HO\\0ME\")", "a NUL byte is a ValueError on 8.6");
+    reports("", "getenv(\"HOME\")", "no NUL byte, nothing to raise");
+}
+
 #[test]
 fn a_nested_array_literal_is_silence() {
     // `implode(',', [[1]])` renders an element to a string and warns; the bar
@@ -309,6 +317,15 @@ fn a_callable_position_is_silence_even_under_a_literal() {
     // Both the declared-callable position and the exact typing refuse it.
     silent("", "array_filter([1], 'unlink')", "the callback runs user code");
     silent("", "array_filter([1], 'strlen')", "a builtin callback is still a callback");
+}
+
+/// The raises PHP 8.6 added for a flag argument (issue #1153) are the row of the
+/// call that passes it: without one, the literal call raises what it did on 8.5.
+#[test]
+fn a_raise_the_8_6_pin_added_for_a_flag_is_the_flag_calls() {
+    reports("", "array_filter([1, 0])", "no `$mode`, and no literal holds itself");
+    silent("", "array_filter([1, 0], null, 3)", "8.6 raises a `ValueError` for that `$mode`");
+    silent("", "pathinfo('/a/b.c', 99)", "8.6 raises a `ValueError` for those `$flags`");
 }
 
 #[test]

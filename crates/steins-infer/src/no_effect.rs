@@ -191,7 +191,7 @@ pub(crate) fn check_no_effect(
     let Some(name) = call.callee_ref.as_ref() else { return };
     let does_nothing = match cx.resolve_function(name) {
         FnResolution::Builtin(builtin) => {
-            builtin_does_nothing(&builtin) && literal_call_shape(&builtin, call)
+            builtin_does_nothing(&builtin, call.args.len()) && literal_call_shape(&builtin, call)
         }
         // The project half, deferred with the module doc's reason: its premise
         // is a whole-project fixpoint the walk does not force.
@@ -226,11 +226,13 @@ pub(crate) fn check_no_effect(
     });
 }
 
-/// The catalog's verdict on a builtin **name** — ADR-0096 §3's callee-side
-/// legs, each answered by its own catalog row, and each missing row a different
-/// kind of silence. Argument-blind by construction; [`literal_call_shape`] is
-/// the half that reads the call.
-fn builtin_does_nothing(name: &str) -> bool {
+/// The catalog's verdict on a builtin **name** called with `positional`
+/// arguments — ADR-0096 §3's callee-side legs, each answered by its own catalog
+/// row, and each missing row a different kind of silence. Blind to the
+/// arguments but for their count, which picks the throw row
+/// ([`steins_catalog::throws_of_literals`]); [`literal_call_shape`] is the half
+/// that reads the call.
+fn builtin_does_nothing(name: &str, positional: usize) -> bool {
     // The colour row. A name resolves to `FnResolution::Builtin` when it has a
     // colour OR an out-parameter row, so a name that reaches here without a
     // colour is one the wider half admitted — and that name is declined on its
@@ -258,10 +260,10 @@ fn builtin_does_nothing(name: &str) -> bool {
     // call is *known* not to raise. [`steins_catalog::throws_of`] answers
     // `Some(&[])` for exactly the audited names, so an unaudited builtin stays
     // silent here until its audit lands. The call is held to flat literals
-    // ([`literal_call_shape`]), which is the question `throws_of_literals`
-    // answers: the `Error` of `in_array` is two arrays that contain themselves,
-    // and no literal is one.
-    if !steins_catalog::throws_of_literals(name).is_some_and(<[_]>::is_empty) {
+    // ([`literal_call_shape`]) of this many arguments, which is the question
+    // `throws_of_literals` answers: the `Error` of `in_array` is two arrays that
+    // contain themselves, and no literal is one.
+    if !steins_catalog::throws_of_literals(name, positional).is_some_and(<[_]>::is_empty) {
         return false;
     }
     // The diagnostic and engine-state refusals, for the same reason in the
@@ -302,6 +304,14 @@ fn literal_call_shape(name: &str, call: &CallExpr) -> bool {
     let Some(facts) = steins_catalog::param_facts(name) else { return false };
     if STRING_LITERAL_ONLY.contains(&name)
         && !call.args.first().is_some_and(|a| matches!(a.value, ArgValue::Str(_)))
+    {
+        return false;
+    }
+    // The names PHP 8.6 moved onto the path parser raise a `ValueError` for a NUL
+    // byte and nothing else, and `throws_of_literals` answers them for a call that
+    // passes none: this is where that is ruled.
+    if steins_catalog::refuses_nul_byte(name)
+        && call.args.iter().any(|a| matches!(&a.value, ArgValue::Str(s) if s.as_bytes().contains(&0)))
     {
         return false;
     }
@@ -418,10 +428,10 @@ mod tests {
             assert!(labels.iter().all(|l| discardable(l)), "{name} declines on its colour: {labels:?}");
             assert!(steins_catalog::out_params(name).is_none(), "{name} declines on its out-param row");
             assert!(
-                steins_catalog::throws_of_literals(name).is_none_or(<[_]>::is_empty),
+                steins_catalog::throws_of_literals(name, 1).is_none_or(<[_]>::is_empty),
                 "{name} declines on its throw row"
             );
-            assert!(!builtin_does_nothing(name), "{name} must be refused");
+            assert!(!builtin_does_nothing(name, 1), "{name} must be refused");
         }
     }
 
@@ -432,7 +442,10 @@ mod tests {
     #[test]
     fn every_arity_set_row_refines_an_interval_the_rest_would_admit() {
         for (name, counts) in ARITY_SETS {
-            assert!(builtin_does_nothing(name), "{name} declines before arity is read");
+            assert!(
+                counts.iter().all(|&n| builtin_does_nothing(name, n)),
+                "{name} declines before arity is read"
+            );
             let facts = steins_catalog::param_facts(name)
                 .unwrap_or_else(|| panic!("{name} has no param facts"));
             assert!(facts.variadic.is_empty(), "{name} is variadic; an interval reads it right");
