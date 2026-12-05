@@ -20,12 +20,13 @@
 
 [meta]
 phpstan_src_commit = "dcde2be6ca3caae0e0d4bee6bfbc9fd39ea560e7"
-crosscheck_php = "8.5.10"
+crosscheck_php = "8.6.0"
 crosscheck_diffed = [
   "8.2.33",
   "8.3.33",
   "8.4.25",
   "8.5.10",
+  "8.6.0",
 ]
 miner = "docs/research/phpstan-mining/mine_function_map.php"
 generator = "cargo xtask mine-function-map"
@@ -83,10 +84,10 @@ not_lowerable_object_or_resource = 474
 not_lowerable_void_never_mixed = 139
 not_lowerable_unparseable = 304
 reflection_disagree = 76
-reflection_missing = 2791
-engine_typeless = 22
-admitted = 1710
-admitted_rich = 792
+reflection_missing = 2819
+engine_typeless = 0
+admitted = 1682
+admitted_rich = 776
 
 # The admitted rows: lowercased builtin name -> canonical phpdoc spelling.
 # The consumer re-lowers this string through the SAME `lower_str` ->
@@ -161,12 +162,6 @@ admitted_rich = 792
 "asinh" = "float"
 "asort" = "bool"
 "assert" = "bool"
-"ast\\get_kind_name" = "string"
-"ast\\get_metadata" = "array<int,ast\\Metadata>"
-"ast\\get_supported_versions" = "array<int, int>"
-"ast\\kind_uses_flags" = "bool"
-"ast\\parse_code" = "ast\\Node"
-"ast\\parse_file" = "ast\\Node"
 "atan" = "float"
 "atan2" = "float"
 "atanh" = "float"
@@ -555,28 +550,6 @@ admitted_rich = 792
 "gmp_testbit" = "bool"
 "gmp_xor" = "GMP"
 "gmstrftime" = "string|false"
-"gnupg_adddecryptkey" = "bool"
-"gnupg_addencryptkey" = "bool"
-"gnupg_addsignkey" = "bool"
-"gnupg_cleardecryptkeys" = "bool"
-"gnupg_clearencryptkeys" = "bool"
-"gnupg_clearsignkeys" = "bool"
-"gnupg_decrypt" = "string|false"
-"gnupg_decryptverify" = "array"
-"gnupg_deletekey" = "bool"
-"gnupg_encrypt" = "string|false"
-"gnupg_encryptsign" = "string|false"
-"gnupg_export" = "string|false"
-"gnupg_getengineinfo" = "array"
-"gnupg_geterror" = "string|false"
-"gnupg_getprotocol" = "int"
-"gnupg_import" = "false|array"
-"gnupg_keyinfo" = "false|array"
-"gnupg_listsignatures" = "null|array"
-"gnupg_setarmor" = "bool"
-"gnupg_setsignmode" = "bool"
-"gnupg_sign" = "string|false"
-"gnupg_verify" = "false|array"
 "grapheme_extract" = "string|false"
 "grapheme_stripos" = "int|false"
 "grapheme_stristr" = "string|false"
@@ -1872,6 +1845,12 @@ reflection_missing = [
   "apd_get_active_symbols",
   "apd_set_pprof_trace",
   "apd_set_session_trace_socket",
+  "ast\\get_kind_name",
+  "ast\\get_metadata",
+  "ast\\get_supported_versions",
+  "ast\\kind_uses_flags",
+  "ast\\parse_code",
+  "ast\\parse_file",
   "bbcode_add_element",
   "bbcode_add_smiley",
   "bbcode_destroy",
@@ -2527,7 +2506,29 @@ reflection_missing = [
   "geoip_time_zone_by_country_and_region",
   "get_magic_quotes_runtime",
   "getallheaders",
+  "gnupg_adddecryptkey",
+  "gnupg_addencryptkey",
+  "gnupg_addsignkey",
+  "gnupg_cleardecryptkeys",
+  "gnupg_clearencryptkeys",
+  "gnupg_clearsignkeys",
+  "gnupg_decrypt",
+  "gnupg_decryptverify",
+  "gnupg_deletekey",
+  "gnupg_encrypt",
+  "gnupg_encryptsign",
+  "gnupg_export",
+  "gnupg_getengineinfo",
+  "gnupg_geterror",
+  "gnupg_getprotocol",
   "gnupg_gettrustlist",
+  "gnupg_import",
+  "gnupg_keyinfo",
+  "gnupg_listsignatures",
+  "gnupg_setarmor",
+  "gnupg_setsignmode",
+  "gnupg_sign",
+  "gnupg_verify",
   "gopher_parsedir",
   "gupnp_context_get_host_ip",
   "gupnp_context_get_port",
@@ -4718,7 +4719,7 @@ reflection_missing = [
 "rewinddir" = ["false|null", "void"]
 "session_status" = ["PHP_SESSION_NONE|PHP_SESSION_DISABLED|PHP_SESSION_ACTIVE", "int"]
 "socket_addrinfo_lookup" = ["AddressInfo[]", "array|false"]
-"socket_cmsg_space" = ["int", "?int"]
+"socket_cmsg_space" = ["int", "?int (PHP 8.2.33)"]
 "sodium_add" = ["string", "void"]
 "sodium_increment" = ["string", "void"]
 "str_word_count" = ["int|false|array<int, string>", "array|int"]

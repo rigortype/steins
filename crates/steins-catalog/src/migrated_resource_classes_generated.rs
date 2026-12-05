@@ -26,15 +26,15 @@
 //                   Copyright (c) 2015 Andrew Morrison)
 //
 // phpstan-src pin: dcde2be6ca3caae0e0d4bee6bfbc9fd39ea560e7 (declared_returns.toml's, read with `git show`)
-// asked of PHP 8.5.10 via the real sidecar.
+// asked of PHP 8.6.0 via the real sidecar.
 //
 // Counts at the pin:
 //     368  base-map functions whose return type spells `resource`
 //      92  of those, the engine declares a class for (the `from` lists in the TOML)
 //      27  distinct classes (the table below)
 //     276  functions contributing no class, of which
-//     251    the engine does not have (an unloaded extension)
-//      22    still declare no return type (the producers ADR-0056 §8.2 admits)
+//     252    the engine does not have (an unloaded extension)
+//      21    still declare no return type (the producers ADR-0056 §8.2 admits)
 //       3    declare a type naming no class
 //
 // Each row: (lowercased class name, the engine's own casing). The lookup is

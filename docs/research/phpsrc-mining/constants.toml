@@ -67,14 +67,12 @@
 # its row; only a name actually REMOVED loses the value and keeps the row.
 
 [meta]
-php = "8.5.10"
+php = "8.6.0"
 miner = "docs/research/phpsrc-mining/mine_constants.php"
 generator = "cargo xtask mine-constants"
 extensions = [
   "Core",
   "PDO_ODBC",
-  "ast",
-  "brotli",
   "calendar",
   "curl",
   "date",
@@ -85,7 +83,6 @@ extensions = [
   "ftp",
   "gd",
   "gmp",
-  "gnupg",
   "hash",
   "iconv",
   "intl",
@@ -97,7 +94,6 @@ extensions = [
   "odbc",
   "openssl",
   "pcntl",
-  "pcov",
   "pcre",
   "pgsql",
   "posix",
@@ -126,6 +122,7 @@ diffed = [
   "8.3.33",
   "8.4.25",
   "8.5.10",
+  "8.6.0",
 ]
 
 [engines.build]
@@ -137,7 +134,8 @@ diffed = [
 "8.2.33" = { curl = "8.21.0", gd = "2.3.3", gmp = "6.3.0", iconv = "1.11/libiconv", icu = "73.2", ldap_sasl = "no", libpq = "18.6", libxml = "21503", libxslt = "absent", libzip = "1.11.4", mhash_bc = "no", oniguruma = "6.9.10", openssl = "811597872", packager = "nix", pcre = "10.47 2025-10-21", readline = "readline", sodium = "1.0.22", sqlite = "3.53.3", zlib = "4896", zlib_linkage = "shared" }
 "8.3.33" = { curl = "8.21.0", gd = "2.3.3", gmp = "6.3.0", iconv = "1.11/libiconv", icu = "73.2", ldap_sasl = "no", libpq = "18.6", libxml = "21503", libxslt = "absent", libzip = "1.11.4", mhash_bc = "no", oniguruma = "6.9.10", openssl = "811597872", packager = "nix", pcre = "10.47 2025-10-21", readline = "readline", sodium = "1.0.22", sqlite = "3.53.3", zlib = "4896", zlib_linkage = "shared" }
 "8.4.25" = { curl = "8.21.0", gd = "2.3.3", gmp = "6.3.0", iconv = "1.11/libiconv", icu = "73.2", ldap_sasl = "no", libpq = "18.6", libxml = "21503", libxslt = "absent", libzip = "1.11.4", mhash_bc = "no", oniguruma = "6.9.10", openssl = "811597872", packager = "nix", pcre = "10.47 2025-10-21", readline = "readline", sodium = "1.0.22", sqlite = "3.53.3", zlib = "4896", zlib_linkage = "shared" }
-"8.5.10" = { curl = "8.22.0", gd = "2.3.3", gmp = "6.3.0", iconv = "1.11/libiconv", icu = "78.3", ldap_sasl = "yes", libpq = "18.6", libxml = "20913", libxslt = "1.1.35", libzip = "1.11.4", mhash_bc = "yes", oniguruma = "6.9.10", openssl = "811597872", packager = "homebrew", pcre = "10.48 2026-08-31", readline = "libedit", sodium = "1.0.22", sqlite = "3.53.4", zlib = "4800", zlib_linkage = "static" }
+"8.5.10" = { curl = "8.21.0", gd = "2.3.3", gmp = "6.3.0", iconv = "1.11/libiconv", icu = "73.2", ldap_sasl = "no", libpq = "18.6", libxml = "21503", libxslt = "absent", libzip = "1.11.4", mhash_bc = "no", oniguruma = "6.9.10", openssl = "811597872", packager = "nix", pcre = "10.47 2025-10-21", readline = "readline", sodium = "1.0.22", sqlite = "3.53.3", zlib = "4896", zlib_linkage = "shared" }
+"8.6.0" = { curl = "8.23.0", gd = "2.3.3", gmp = "6.3.0", iconv = "1.11/libiconv", icu = "79.1", ldap_sasl = "yes", libpq = "19.0", libxml = "20913", libxslt = "1.1.35", libzip = "1.12.1", mhash_bc = "yes", oniguruma = "6.9.10", openssl = "1074790400", packager = "homebrew", pcre = "10.49 2026-09-28", readline = "libedit", sodium = "1.0.22", sqlite = "3.54.1", zlib = "4800", zlib_linkage = "static" }
 
 [counts]
 # mined      what `get_defined_constants(true)` had on the TOP engine, over
@@ -149,21 +147,22 @@ diffed = [
 #            the names the engines themselves disagreed about
 # declined   names whose boundary the presence run found and the build
 #            fingerprints took back — a packaging difference, not a minor
-mined = 3286
-rows = 2571
-gated = 80
+mined = 3086
+rows = 2358
+gated = 125
 value_less = 5
-declined_build_parity = 57
-refused_build = 693
+declined_build_parity = 58
+refused_build = 704
 refused_platform = 18
 refused_unrepresentable = 5
-refused_value_moves = 4
+refused_value_moves = 6
 
 [refused]
 build = [
   "AF_INET",
   "AF_INET6",
   "AF_UNIX",
+  "AF_UNSPEC",
   "AI_ADDRCONFIG",
   "AI_ALL",
   "AI_CANONNAME",
@@ -171,10 +170,19 @@ build = [
   "AI_NUMERICSERV",
   "AI_PASSIVE",
   "AI_V4MAPPED",
-  "BROTLI_DICTIONARY_SUPPORT",
-  "BROTLI_VERSION_TEXT",
   "CURLVERSION_NOW",
   "DEFAULT_INCLUDE_PATH",
+  "EAI_ADDRFAMILY",
+  "EAI_AGAIN",
+  "EAI_BADFLAGS",
+  "EAI_FAIL",
+  "EAI_FAMILY",
+  "EAI_NODATA",
+  "EAI_NONAME",
+  "EAI_OVERFLOW",
+  "EAI_SERVICE",
+  "EAI_SOCKTYPE",
+  "EAI_SYSTEM",
   "E_ALL",
   "GD_EXTRA_VERSION",
   "GD_MAJOR_VERSION",
@@ -190,7 +198,6 @@ build = [
   "GLOB_NOSORT",
   "GLOB_ONLYDIR",
   "GMP_VERSION",
-  "GNUPG_GPGME_VERSION",
   "ICONV_IMPL",
   "ICONV_VERSION",
   "INTL_ICU_DATA_VERSION",
@@ -279,6 +286,7 @@ build = [
   "PGSQL_CONNECTION_MADE",
   "PGSQL_CONNECTION_OK",
   "PGSQL_CONNECTION_SETENV",
+  "PGSQL_CONNECTION_SSL_STARTUP",
   "PGSQL_CONNECTION_STARTED",
   "PGSQL_COPY_IN",
   "PGSQL_COPY_OUT",
@@ -544,6 +552,8 @@ build = [
   "SO_TYPE",
   "SO_WANTMORE",
   "TCP_KEEPALIVE",
+  "TCP_KEEPCNT",
+  "TCP_KEEPINTVL",
   "TCP_NODELAY",
   "TCP_NOTSENT_LOWAT",
   "TOKEN_PARSE",
@@ -853,7 +863,6 @@ build = [
   "ZEND_VM_KIND",
   "ZLIB_VERNUM",
   "ZLIB_VERSION",
-  "pcov\\version",
 ]
 platform = [
   "DIRECTORY_SEPARATOR",
@@ -887,10 +896,12 @@ unrepresentable = [
 # name = [["<php version>", "<value>"], …] — every engine that HAS the
 # name at or above the row's `since`, low minor first. Two spellings here
 # are what refused the row.
-"FILTER_FLAG_GLOBAL_RANGE" = [["8.2.33", "268435456"], ["8.3.33", "268435456"], ["8.4.25", "268435456"], ["8.5.10", "536870912"]]
-"IDNA_DEFAULT" = [["8.2.33", "0"], ["8.3.33", "0"], ["8.4.25", "0"], ["8.5.10", "48"]]
-"IMAGETYPE_COUNT" = [["8.2.33", "20"], ["8.3.33", "20"], ["8.4.25", "20"], ["8.5.10", "22"]]
-"PASSWORD_BCRYPT_DEFAULT_COST" = [["8.2.33", "10"], ["8.3.33", "10"], ["8.4.25", "12"], ["8.5.10", "12"]]
+"CURLAUTH_ANY" = [["8.2.33", "4294967279"], ["8.3.33", "4294967279"], ["8.4.25", "4294967279"], ["8.5.10", "4294967279"], ["8.6.0", "4294967023"]]
+"CURLAUTH_ANYSAFE" = [["8.2.33", "4294967278"], ["8.3.33", "4294967278"], ["8.4.25", "4294967278"], ["8.5.10", "4294967278"], ["8.6.0", "4294967022"]]
+"FILTER_FLAG_GLOBAL_RANGE" = [["8.2.33", "268435456"], ["8.3.33", "268435456"], ["8.4.25", "268435456"], ["8.5.10", "536870912"], ["8.6.0", "536870912"]]
+"IDNA_DEFAULT" = [["8.2.33", "0"], ["8.3.33", "0"], ["8.4.25", "0"], ["8.5.10", "0"], ["8.6.0", "48"]]
+"IMAGETYPE_COUNT" = [["8.2.33", "20"], ["8.3.33", "20"], ["8.4.25", "20"], ["8.5.10", "22"], ["8.6.0", "22"]]
+"PASSWORD_BCRYPT_DEFAULT_COST" = [["8.2.33", "10"], ["8.3.33", "10"], ["8.4.25", "12"], ["8.5.10", "12"], ["8.6.0", "12"]]
 
 [declined.build_parity]
 # name = [["since|until", "<lower php>", "<upper php>", "<fact>"], …] —
@@ -898,63 +909,64 @@ unrepresentable = [
 # comparable there. The row keeps its value and loses the range — and a
 # name the TOP build lacks loses its row outright, since a departure it
 # cannot prove is the only thing that row would have said.
-"CURLFOLLOW_ALL" = [["since", "8.4.25", "8.5.10", "curl"]]
-"CURLFOLLOW_FIRSTONLY" = [["since", "8.4.25", "8.5.10", "curl"]]
-"CURLFOLLOW_OBEYCODE" = [["since", "8.4.25", "8.5.10", "curl"]]
-"CURLINFO_CONN_ID" = [["since", "8.4.25", "8.5.10", "curl"]]
-"CURLINFO_HTTPAUTH_USED" = [["since", "8.4.25", "8.5.10", "curl"]]
-"CURLINFO_PROXYAUTH_USED" = [["since", "8.4.25", "8.5.10", "curl"]]
-"CURLINFO_QUEUE_TIME_T" = [["since", "8.4.25", "8.5.10", "curl"]]
-"CURLINFO_USED_PROXY" = [["since", "8.4.25", "8.5.10", "curl"]]
-"CURLOPT_INFILESIZE_LARGE" = [["since", "8.4.25", "8.5.10", "curl"]]
-"CURLOPT_SSL_SIGNATURE_ALGORITHMS" = [["since", "8.4.25", "8.5.10", "curl"]]
-"IMAGETYPE_HEIF" = [["since", "8.4.25", "8.5.10", "zlib_linkage"]]
-"IMAGETYPE_SVG" = [["since", "8.4.25", "8.5.10", "zlib_linkage"]]
-"IMAGETYPE_SWC" = [["since", "8.4.25", "8.5.10", "zlib_linkage"]]
-"LDAP_OPT_X_SASL_AUTHCID" = [["since", "8.4.25", "8.5.10", "ldap_sasl"]]
-"LDAP_OPT_X_SASL_AUTHZID" = [["since", "8.4.25", "8.5.10", "ldap_sasl"]]
-"LDAP_OPT_X_SASL_MECH" = [["since", "8.4.25", "8.5.10", "ldap_sasl"]]
-"LDAP_OPT_X_SASL_REALM" = [["since", "8.4.25", "8.5.10", "ldap_sasl"]]
-"LIBXML_NO_XXE" = [["until", "8.4.25", "8.5.10", "libxml"]]
-"MHASH_ADLER32" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_CRC32" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_CRC32B" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_CRC32C" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_FNV132" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_FNV164" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_FNV1A32" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_FNV1A64" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_GOST" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_HAVAL128" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_HAVAL160" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_HAVAL192" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_HAVAL224" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_HAVAL256" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_JOAAT" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_MD2" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_MD4" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_MD5" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_MURMUR3A" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_MURMUR3C" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_MURMUR3F" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_RIPEMD128" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_RIPEMD160" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_RIPEMD256" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_RIPEMD320" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_SHA1" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_SHA224" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_SHA256" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_SHA384" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_SHA512" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_SNEFRU256" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_TIGER" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_TIGER128" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_TIGER160" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_WHIRLPOOL" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_XXH128" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_XXH3" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_XXH32" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
-"MHASH_XXH64" = [["since", "8.4.25", "8.5.10", "mhash_bc"]]
+"ARRAY_FILTER_USE_VALUE" = [["since", "8.5.10", "8.6.0", "zlib_linkage"]]
+"CURLINFO_SIZE_DELIVERED" = [["since", "8.5.10", "8.6.0", "curl"]]
+"CURLOPT_SEEKFUNCTION" = [["since", "8.5.10", "8.6.0", "curl"]]
+"CURL_READFUNC_ABORT" = [["since", "8.5.10", "8.6.0", "curl"]]
+"CURL_SEEKFUNC_CANTSEEK" = [["since", "8.5.10", "8.6.0", "curl"]]
+"CURL_SEEKFUNC_FAIL" = [["since", "8.5.10", "8.6.0", "curl"]]
+"CURL_SEEKFUNC_OK" = [["since", "8.5.10", "8.6.0", "curl"]]
+"IMAGETYPE_SWC" = [["since", "8.5.10", "8.6.0", "zlib_linkage"]]
+"LDAP_OPT_X_SASL_AUTHCID" = [["since", "8.5.10", "8.6.0", "ldap_sasl"]]
+"LDAP_OPT_X_SASL_AUTHZID" = [["since", "8.5.10", "8.6.0", "ldap_sasl"]]
+"LDAP_OPT_X_SASL_MECH" = [["since", "8.5.10", "8.6.0", "ldap_sasl"]]
+"LDAP_OPT_X_SASL_REALM" = [["since", "8.5.10", "8.6.0", "ldap_sasl"]]
+"LIBXML_NO_XXE" = [["until", "8.5.10", "8.6.0", "libxml"]]
+"MHASH_ADLER32" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_CRC32" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_CRC32B" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_CRC32C" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_FNV132" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_FNV164" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_FNV1A32" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_FNV1A64" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_GOST" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_HAVAL128" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_HAVAL160" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_HAVAL192" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_HAVAL224" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_HAVAL256" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_JOAAT" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_MD2" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_MD4" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_MD5" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_MURMUR3A" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_MURMUR3C" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_MURMUR3F" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_RIPEMD128" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_RIPEMD160" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_RIPEMD256" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_RIPEMD320" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_SHA1" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_SHA224" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_SHA256" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_SHA384" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_SHA512" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_SNEFRU256" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_TIGER" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_TIGER128" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_TIGER160" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_WHIRLPOOL" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_XXH128" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_XXH3" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_XXH32" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"MHASH_XXH64" = [["since", "8.5.10", "8.6.0", "mhash_bc"]]
+"OPENSSL_RSA_PSS_SALTLEN_AUTO" = [["since", "8.5.10", "8.6.0", "openssl"]]
+"OPENSSL_RSA_PSS_SALTLEN_DIGEST" = [["since", "8.5.10", "8.6.0", "openssl"]]
+"OPENSSL_RSA_PSS_SALTLEN_MAX" = [["since", "8.5.10", "8.6.0", "openssl"]]
+"STREAM_CRYPTO_STATUS_NONE" = [["since", "8.5.10", "8.6.0", "zlib_linkage"]]
+"STREAM_CRYPTO_STATUS_WANT_READ" = [["since", "8.5.10", "8.6.0", "zlib_linkage"]]
+"STREAM_CRYPTO_STATUS_WANT_WRITE" = [["since", "8.5.10", "8.6.0", "zlib_linkage"]]
 
 [const]
 # name = { ext, t?, v?, since?, until? } — `v` is the value's SPELLING: a
@@ -988,21 +1000,12 @@ unrepresentable = [
 "APACHE_MAP" = { ext = "soap", t = "int", v = "200" }
 "ARRAY_FILTER_USE_BOTH" = { ext = "standard", t = "int", v = "1" }
 "ARRAY_FILTER_USE_KEY" = { ext = "standard", t = "int", v = "2" }
+"ARRAY_FILTER_USE_VALUE" = { ext = "standard", t = "int", v = "0" }
 "ASSERT_ACTIVE" = { ext = "standard", t = "int", v = "1" }
 "ASSERT_BAIL" = { ext = "standard", t = "int", v = "3" }
 "ASSERT_CALLBACK" = { ext = "standard", t = "int", v = "2" }
 "ASSERT_EXCEPTION" = { ext = "standard", t = "int", v = "5" }
 "ASSERT_WARNING" = { ext = "standard", t = "int", v = "4" }
-"BROTLI_COMPRESS_LEVEL_DEFAULT" = { ext = "brotli", t = "int", v = "11" }
-"BROTLI_COMPRESS_LEVEL_MAX" = { ext = "brotli", t = "int", v = "11" }
-"BROTLI_COMPRESS_LEVEL_MIN" = { ext = "brotli", t = "int", v = "0" }
-"BROTLI_FINISH" = { ext = "brotli", t = "int", v = "2" }
-"BROTLI_FLUSH" = { ext = "brotli", t = "int", v = "1" }
-"BROTLI_FONT" = { ext = "brotli", t = "int", v = "2" }
-"BROTLI_GENERIC" = { ext = "brotli", t = "int", v = "0" }
-"BROTLI_PROCESS" = { ext = "brotli", t = "int", v = "0" }
-"BROTLI_TEXT" = { ext = "brotli", t = "int", v = "1" }
-"BROTLI_VERSION_NUMBER" = { ext = "brotli", t = "int", v = "16785408" }
 "CAL_DOW_DAYNO" = { ext = "calendar", t = "int", v = "0" }
 "CAL_DOW_LONG" = { ext = "calendar", t = "int", v = "1" }
 "CAL_DOW_SHORT" = { ext = "calendar", t = "int", v = "2" }
@@ -1053,8 +1056,6 @@ unrepresentable = [
 "CURLALTSVC_H2" = { ext = "curl", t = "int", v = "16" }
 "CURLALTSVC_H3" = { ext = "curl", t = "int", v = "32" }
 "CURLALTSVC_READONLYFILE" = { ext = "curl", t = "int", v = "4" }
-"CURLAUTH_ANY" = { ext = "curl", t = "int", v = "4294967279" }
-"CURLAUTH_ANYSAFE" = { ext = "curl", t = "int", v = "4294967278" }
 "CURLAUTH_AWS_SIGV4" = { ext = "curl", t = "int", v = "128" }
 "CURLAUTH_BASIC" = { ext = "curl", t = "int", v = "1" }
 "CURLAUTH_BEARER" = { ext = "curl", t = "int", v = "64" }
@@ -1141,9 +1142,9 @@ unrepresentable = [
 "CURLE_URL_MALFORMAT_USER" = { ext = "curl", t = "int", v = "4" }
 "CURLE_WEIRD_SERVER_REPLY" = { ext = "curl", t = "int", v = "8" }
 "CURLE_WRITE_ERROR" = { ext = "curl", t = "int", v = "23" }
-"CURLFOLLOW_ALL" = { ext = "curl", t = "int", v = "1" }
-"CURLFOLLOW_FIRSTONLY" = { ext = "curl", t = "int", v = "3" }
-"CURLFOLLOW_OBEYCODE" = { ext = "curl", t = "int", v = "2" }
+"CURLFOLLOW_ALL" = { ext = "curl", t = "int", v = "1", since = "8.5" }
+"CURLFOLLOW_FIRSTONLY" = { ext = "curl", t = "int", v = "3", since = "8.5" }
+"CURLFOLLOW_OBEYCODE" = { ext = "curl", t = "int", v = "2", since = "8.5" }
 "CURLFTPAUTH_DEFAULT" = { ext = "curl", t = "int", v = "0" }
 "CURLFTPAUTH_SSL" = { ext = "curl", t = "int", v = "1" }
 "CURLFTPAUTH_TLS" = { ext = "curl", t = "int", v = "2" }
@@ -1175,7 +1176,7 @@ unrepresentable = [
 "CURLINFO_CONDITION_UNMET" = { ext = "curl", t = "int", v = "2097187" }
 "CURLINFO_CONNECT_TIME" = { ext = "curl", t = "int", v = "3145733" }
 "CURLINFO_CONNECT_TIME_T" = { ext = "curl", t = "int", v = "6291508" }
-"CURLINFO_CONN_ID" = { ext = "curl", t = "int", v = "6291520" }
+"CURLINFO_CONN_ID" = { ext = "curl", t = "int", v = "6291520", since = "8.5" }
 "CURLINFO_CONTENT_LENGTH_DOWNLOAD" = { ext = "curl", t = "int", v = "3145743" }
 "CURLINFO_CONTENT_LENGTH_DOWNLOAD_T" = { ext = "curl", t = "int", v = "6291471" }
 "CURLINFO_CONTENT_LENGTH_UPLOAD" = { ext = "curl", t = "int", v = "3145744" }
@@ -1193,7 +1194,7 @@ unrepresentable = [
 "CURLINFO_HEADER_OUT" = { ext = "curl", t = "int", v = "2" }
 "CURLINFO_HEADER_SIZE" = { ext = "curl", t = "int", v = "2097163" }
 "CURLINFO_HTTPAUTH_AVAIL" = { ext = "curl", t = "int", v = "2097175" }
-"CURLINFO_HTTPAUTH_USED" = { ext = "curl", t = "int", v = "2097221" }
+"CURLINFO_HTTPAUTH_USED" = { ext = "curl", t = "int", v = "2097221", since = "8.5" }
 "CURLINFO_HTTP_CODE" = { ext = "curl", t = "int", v = "2097154" }
 "CURLINFO_HTTP_CONNECTCODE" = { ext = "curl", t = "int", v = "2097174" }
 "CURLINFO_HTTP_VERSION" = { ext = "curl", t = "int", v = "2097198" }
@@ -1212,10 +1213,10 @@ unrepresentable = [
 "CURLINFO_PRIVATE" = { ext = "curl", t = "int", v = "1048597" }
 "CURLINFO_PROTOCOL" = { ext = "curl", t = "int", v = "2097200" }
 "CURLINFO_PROXYAUTH_AVAIL" = { ext = "curl", t = "int", v = "2097176" }
-"CURLINFO_PROXYAUTH_USED" = { ext = "curl", t = "int", v = "2097222" }
+"CURLINFO_PROXYAUTH_USED" = { ext = "curl", t = "int", v = "2097222", since = "8.5" }
 "CURLINFO_PROXY_ERROR" = { ext = "curl", t = "int", v = "2097211" }
 "CURLINFO_PROXY_SSL_VERIFYRESULT" = { ext = "curl", t = "int", v = "2097199" }
-"CURLINFO_QUEUE_TIME_T" = { ext = "curl", t = "int", v = "6291521" }
+"CURLINFO_QUEUE_TIME_T" = { ext = "curl", t = "int", v = "6291521", since = "8.5" }
 "CURLINFO_REDIRECT_COUNT" = { ext = "curl", t = "int", v = "2097172" }
 "CURLINFO_REDIRECT_TIME" = { ext = "curl", t = "int", v = "3145747" }
 "CURLINFO_REDIRECT_TIME_T" = { ext = "curl", t = "int", v = "6291511" }
@@ -1229,6 +1230,7 @@ unrepresentable = [
 "CURLINFO_RTSP_SERVER_CSEQ" = { ext = "curl", t = "int", v = "2097190" }
 "CURLINFO_RTSP_SESSION_ID" = { ext = "curl", t = "int", v = "1048612" }
 "CURLINFO_SCHEME" = { ext = "curl", t = "int", v = "1048625" }
+"CURLINFO_SIZE_DELIVERED" = { ext = "curl", t = "int", v = "6291527" }
 "CURLINFO_SIZE_DOWNLOAD" = { ext = "curl", t = "int", v = "3145736" }
 "CURLINFO_SIZE_DOWNLOAD_T" = { ext = "curl", t = "int", v = "6291464" }
 "CURLINFO_SIZE_UPLOAD" = { ext = "curl", t = "int", v = "3145735" }
@@ -1246,7 +1248,7 @@ unrepresentable = [
 "CURLINFO_TEXT" = { ext = "curl", t = "int", v = "0", since = "8.4" }
 "CURLINFO_TOTAL_TIME" = { ext = "curl", t = "int", v = "3145731" }
 "CURLINFO_TOTAL_TIME_T" = { ext = "curl", t = "int", v = "6291506" }
-"CURLINFO_USED_PROXY" = { ext = "curl", t = "int", v = "2097218" }
+"CURLINFO_USED_PROXY" = { ext = "curl", t = "int", v = "2097218", since = "8.5" }
 "CURLKHMATCH_LAST" = { ext = "curl", t = "int", v = "3", since = "8.3" }
 "CURLKHMATCH_MISMATCH" = { ext = "curl", t = "int", v = "1", since = "8.3" }
 "CURLKHMATCH_MISSING" = { ext = "curl", t = "int", v = "2", since = "8.3" }
@@ -1357,7 +1359,7 @@ unrepresentable = [
 "CURLOPT_IGNORE_CONTENT_LENGTH" = { ext = "curl", t = "int", v = "136" }
 "CURLOPT_INFILE" = { ext = "curl", t = "int", v = "10009" }
 "CURLOPT_INFILESIZE" = { ext = "curl", t = "int", v = "14" }
-"CURLOPT_INFILESIZE_LARGE" = { ext = "curl", t = "int", v = "30115" }
+"CURLOPT_INFILESIZE_LARGE" = { ext = "curl", t = "int", v = "30115", since = "8.5" }
 "CURLOPT_INTERFACE" = { ext = "curl", t = "int", v = "10062" }
 "CURLOPT_IPRESOLVE" = { ext = "curl", t = "int", v = "113" }
 "CURLOPT_ISSUERCERT" = { ext = "curl", t = "int", v = "10170" }
@@ -1464,6 +1466,7 @@ unrepresentable = [
 "CURLOPT_SAFE_UPLOAD" = { ext = "curl", t = "int", v = "-1" }
 "CURLOPT_SASL_AUTHZID" = { ext = "curl", t = "int", v = "10289" }
 "CURLOPT_SASL_IR" = { ext = "curl", t = "int", v = "218" }
+"CURLOPT_SEEKFUNCTION" = { ext = "curl", t = "int", v = "20167" }
 "CURLOPT_SERVER_RESPONSE_TIMEOUT" = { ext = "curl", t = "int", v = "112", since = "8.4" }
 "CURLOPT_SERVICE_NAME" = { ext = "curl", t = "int", v = "10236" }
 "CURLOPT_SHARE" = { ext = "curl", t = "int", v = "10100" }
@@ -1496,7 +1499,7 @@ unrepresentable = [
 "CURLOPT_SSL_FALSESTART" = { ext = "curl", t = "int", v = "233" }
 "CURLOPT_SSL_OPTIONS" = { ext = "curl", t = "int", v = "216" }
 "CURLOPT_SSL_SESSIONID_CACHE" = { ext = "curl", t = "int", v = "150" }
-"CURLOPT_SSL_SIGNATURE_ALGORITHMS" = { ext = "curl", t = "int", v = "10328" }
+"CURLOPT_SSL_SIGNATURE_ALGORITHMS" = { ext = "curl", t = "int", v = "10328", since = "8.5" }
 "CURLOPT_SSL_VERIFYHOST" = { ext = "curl", t = "int", v = "81" }
 "CURLOPT_SSL_VERIFYPEER" = { ext = "curl", t = "int", v = "64" }
 "CURLOPT_SSL_VERIFYSTATUS" = { ext = "curl", t = "int", v = "232" }
@@ -1671,6 +1674,7 @@ unrepresentable = [
 "CURL_PREREQFUNC_OK" = { ext = "curl", t = "int", v = "0", since = "8.4" }
 "CURL_PUSH_DENY" = { ext = "curl", t = "int", v = "1" }
 "CURL_PUSH_OK" = { ext = "curl", t = "int", v = "0" }
+"CURL_READFUNC_ABORT" = { ext = "curl", t = "int", v = "268435456" }
 "CURL_READFUNC_PAUSE" = { ext = "curl", t = "int", v = "268435457" }
 "CURL_REDIR_POST_301" = { ext = "curl", t = "int", v = "1" }
 "CURL_REDIR_POST_302" = { ext = "curl", t = "int", v = "2" }
@@ -1687,6 +1691,9 @@ unrepresentable = [
 "CURL_RTSPREQ_SETUP" = { ext = "curl", t = "int", v = "4" }
 "CURL_RTSPREQ_SET_PARAMETER" = { ext = "curl", t = "int", v = "9" }
 "CURL_RTSPREQ_TEARDOWN" = { ext = "curl", t = "int", v = "7" }
+"CURL_SEEKFUNC_CANTSEEK" = { ext = "curl", t = "int", v = "2" }
+"CURL_SEEKFUNC_FAIL" = { ext = "curl", t = "int", v = "1" }
+"CURL_SEEKFUNC_OK" = { ext = "curl", t = "int", v = "0" }
 "CURL_SSLVERSION_DEFAULT" = { ext = "curl", t = "int", v = "0" }
 "CURL_SSLVERSION_MAX_DEFAULT" = { ext = "curl", t = "int", v = "65536" }
 "CURL_SSLVERSION_MAX_NONE" = { ext = "curl", t = "int", v = "0" }
@@ -1927,41 +1934,6 @@ unrepresentable = [
 "GMP_ROUND_MINUSINF" = { ext = "gmp", t = "int", v = "2" }
 "GMP_ROUND_PLUSINF" = { ext = "gmp", t = "int", v = "1" }
 "GMP_ROUND_ZERO" = { ext = "gmp", t = "int", v = "0" }
-"GNUPG_ERROR_EXCEPTION" = { ext = "gnupg", t = "int", v = "2" }
-"GNUPG_ERROR_SILENT" = { ext = "gnupg", t = "int", v = "3" }
-"GNUPG_ERROR_WARNING" = { ext = "gnupg", t = "int", v = "1" }
-"GNUPG_PK_DSA" = { ext = "gnupg", t = "int", v = "17" }
-"GNUPG_PK_ECC" = { ext = "gnupg", t = "int", v = "18" }
-"GNUPG_PK_ECDH" = { ext = "gnupg", t = "int", v = "302" }
-"GNUPG_PK_ECDSA" = { ext = "gnupg", t = "int", v = "301" }
-"GNUPG_PK_EDDSA" = { ext = "gnupg", t = "int", v = "303" }
-"GNUPG_PK_ELG" = { ext = "gnupg", t = "int", v = "20" }
-"GNUPG_PK_ELG_E" = { ext = "gnupg", t = "int", v = "16" }
-"GNUPG_PK_RSA" = { ext = "gnupg", t = "int", v = "1" }
-"GNUPG_PK_RSA_E" = { ext = "gnupg", t = "int", v = "2" }
-"GNUPG_PK_RSA_S" = { ext = "gnupg", t = "int", v = "3" }
-"GNUPG_PROTOCOL_CMS" = { ext = "gnupg", t = "int", v = "1" }
-"GNUPG_PROTOCOL_OpenPGP" = { ext = "gnupg", t = "int", v = "0" }
-"GNUPG_SIGSUM_BAD_POLICY" = { ext = "gnupg", t = "int", v = "1024" }
-"GNUPG_SIGSUM_CRL_MISSING" = { ext = "gnupg", t = "int", v = "256" }
-"GNUPG_SIGSUM_CRL_TOO_OLD" = { ext = "gnupg", t = "int", v = "512" }
-"GNUPG_SIGSUM_GREEN" = { ext = "gnupg", t = "int", v = "2" }
-"GNUPG_SIGSUM_KEY_EXPIRED" = { ext = "gnupg", t = "int", v = "32" }
-"GNUPG_SIGSUM_KEY_MISSING" = { ext = "gnupg", t = "int", v = "128" }
-"GNUPG_SIGSUM_KEY_REVOKED" = { ext = "gnupg", t = "int", v = "16" }
-"GNUPG_SIGSUM_RED" = { ext = "gnupg", t = "int", v = "4" }
-"GNUPG_SIGSUM_SIG_EXPIRED" = { ext = "gnupg", t = "int", v = "64" }
-"GNUPG_SIGSUM_SYS_ERROR" = { ext = "gnupg", t = "int", v = "2048" }
-"GNUPG_SIGSUM_VALID" = { ext = "gnupg", t = "int", v = "1" }
-"GNUPG_SIG_MODE_CLEAR" = { ext = "gnupg", t = "int", v = "2" }
-"GNUPG_SIG_MODE_DETACH" = { ext = "gnupg", t = "int", v = "1" }
-"GNUPG_SIG_MODE_NORMAL" = { ext = "gnupg", t = "int", v = "0" }
-"GNUPG_VALIDITY_FULL" = { ext = "gnupg", t = "int", v = "4" }
-"GNUPG_VALIDITY_MARGINAL" = { ext = "gnupg", t = "int", v = "3" }
-"GNUPG_VALIDITY_NEVER" = { ext = "gnupg", t = "int", v = "2" }
-"GNUPG_VALIDITY_ULTIMATE" = { ext = "gnupg", t = "int", v = "5" }
-"GNUPG_VALIDITY_UNDEFINED" = { ext = "gnupg", t = "int", v = "1" }
-"GNUPG_VALIDITY_UNKNOWN" = { ext = "gnupg", t = "int", v = "0" }
 "GRAPHEME_EXTR_COUNT" = { ext = "intl", t = "int", v = "0" }
 "GRAPHEME_EXTR_MAXBYTES" = { ext = "intl", t = "int", v = "1" }
 "GRAPHEME_EXTR_MAXCHARS" = { ext = "intl", t = "int", v = "2" }
@@ -1992,7 +1964,7 @@ unrepresentable = [
 "IMAGETYPE_AVIF" = { ext = "standard", t = "int", v = "19" }
 "IMAGETYPE_BMP" = { ext = "standard", t = "int", v = "6" }
 "IMAGETYPE_GIF" = { ext = "standard", t = "int", v = "1" }
-"IMAGETYPE_HEIF" = { ext = "standard", t = "int", v = "20" }
+"IMAGETYPE_HEIF" = { ext = "standard", t = "int", v = "20", since = "8.5" }
 "IMAGETYPE_ICO" = { ext = "standard", t = "int", v = "17" }
 "IMAGETYPE_IFF" = { ext = "standard", t = "int", v = "14" }
 "IMAGETYPE_JB2" = { ext = "standard", t = "int", v = "12" }
@@ -2003,7 +1975,7 @@ unrepresentable = [
 "IMAGETYPE_JPX" = { ext = "standard", t = "int", v = "11" }
 "IMAGETYPE_PNG" = { ext = "standard", t = "int", v = "3" }
 "IMAGETYPE_PSD" = { ext = "standard", t = "int", v = "5" }
-"IMAGETYPE_SVG" = { ext = "standard", t = "int", v = "21" }
+"IMAGETYPE_SVG" = { ext = "standard", t = "int", v = "21", since = "8.5" }
 "IMAGETYPE_SWC" = { ext = "standard", t = "int", v = "13" }
 "IMAGETYPE_SWF" = { ext = "standard", t = "int", v = "4" }
 "IMAGETYPE_TIFF_II" = { ext = "standard", t = "int", v = "7" }
@@ -2404,6 +2376,7 @@ unrepresentable = [
 "MYSQLI_NUM_FLAG" = { ext = "mysqli", t = "int", v = "32768" }
 "MYSQLI_ON_UPDATE_NOW_FLAG" = { ext = "mysqli", t = "int", v = "8192" }
 "MYSQLI_OPT_CAN_HANDLE_EXPIRED_PASSWORDS" = { ext = "mysqli", t = "int", v = "37" }
+"MYSQLI_OPT_COMPRESS" = { ext = "mysqli", t = "int", v = "1", since = "8.6" }
 "MYSQLI_OPT_CONNECT_TIMEOUT" = { ext = "mysqli", t = "int", v = "0" }
 "MYSQLI_OPT_INT_AND_FLOAT_NATIVE" = { ext = "mysqli", t = "int", v = "201" }
 "MYSQLI_OPT_LOAD_DATA_LOCAL_DIR" = { ext = "mysqli", t = "int", v = "43" }
@@ -2551,6 +2524,9 @@ unrepresentable = [
 "OPENSSL_PKCS1_PADDING" = { ext = "openssl", t = "int", v = "1" }
 "OPENSSL_PKCS1_PSS_PADDING" = { ext = "openssl", t = "int", v = "6", since = "8.5" }
 "OPENSSL_RAW_DATA" = { ext = "openssl", t = "int", v = "1" }
+"OPENSSL_RSA_PSS_SALTLEN_AUTO" = { ext = "openssl", t = "int", v = "-2" }
+"OPENSSL_RSA_PSS_SALTLEN_DIGEST" = { ext = "openssl", t = "int", v = "-1" }
+"OPENSSL_RSA_PSS_SALTLEN_MAX" = { ext = "openssl", t = "int", v = "-3" }
 "OPENSSL_TLSEXT_SERVER_NAME" = { ext = "openssl", t = "int", v = "1" }
 "OPENSSL_ZERO_PADDING" = { ext = "openssl", t = "int", v = "2" }
 "PASSWORD_ARGON2I" = { ext = "standard", t = "string", v = "argon2i" }
@@ -2763,10 +2739,34 @@ unrepresentable = [
 "SODIUM_CRYPTO_GENERICHASH_KEYBYTES" = { ext = "sodium", t = "int", v = "32" }
 "SODIUM_CRYPTO_GENERICHASH_KEYBYTES_MAX" = { ext = "sodium", t = "int", v = "64" }
 "SODIUM_CRYPTO_GENERICHASH_KEYBYTES_MIN" = { ext = "sodium", t = "int", v = "16" }
+"SODIUM_CRYPTO_IPCRYPT_BYTES" = { ext = "sodium", t = "int", v = "16", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_KEYBYTES" = { ext = "sodium", t = "int", v = "16", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_NDX_INPUTBYTES" = { ext = "sodium", t = "int", v = "16", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_NDX_KEYBYTES" = { ext = "sodium", t = "int", v = "32", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_NDX_OUTPUTBYTES" = { ext = "sodium", t = "int", v = "32", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_NDX_TWEAKBYTES" = { ext = "sodium", t = "int", v = "16", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_ND_INPUTBYTES" = { ext = "sodium", t = "int", v = "16", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_ND_KEYBYTES" = { ext = "sodium", t = "int", v = "16", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_ND_OUTPUTBYTES" = { ext = "sodium", t = "int", v = "24", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_ND_TWEAKBYTES" = { ext = "sodium", t = "int", v = "8", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_PFX_BYTES" = { ext = "sodium", t = "int", v = "16", since = "8.6" }
+"SODIUM_CRYPTO_IPCRYPT_PFX_KEYBYTES" = { ext = "sodium", t = "int", v = "32", since = "8.6" }
 "SODIUM_CRYPTO_KDF_BYTES_MAX" = { ext = "sodium", t = "int", v = "64" }
 "SODIUM_CRYPTO_KDF_BYTES_MIN" = { ext = "sodium", t = "int", v = "16" }
 "SODIUM_CRYPTO_KDF_CONTEXTBYTES" = { ext = "sodium", t = "int", v = "8" }
 "SODIUM_CRYPTO_KDF_KEYBYTES" = { ext = "sodium", t = "int", v = "32" }
+"SODIUM_CRYPTO_KEM_CIPHERTEXTBYTES" = { ext = "sodium", t = "int", v = "1120", since = "8.6" }
+"SODIUM_CRYPTO_KEM_KEYPAIRBYTES" = { ext = "sodium", t = "int", v = "1248", since = "8.6" }
+"SODIUM_CRYPTO_KEM_MLKEM768_CIPHERTEXTBYTES" = { ext = "sodium", t = "int", v = "1088", since = "8.6" }
+"SODIUM_CRYPTO_KEM_MLKEM768_KEYPAIRBYTES" = { ext = "sodium", t = "int", v = "3584", since = "8.6" }
+"SODIUM_CRYPTO_KEM_MLKEM768_PUBLICKEYBYTES" = { ext = "sodium", t = "int", v = "1184", since = "8.6" }
+"SODIUM_CRYPTO_KEM_MLKEM768_SECRETKEYBYTES" = { ext = "sodium", t = "int", v = "2400", since = "8.6" }
+"SODIUM_CRYPTO_KEM_MLKEM768_SEEDBYTES" = { ext = "sodium", t = "int", v = "64", since = "8.6" }
+"SODIUM_CRYPTO_KEM_MLKEM768_SHAREDSECRETBYTES" = { ext = "sodium", t = "int", v = "32", since = "8.6" }
+"SODIUM_CRYPTO_KEM_PUBLICKEYBYTES" = { ext = "sodium", t = "int", v = "1216", since = "8.6" }
+"SODIUM_CRYPTO_KEM_SECRETKEYBYTES" = { ext = "sodium", t = "int", v = "32", since = "8.6" }
+"SODIUM_CRYPTO_KEM_SEEDBYTES" = { ext = "sodium", t = "int", v = "32", since = "8.6" }
+"SODIUM_CRYPTO_KEM_SHAREDSECRETBYTES" = { ext = "sodium", t = "int", v = "32", since = "8.6" }
 "SODIUM_CRYPTO_KX_KEYPAIRBYTES" = { ext = "sodium", t = "int", v = "64" }
 "SODIUM_CRYPTO_KX_PUBLICKEYBYTES" = { ext = "sodium", t = "int", v = "32" }
 "SODIUM_CRYPTO_KX_SECRETKEYBYTES" = { ext = "sodium", t = "int", v = "32" }
@@ -2815,6 +2815,14 @@ unrepresentable = [
 "SODIUM_CRYPTO_STREAM_NONCEBYTES" = { ext = "sodium", t = "int", v = "24" }
 "SODIUM_CRYPTO_STREAM_XCHACHA20_KEYBYTES" = { ext = "sodium", t = "int", v = "32" }
 "SODIUM_CRYPTO_STREAM_XCHACHA20_NONCEBYTES" = { ext = "sodium", t = "int", v = "24" }
+"SODIUM_CRYPTO_XOF_SHAKE128_BLOCKBYTES" = { ext = "sodium", t = "int", v = "168", since = "8.6" }
+"SODIUM_CRYPTO_XOF_SHAKE128_STATEBYTES" = { ext = "sodium", t = "int", v = "256", since = "8.6" }
+"SODIUM_CRYPTO_XOF_SHAKE256_BLOCKBYTES" = { ext = "sodium", t = "int", v = "136", since = "8.6" }
+"SODIUM_CRYPTO_XOF_SHAKE256_STATEBYTES" = { ext = "sodium", t = "int", v = "256", since = "8.6" }
+"SODIUM_CRYPTO_XOF_TURBOSHAKE128_BLOCKBYTES" = { ext = "sodium", t = "int", v = "168", since = "8.6" }
+"SODIUM_CRYPTO_XOF_TURBOSHAKE128_STATEBYTES" = { ext = "sodium", t = "int", v = "256", since = "8.6" }
+"SODIUM_CRYPTO_XOF_TURBOSHAKE256_BLOCKBYTES" = { ext = "sodium", t = "int", v = "136", since = "8.6" }
+"SODIUM_CRYPTO_XOF_TURBOSHAKE256_STATEBYTES" = { ext = "sodium", t = "int", v = "256", since = "8.6" }
 "SORT_ASC" = { ext = "standard", t = "int", v = "4" }
 "SORT_DESC" = { ext = "standard", t = "int", v = "3" }
 "SORT_FLAG_CASE" = { ext = "standard", t = "int", v = "8" }
@@ -2919,6 +2927,9 @@ unrepresentable = [
 "STREAM_CRYPTO_PROTO_TLSv1_1" = { ext = "standard", t = "int", v = "16" }
 "STREAM_CRYPTO_PROTO_TLSv1_2" = { ext = "standard", t = "int", v = "32" }
 "STREAM_CRYPTO_PROTO_TLSv1_3" = { ext = "standard", t = "int", v = "64" }
+"STREAM_CRYPTO_STATUS_NONE" = { ext = "standard", t = "int", v = "0" }
+"STREAM_CRYPTO_STATUS_WANT_READ" = { ext = "standard", t = "int", v = "1" }
+"STREAM_CRYPTO_STATUS_WANT_WRITE" = { ext = "standard", t = "int", v = "2" }
 "STREAM_FILTER_ALL" = { ext = "standard", t = "int", v = "3" }
 "STREAM_FILTER_READ" = { ext = "standard", t = "int", v = "1" }
 "STREAM_FILTER_WRITE" = { ext = "standard", t = "int", v = "2" }
@@ -3307,215 +3318,6 @@ unrepresentable = [
 "ZLIB_STREAM_ERROR" = { ext = "zlib", t = "int", v = "-2" }
 "ZLIB_SYNC_FLUSH" = { ext = "zlib", t = "int", v = "2" }
 "ZLIB_VERSION_ERROR" = { ext = "zlib", t = "int", v = "-6" }
-"ast\\AST_ARG_LIST" = { ext = "ast", t = "int", v = "128" }
-"ast\\AST_ARRAY" = { ext = "ast", t = "int", v = "129" }
-"ast\\AST_ARRAY_ELEM" = { ext = "ast", t = "int", v = "526" }
-"ast\\AST_ARROW_FUNC" = { ext = "ast", t = "int", v = "72" }
-"ast\\AST_ASSIGN" = { ext = "ast", t = "int", v = "518" }
-"ast\\AST_ASSIGN_OP" = { ext = "ast", t = "int", v = "520" }
-"ast\\AST_ASSIGN_REF" = { ext = "ast", t = "int", v = "519" }
-"ast\\AST_ATTRIBUTE" = { ext = "ast", t = "int", v = "546" }
-"ast\\AST_ATTRIBUTE_GROUP" = { ext = "ast", t = "int", v = "147" }
-"ast\\AST_ATTRIBUTE_LIST" = { ext = "ast", t = "int", v = "146" }
-"ast\\AST_BINARY_OP" = { ext = "ast", t = "int", v = "521" }
-"ast\\AST_BREAK" = { ext = "ast", t = "int", v = "285" }
-"ast\\AST_CALL" = { ext = "ast", t = "int", v = "516" }
-"ast\\AST_CALLABLE_CONVERT" = { ext = "ast", t = "int", v = "3" }
-"ast\\AST_CAST" = { ext = "ast", t = "int", v = "261" }
-"ast\\AST_CATCH" = { ext = "ast", t = "int", v = "773" }
-"ast\\AST_CATCH_LIST" = { ext = "ast", t = "int", v = "135" }
-"ast\\AST_CLASS" = { ext = "ast", t = "int", v = "71" }
-"ast\\AST_CLASS_CONST" = { ext = "ast", t = "int", v = "517" }
-"ast\\AST_CLASS_CONST_DECL" = { ext = "ast", t = "int", v = "140" }
-"ast\\AST_CLASS_CONST_GROUP" = { ext = "ast", t = "int", v = "776" }
-"ast\\AST_CLASS_NAME" = { ext = "ast", t = "int", v = "275" }
-"ast\\AST_CLONE" = { ext = "ast", t = "int", v = "508" }
-"ast\\AST_CLOSURE" = { ext = "ast", t = "int", v = "69" }
-"ast\\AST_CLOSURE_USES" = { ext = "ast", t = "int", v = "137" }
-"ast\\AST_CLOSURE_VAR" = { ext = "ast", t = "int", v = "2049" }
-"ast\\AST_CONDITIONAL" = { ext = "ast", t = "int", v = "771" }
-"ast\\AST_CONST" = { ext = "ast", t = "int", v = "257" }
-"ast\\AST_CONST_DECL" = { ext = "ast", t = "int", v = "139" }
-"ast\\AST_CONST_ELEM" = { ext = "ast", t = "int", v = "775" }
-"ast\\AST_CONTINUE" = { ext = "ast", t = "int", v = "286" }
-"ast\\AST_DECLARE" = { ext = "ast", t = "int", v = "538" }
-"ast\\AST_DIM" = { ext = "ast", t = "int", v = "512" }
-"ast\\AST_DO_WHILE" = { ext = "ast", t = "int", v = "534" }
-"ast\\AST_ECHO" = { ext = "ast", t = "int", v = "282" }
-"ast\\AST_EMPTY" = { ext = "ast", t = "int", v = "263" }
-"ast\\AST_ENCAPS_LIST" = { ext = "ast", t = "int", v = "130" }
-"ast\\AST_ENUM_CASE" = { ext = "ast", t = "int", v = "1026" }
-"ast\\AST_EXIT" = { ext = "ast", t = "int", v = "509" }
-"ast\\AST_EXPR_LIST" = { ext = "ast", t = "int", v = "131" }
-"ast\\AST_FOR" = { ext = "ast", t = "int", v = "1024" }
-"ast\\AST_FOREACH" = { ext = "ast", t = "int", v = "1025" }
-"ast\\AST_FUNC_DECL" = { ext = "ast", t = "int", v = "68" }
-"ast\\AST_GLOBAL" = { ext = "ast", t = "int", v = "276" }
-"ast\\AST_GOTO" = { ext = "ast", t = "int", v = "284" }
-"ast\\AST_GROUP_USE" = { ext = "ast", t = "int", v = "545" }
-"ast\\AST_HALT_COMPILER" = { ext = "ast", t = "int", v = "281" }
-"ast\\AST_IF" = { ext = "ast", t = "int", v = "133" }
-"ast\\AST_IF_ELEM" = { ext = "ast", t = "int", v = "535" }
-"ast\\AST_INCLUDE_OR_EVAL" = { ext = "ast", t = "int", v = "268" }
-"ast\\AST_INSTANCEOF" = { ext = "ast", t = "int", v = "528" }
-"ast\\AST_ISSET" = { ext = "ast", t = "int", v = "264" }
-"ast\\AST_LABEL" = { ext = "ast", t = "int", v = "279" }
-"ast\\AST_LIST" = { ext = "ast", t = "int", v = "255" }
-"ast\\AST_MAGIC_CONST" = { ext = "ast", t = "int", v = "0" }
-"ast\\AST_MATCH" = { ext = "ast", t = "int", v = "547" }
-"ast\\AST_MATCH_ARM" = { ext = "ast", t = "int", v = "548" }
-"ast\\AST_MATCH_ARM_LIST" = { ext = "ast", t = "int", v = "148" }
-"ast\\AST_METHOD" = { ext = "ast", t = "int", v = "70" }
-"ast\\AST_METHOD_CALL" = { ext = "ast", t = "int", v = "768" }
-"ast\\AST_METHOD_REFERENCE" = { ext = "ast", t = "int", v = "541" }
-"ast\\AST_NAME" = { ext = "ast", t = "int", v = "2048" }
-"ast\\AST_NAMED_ARG" = { ext = "ast", t = "int", v = "549" }
-"ast\\AST_NAMESPACE" = { ext = "ast", t = "int", v = "542" }
-"ast\\AST_NAME_LIST" = { ext = "ast", t = "int", v = "141" }
-"ast\\AST_NEW" = { ext = "ast", t = "int", v = "527" }
-"ast\\AST_NULLABLE_TYPE" = { ext = "ast", t = "int", v = "2050" }
-"ast\\AST_NULLSAFE_METHOD_CALL" = { ext = "ast", t = "int", v = "769" }
-"ast\\AST_NULLSAFE_PROP" = { ext = "ast", t = "int", v = "514" }
-"ast\\AST_PARAM" = { ext = "ast", t = "int", v = "1536" }
-"ast\\AST_PARAM_LIST" = { ext = "ast", t = "int", v = "136" }
-"ast\\AST_POST_DEC" = { ext = "ast", t = "int", v = "273" }
-"ast\\AST_POST_INC" = { ext = "ast", t = "int", v = "272" }
-"ast\\AST_PRE_DEC" = { ext = "ast", t = "int", v = "271" }
-"ast\\AST_PRE_INC" = { ext = "ast", t = "int", v = "270" }
-"ast\\AST_PRINT" = { ext = "ast", t = "int", v = "267" }
-"ast\\AST_PROP" = { ext = "ast", t = "int", v = "513" }
-"ast\\AST_PROPERTY_HOOK" = { ext = "ast", t = "int", v = "73" }
-"ast\\AST_PROPERTY_HOOK_SHORT_BODY" = { ext = "ast", t = "int", v = "287" }
-"ast\\AST_PROP_DECL" = { ext = "ast", t = "int", v = "138" }
-"ast\\AST_PROP_ELEM" = { ext = "ast", t = "int", v = "1027" }
-"ast\\AST_PROP_GROUP" = { ext = "ast", t = "int", v = "774" }
-"ast\\AST_REF" = { ext = "ast", t = "int", v = "280" }
-"ast\\AST_RETURN" = { ext = "ast", t = "int", v = "278" }
-"ast\\AST_SHELL_EXEC" = { ext = "ast", t = "int", v = "266" }
-"ast\\AST_STATIC" = { ext = "ast", t = "int", v = "532" }
-"ast\\AST_STATIC_CALL" = { ext = "ast", t = "int", v = "770" }
-"ast\\AST_STATIC_PROP" = { ext = "ast", t = "int", v = "515" }
-"ast\\AST_STMT_LIST" = { ext = "ast", t = "int", v = "132" }
-"ast\\AST_SWITCH" = { ext = "ast", t = "int", v = "536" }
-"ast\\AST_SWITCH_CASE" = { ext = "ast", t = "int", v = "537" }
-"ast\\AST_SWITCH_LIST" = { ext = "ast", t = "int", v = "134" }
-"ast\\AST_THROW" = { ext = "ast", t = "int", v = "283" }
-"ast\\AST_TRAIT_ADAPTATIONS" = { ext = "ast", t = "int", v = "142" }
-"ast\\AST_TRAIT_ALIAS" = { ext = "ast", t = "int", v = "544" }
-"ast\\AST_TRAIT_PRECEDENCE" = { ext = "ast", t = "int", v = "540" }
-"ast\\AST_TRY" = { ext = "ast", t = "int", v = "772" }
-"ast\\AST_TYPE" = { ext = "ast", t = "int", v = "1" }
-"ast\\AST_TYPE_INTERSECTION" = { ext = "ast", t = "int", v = "145" }
-"ast\\AST_TYPE_UNION" = { ext = "ast", t = "int", v = "144" }
-"ast\\AST_UNARY_OP" = { ext = "ast", t = "int", v = "269" }
-"ast\\AST_UNPACK" = { ext = "ast", t = "int", v = "258" }
-"ast\\AST_UNSET" = { ext = "ast", t = "int", v = "277" }
-"ast\\AST_USE" = { ext = "ast", t = "int", v = "143" }
-"ast\\AST_USE_ELEM" = { ext = "ast", t = "int", v = "543" }
-"ast\\AST_USE_TRAIT" = { ext = "ast", t = "int", v = "539" }
-"ast\\AST_VAR" = { ext = "ast", t = "int", v = "256" }
-"ast\\AST_WHILE" = { ext = "ast", t = "int", v = "533" }
-"ast\\AST_YIELD" = { ext = "ast", t = "int", v = "529" }
-"ast\\AST_YIELD_FROM" = { ext = "ast", t = "int", v = "274" }
-"ast\\flags\\ARRAY_ELEM_REF" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\ARRAY_SYNTAX_LIST" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\ARRAY_SYNTAX_LONG" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\ARRAY_SYNTAX_SHORT" = { ext = "ast", t = "int", v = "3" }
-"ast\\flags\\BINARY_ADD" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\BINARY_BITWISE_AND" = { ext = "ast", t = "int", v = "10" }
-"ast\\flags\\BINARY_BITWISE_OR" = { ext = "ast", t = "int", v = "9" }
-"ast\\flags\\BINARY_BITWISE_XOR" = { ext = "ast", t = "int", v = "11" }
-"ast\\flags\\BINARY_BOOL_AND" = { ext = "ast", t = "int", v = "259" }
-"ast\\flags\\BINARY_BOOL_OR" = { ext = "ast", t = "int", v = "258" }
-"ast\\flags\\BINARY_BOOL_XOR" = { ext = "ast", t = "int", v = "15" }
-"ast\\flags\\BINARY_COALESCE" = { ext = "ast", t = "int", v = "260" }
-"ast\\flags\\BINARY_CONCAT" = { ext = "ast", t = "int", v = "8" }
-"ast\\flags\\BINARY_DIV" = { ext = "ast", t = "int", v = "4" }
-"ast\\flags\\BINARY_IS_EQUAL" = { ext = "ast", t = "int", v = "18" }
-"ast\\flags\\BINARY_IS_GREATER" = { ext = "ast", t = "int", v = "256" }
-"ast\\flags\\BINARY_IS_GREATER_OR_EQUAL" = { ext = "ast", t = "int", v = "257" }
-"ast\\flags\\BINARY_IS_IDENTICAL" = { ext = "ast", t = "int", v = "16" }
-"ast\\flags\\BINARY_IS_NOT_EQUAL" = { ext = "ast", t = "int", v = "19" }
-"ast\\flags\\BINARY_IS_NOT_IDENTICAL" = { ext = "ast", t = "int", v = "17" }
-"ast\\flags\\BINARY_IS_SMALLER" = { ext = "ast", t = "int", v = "20" }
-"ast\\flags\\BINARY_IS_SMALLER_OR_EQUAL" = { ext = "ast", t = "int", v = "21" }
-"ast\\flags\\BINARY_MOD" = { ext = "ast", t = "int", v = "5" }
-"ast\\flags\\BINARY_MUL" = { ext = "ast", t = "int", v = "3" }
-"ast\\flags\\BINARY_PIPE" = { ext = "ast", t = "int", v = "261" }
-"ast\\flags\\BINARY_POW" = { ext = "ast", t = "int", v = "12" }
-"ast\\flags\\BINARY_SHIFT_LEFT" = { ext = "ast", t = "int", v = "6" }
-"ast\\flags\\BINARY_SHIFT_RIGHT" = { ext = "ast", t = "int", v = "7" }
-"ast\\flags\\BINARY_SPACESHIP" = { ext = "ast", t = "int", v = "170" }
-"ast\\flags\\BINARY_SUB" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\CLASS_ABSTRACT" = { ext = "ast", t = "int", v = "64" }
-"ast\\flags\\CLASS_ANONYMOUS" = { ext = "ast", t = "int", v = "4" }
-"ast\\flags\\CLASS_ENUM" = { ext = "ast", t = "int", v = "268435456" }
-"ast\\flags\\CLASS_FINAL" = { ext = "ast", t = "int", v = "32" }
-"ast\\flags\\CLASS_INTERFACE" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\CLASS_READONLY" = { ext = "ast", t = "int", v = "65536" }
-"ast\\flags\\CLASS_TRAIT" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\CLOSURE_USE_REF" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\DIM_ALTERNATIVE_SYNTAX" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\ENCAPS_VAR_DOLLAR_CURLY" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\ENCAPS_VAR_DOLLAR_CURLY_VAR_VAR" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\EXEC_EVAL" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\EXEC_INCLUDE" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\EXEC_INCLUDE_ONCE" = { ext = "ast", t = "int", v = "4" }
-"ast\\flags\\EXEC_REQUIRE" = { ext = "ast", t = "int", v = "8" }
-"ast\\flags\\EXEC_REQUIRE_ONCE" = { ext = "ast", t = "int", v = "16" }
-"ast\\flags\\FUNC_GENERATOR" = { ext = "ast", t = "int", v = "16777216" }
-"ast\\flags\\FUNC_RETURNS_REF" = { ext = "ast", t = "int", v = "4096" }
-"ast\\flags\\MAGIC_CLASS" = { ext = "ast", t = "int", v = "349" }
-"ast\\flags\\MAGIC_DIR" = { ext = "ast", t = "int", v = "348" }
-"ast\\flags\\MAGIC_FILE" = { ext = "ast", t = "int", v = "347" }
-"ast\\flags\\MAGIC_FUNCTION" = { ext = "ast", t = "int", v = "352" }
-"ast\\flags\\MAGIC_LINE" = { ext = "ast", t = "int", v = "346" }
-"ast\\flags\\MAGIC_METHOD" = { ext = "ast", t = "int", v = "351" }
-"ast\\flags\\MAGIC_NAMESPACE" = { ext = "ast", t = "int", v = "354" }
-"ast\\flags\\MAGIC_TRAIT" = { ext = "ast", t = "int", v = "350" }
-"ast\\flags\\MODIFIER_ABSTRACT" = { ext = "ast", t = "int", v = "64" }
-"ast\\flags\\MODIFIER_FINAL" = { ext = "ast", t = "int", v = "32" }
-"ast\\flags\\MODIFIER_PRIVATE" = { ext = "ast", t = "int", v = "4" }
-"ast\\flags\\MODIFIER_PRIVATE_SET" = { ext = "ast", t = "int", v = "4096" }
-"ast\\flags\\MODIFIER_PROTECTED" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\MODIFIER_PROTECTED_SET" = { ext = "ast", t = "int", v = "2048" }
-"ast\\flags\\MODIFIER_PUBLIC" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\MODIFIER_PUBLIC_SET" = { ext = "ast", t = "int", v = "1024" }
-"ast\\flags\\MODIFIER_READONLY" = { ext = "ast", t = "int", v = "128" }
-"ast\\flags\\MODIFIER_STATIC" = { ext = "ast", t = "int", v = "16" }
-"ast\\flags\\NAME_FQ" = { ext = "ast", t = "int", v = "0" }
-"ast\\flags\\NAME_NOT_FQ" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\NAME_RELATIVE" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\PARAM_MODIFIER_PRIVATE" = { ext = "ast", t = "int", v = "4" }
-"ast\\flags\\PARAM_MODIFIER_PROTECTED" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\PARAM_MODIFIER_PUBLIC" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\PARAM_REF" = { ext = "ast", t = "int", v = "8" }
-"ast\\flags\\PARAM_VARIADIC" = { ext = "ast", t = "int", v = "16" }
-"ast\\flags\\PARENTHESIZED_CONDITIONAL" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\RETURNS_REF" = { ext = "ast", t = "int", v = "4096" }
-"ast\\flags\\TYPE_ARRAY" = { ext = "ast", t = "int", v = "7" }
-"ast\\flags\\TYPE_BOOL" = { ext = "ast", t = "int", v = "18" }
-"ast\\flags\\TYPE_CALLABLE" = { ext = "ast", t = "int", v = "12" }
-"ast\\flags\\TYPE_DOUBLE" = { ext = "ast", t = "int", v = "5" }
-"ast\\flags\\TYPE_FALSE" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\TYPE_ITERABLE" = { ext = "ast", t = "int", v = "13" }
-"ast\\flags\\TYPE_LONG" = { ext = "ast", t = "int", v = "4" }
-"ast\\flags\\TYPE_MIXED" = { ext = "ast", t = "int", v = "16" }
-"ast\\flags\\TYPE_NEVER" = { ext = "ast", t = "int", v = "17" }
-"ast\\flags\\TYPE_NULL" = { ext = "ast", t = "int", v = "1" }
-"ast\\flags\\TYPE_OBJECT" = { ext = "ast", t = "int", v = "8" }
-"ast\\flags\\TYPE_STATIC" = { ext = "ast", t = "int", v = "15" }
-"ast\\flags\\TYPE_STRING" = { ext = "ast", t = "int", v = "6" }
-"ast\\flags\\TYPE_TRUE" = { ext = "ast", t = "int", v = "3" }
-"ast\\flags\\TYPE_VOID" = { ext = "ast", t = "int", v = "14" }
-"ast\\flags\\UNARY_BITWISE_NOT" = { ext = "ast", t = "int", v = "13" }
-"ast\\flags\\UNARY_BOOL_NOT" = { ext = "ast", t = "int", v = "14" }
-"ast\\flags\\UNARY_MINUS" = { ext = "ast", t = "int", v = "262" }
-"ast\\flags\\UNARY_PLUS" = { ext = "ast", t = "int", v = "261" }
-"ast\\flags\\UNARY_SILENCE" = { ext = "ast", t = "int", v = "260" }
-"ast\\flags\\USE_CONST" = { ext = "ast", t = "int", v = "4" }
-"ast\\flags\\USE_FUNCTION" = { ext = "ast", t = "int", v = "2" }
-"ast\\flags\\USE_NORMAL" = { ext = "ast", t = "int", v = "1" }
 "dom\\HIERARCHY_REQUEST_ERR" = { ext = "dom", t = "int", v = "3", since = "8.4" }
 "dom\\HTML_NO_DEFAULT_NS" = { ext = "dom", t = "int", v = "2147483648", since = "8.4" }
 "dom\\INDEX_SIZE_ERR" = { ext = "dom", t = "int", v = "1", since = "8.4" }
@@ -3532,6 +3334,3 @@ unrepresentable = [
 "dom\\SYNTAX_ERR" = { ext = "dom", t = "int", v = "12", since = "8.4" }
 "dom\\VALIDATION_ERR" = { ext = "dom", t = "int", v = "16", since = "8.4" }
 "dom\\WRONG_DOCUMENT_ERR" = { ext = "dom", t = "int", v = "4", since = "8.4" }
-"pcov\\all" = { ext = "pcov", t = "int", v = "0" }
-"pcov\\exclusive" = { ext = "pcov", t = "int", v = "2" }
-"pcov\\inclusive" = { ext = "pcov", t = "int", v = "1" }

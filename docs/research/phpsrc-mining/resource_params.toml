@@ -72,15 +72,15 @@
 #   analyzed project loads it — the same exclusion resource_returns.toml makes.
 
 [meta]
-php_src_commit = "2c7c630e2873cbe4abc70d538c47521611cbd83f"
+php_src_commit = "8aaada3f9605d81a38b8240f93c7389dfbc77ef9"
 probe_php = "8.5.10"
 generator = "cargo xtask mine-resource-params"
 stub_scan = "docblock `@param` of exactly `resource` on a free function's untyped, by-value, non-variadic position with no null default"
-stub_files = 135
+stub_files = 136
 rows = 100
 declined = 42
 methods_skipped = 15
-zend_test_skipped = 1
+zend_test_skipped = 5
 unpaired_docblocks = 0
 probed = 94
 
@@ -1031,3 +1031,4 @@ stub = "ext/zip/php_zip.stub.php"
 accepts_closed = false
 closes = false
 probe = "closed handle: php -r '$h=fopen(\"php://memory\",\"r+\"); fclose($h); zip_read($h);' → TypeError: zip_read(): supplied resource is not a valid Zip Directory resource; the same with declare(strict_types=1)"
+
