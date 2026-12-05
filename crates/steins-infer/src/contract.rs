@@ -2348,8 +2348,9 @@ fn accepts_generic(
             check_arraylike(cx, cfile, coff, entries, key_ty, val_ty, require_list, non_empty)
         }
         // `int<lo, hi>` and Phan's `int-range<lo, hi>` — the same bounded range
-        // under two base names — and PHPStan's `float<lo, hi>`. The one generic table lowers it and the shared
-        // relation judges it, exactly as the identifier path does (ADR-0062 §5).
+        // under two base names — and PHPStan's `float<lo, hi>`. The one generic
+        // table lowers it and the shared relation judges it, exactly as the
+        // identifier path does (ADR-0062 §5).
         "int" | "int-range" | "float" if args.len() == 2 => match cval_as_val(v) {
             Some(val) => {
                 steins_contract::admits_val(&steins_contract::lower_generic(base, args), &val)

@@ -282,8 +282,10 @@ mod tests {
         assert!(!r.contains(f64::NAN) && !r.contains(f64::INFINITY));
         assert!(r.contains_int(1) && !r.contains_int(2));
         assert!(FloatRange::new(2.0, 1.0).is_none() && FloatRange::new(f64::NAN, 1.0).is_none());
-        assert!(!FloatRange::POSITIVE.contains(0.0) && FloatRange::POSITIVE.contains(f64::INFINITY));
-        assert!(FloatRange::NEGATIVE.contains(f64::NEG_INFINITY) && !FloatRange::NEGATIVE.contains(-0.0));
+        assert!(!FloatRange::POSITIVE.contains(0.0));
+        assert!(FloatRange::POSITIVE.contains(f64::INFINITY));
+        assert!(FloatRange::NEGATIVE.contains(f64::NEG_INFINITY));
+        assert!(!FloatRange::NEGATIVE.contains(-0.0));
         assert!(FloatRange::NON_NEGATIVE.contains(-0.0) && FloatRange::NON_POSITIVE.contains(0.0));
         let all = FloatRange::new(f64::NEG_INFINITY, f64::INFINITY).unwrap();
         assert!(!all.contains(f64::NAN) && all.contains(f64::INFINITY));

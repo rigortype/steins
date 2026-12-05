@@ -713,7 +713,8 @@ fn a_disjoint_int_fact_violates_a_float_range() {
 /// never as `mixed`.
 #[test]
 fn a_nested_float_range_spells_as_the_interval() {
-    let src = "<?php\n/**\n * @param list<positive-float> $b\n * @param array{x: float<0, 1>} $c\n */\n\
+    let src = "<?php\n/**\n * @param list<positive-float> $b\n \
+               * @param array{x: float<0, 1>} $c\n */\n\
                function t($b, $c): void { \\PHPStan\\dumpType($b); \\PHPStan\\dumpType($c); }";
     let dumps: Vec<String> =
         findings(src).into_iter().filter(|d| d.id == "debug.type").map(|d| d.message).collect();
@@ -728,7 +729,8 @@ fn a_nested_float_range_spells_as_the_interval() {
 /// finding for the claim itself is unchanged.
 #[test]
 fn an_asserted_or_returned_float_range_establishes_float() {
-    let src = "<?php\n/** @return float<0, 1> */\nfunction r() { return mt_rand() / mt_getrandmax(); }\n\
+    let src = "<?php\n/** @return float<0, 1> */\n\
+               function r() { return mt_rand() / mt_getrandmax(); }\n\
                /** @phpstan-assert positive-float $x */\nfunction a($x): void {}\n\
                function t($y): void { a($y); \\PHPStan\\dumpType($y); \\PHPStan\\dumpType(r()); }";
     let dumps: Vec<String> =

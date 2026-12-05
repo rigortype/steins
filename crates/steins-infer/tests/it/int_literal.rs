@@ -66,7 +66,10 @@ fn ordinary_literals_are_unaffected_in_every_base() {
 #[test]
 fn overflow_promotes_in_every_base() {
     assert_eq!(dumped("0x8000000000000000"), "9.223372036854776E+18");
-    assert_eq!(dumped("0b1000000000000000000000000000000000000000000000000000000000000000"), "9.223372036854776E+18");
+    assert_eq!(
+        dumped("0b1000000000000000000000000000000000000000000000000000000000000000"),
+        "9.223372036854776E+18"
+    );
     assert_eq!(dumped("01000000000000000000000"), "9.223372036854776E+18");
     assert_eq!(dumped("0o1000000000000000000000"), "9.223372036854776E+18");
     assert_eq!(dumped("9_223_372_036_854_775_808"), "9.223372036854776E+18");
@@ -158,6 +161,9 @@ fn oracle_agrees_on_every_spelling() {
         // The dump spells a float as PHP does (`php_float_repr`), so the two sides
         // agree on the exact text, not only on the value: `var_export` and the
         // dump share PHP's `1.0E+20` / `9.223372036854776E+18` register.
-        assert_eq!(ours, expected, "spelling `{spelling}`: engine said {expected:?}, we said {ours:?}");
+        assert_eq!(
+            ours, expected,
+            "spelling `{spelling}`: engine said {expected:?}, we said {ours:?}"
+        );
     }
 }
