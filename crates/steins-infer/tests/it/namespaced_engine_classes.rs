@@ -188,13 +188,13 @@ fn a_namespaced_engine_class_without_a_row_is_a_gap_of_its_own() {
     assert_eq!(s.throws_gaps, vec!["no-throw-row"], "{s:?}");
 }
 
-/// The hierarchy is mined from the stubs at the pinned release tag (`php-8.5.11`), so a class
-/// only php-src's development branch declares is no row: `new \Io\Poll\PollException('x')` is
-/// "Class not found" on 8.5. Such a `new`, `throw new` or subclass is an unknown class in both
-/// lanes, exactly as any name nobody declares.
+/// The hierarchy is mined from the stubs at the pinned release tag (`php-8.6.0`), so a class no
+/// stub there declares is no row. Such a `new`, `throw new` or subclass is an unknown class in
+/// both lanes, exactly as any name nobody declares. (`\Io\Poll\PollException` and
+/// `\StreamException` were the witnesses at the 8.5 pin; 8.6.0 declares both, below.)
 #[test]
 fn a_class_the_pinned_release_does_not_declare_is_an_unknown_class() {
-    for class in ["\\Io\\Poll\\PollException", "\\StreamException"] {
+    for class in ["\\Io\\Poll\\Selector", "\\StreamExceptionInterface"] {
         let made = format!("<?php\nfunction make(): object {{ return new {class}('x'); }}\n");
         let thrown = format!("<?php\nfunction fail(): never {{ throw new {class}('x'); }}\n");
         let sub = format!(
@@ -209,6 +209,21 @@ fn a_class_the_pinned_release_does_not_declare_is_an_unknown_class() {
             let s = summary(src, symbol);
             assert_eq!(s.gaps, vec!["unknown-class"], "{what}: {s:?}");
             assert_eq!(s.throws_gaps, vec!["unknown-class"], "{what}: {s:?}");
+        }
+    }
+}
+
+/// The classes `php-8.6.0` added are rows at the 8.6 pin (issue #1153): a `new` or `throw new`
+/// of one is no longer an unknown class in either lane.
+#[test]
+fn a_class_the_8_6_pin_added_is_no_unknown_class() {
+    for class in ["\\Io\\Poll\\PollException", "\\StreamException", "\\Time\\TimeException"] {
+        let made = format!("<?php\nfunction make(): object {{ return new {class}('x'); }}\n");
+        let thrown = format!("<?php\nfunction fail(): never {{ throw new {class}('x'); }}\n");
+        for (src, symbol) in [(&made, "make"), (&thrown, "fail")] {
+            let s = summary(src, symbol);
+            assert!(!s.gaps.contains(&"unknown-class"), "{class}: {s:?}");
+            assert!(!s.throws_gaps.contains(&"unknown-class"), "{class}: {s:?}");
         }
     }
 }
