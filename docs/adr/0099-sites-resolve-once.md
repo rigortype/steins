@@ -915,3 +915,44 @@ intermediate fetch, so a final `isset` charged `offsetGet`/`__get` and reported
 intermediate fetch, `Isset` then means the final `isset` operand only, and the rows of
 `offset_methods` and `property_methods` follow the table. `empty`, `??` and
 intermediate fetches keep both edges and their findings.
+
+## Amendment (2026-12-05): the pin moves to PHP 8.6.0 (issue #1153) — PENDING ratification
+
+PHP 8.6.0 went GA on 2026-11-19, and `PINNED_PHP` follows it from 8.5 to 8.6. Every table
+the 2026-10-02 amendment and §3 read from the pin is re-read at the `php-8.6.0` tag: the
+hierarchy (43 classes added, none removed; `Io\Poll\*`, `StreamException`,
+`Openssl\OpensslException` and their kin are rows now, under the rule that amendment states),
+the constants, the parameter facts, the declared returns and the `@param resource` positions.
+Where that amendment and §3 name `php-8.5.11` as the pin, read `php-8.6.0`; their witnesses
+on 8.5.11 stay what they were.
+
+1. **The throwless table is re-audited, not carried.** `audit_throwless.py` reads the new tag
+   and a `Z_PARAM_PATH*` parse as the `ValueError` a NUL byte raises, and the value and
+   uninitialised-object fuzzes were repeated on 8.6.0. What 8.6 added is a row: `pathinfo`'s
+   `$flags` and `array_filter`'s `$mode` raise a `ValueError` (the call without that argument
+   raises what it did, `throws_at_arity`), and the stat family and `getenv` moved onto the path
+   parser, so a NUL byte is a `ValueError` where 8.5 answered `false`; those names left the
+   table for a row. The table has no version axis, so a row 8.6 added holds for an older
+   target as well; that is the conservative side (a gap or a declared throw, never a missed
+   one).
+2. **8.6's stream errors are attributed to the context, as §4.5 attributes a stream
+   wrapper.** The context options `error_mode`, `error_store` and `error_handler` make a later
+   `fwrite`, `fseek`, `fclose` or `stream_get_meta_data` raise a `StreamException`, raise a
+   `TypeError` for a malformed option, or call the user's handler. All three come from what the
+   program set on the context (`stream_context_create`, `stream_context_set_option` and its
+   siblings, which carry no throw row and so leave the registering body a gap), never from the
+   handle operation alone, so the handle operations stay on the table.
+3. **A project on another minor is at skew, and that is the designed answer.** The lanes that
+   require the project's minor to equal the pin (the resource folds, parameters, producers and
+   values, the engine's fold seam, and ADR-0052 A11's is-a demotion) stand down for an 8.5
+   target or an 8.5 runtime, exactly as they stood down for 8.6 before this amendment. The
+   three witnesses of issue #1153 report again on 8.6.0, and on an 8.5 target or runtime the
+   resource and descendant-closure findings among them go quiet: the mirror of the issue, and
+   the cost of a single-minor pin. A target that declares 8.5 on an 8.6 runtime is skewed twice
+   (the runtime is outside the declared range as well), and reports nothing from those lanes or
+   the absence family; it did the same before the move. The playground's php-wasm is 8.5, so it
+   now runs at skew too.
+4. **The PECL rows left with the 8.5 engine.** The mining engine set's PECL extensions (`ast`,
+   `brotli`, `gnupg`, `pcov`) are built for the 8.5 ABI only, so the 8.6 top engine has none of
+   them, and their constant, parameter and declared-return rows are gone until the top engine
+   loads them again.

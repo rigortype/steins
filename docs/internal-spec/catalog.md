@@ -11,11 +11,15 @@ about PHP's builtins and extensions, testable without an analyzer.
 ## Version pinning
 
 ```rust
-pub const PINNED_PHP: (u16, u16) = (8, 5);
+pub const PINNED_PHP: (u16, u16) = (8, 6);
 ```
 
-The generated tables are mined from php-src at a pinned commit
-(`6bc7c26cf6…`, Thu Jul 9 2026) and cross-checked against **PHP 8.5.8**.
+The generated tables are mined from php-src at the `php-8.6.0` tag
+(`8aaada3f96…`) and cross-checked against **PHP 8.6.0** (issue #1153; the pin was
+8.5 until then). A project whose minor is not the pin's runs at skew: the
+pin-gated lanes (the resource folds and producers, the engine's fold seam and
+this demotion) stand down for it rather than answer from another minor's
+tables.
 
 Only `(major, minor)` is pinned: builtin type edges are stable within a minor
 line, so the patch component is irrelevant. A catalog-backed is-a verdict used
@@ -723,7 +727,7 @@ wrong `No`.
 ### `class_aliases_generated` — a class's second name
 
 A class-level `/** @alias X */` in a stub gives one class entry two names
-(`DOMException` is also `Dom\DOMException`, the only one at `php-8.5.11`). The
+(`DOMException` is also `Dom\DOMException`, the only one at `php-8.6.0`). The
 miner emits it as `aliases = [...]` on the declared class's row and `gen-catalog`
 renders `(lowercased second name, declared name)` pairs. The second name is **no
 row** of the hierarchy or display tables: `builtin_class_supers` and
@@ -763,8 +767,9 @@ pass reads `builtin_throws` itself (a test in `steins-infer` pins that).
 The table lists the builtins php-src shows raise nothing for any argument their
 parameter types admit, argument checking's `TypeError` and `ArgumentCountError`
 aside. The fold allowlist and the certified lists are candidates, not evidence.
-Each name was audited by reading its body and by a runtime witness on PHP 8.5.11
-(12,000 argument tuples per name, drawn from every parameter's admitted values);
+Each name was audited by reading its body and by a runtime witness on PHP 8.5.11,
+repeated on PHP 8.6.0 at the re-pin (issue #1153; 12,000 argument tuples per name,
+drawn from every parameter's admitted values);
 the module doc of `knowledge.rs` states the method and what it refused.
 A third, mechanical witness is the generated note
 `docs/research/phpsrc-mining/throwless_audit.md` (issue #881):
@@ -772,8 +777,8 @@ A third, mechanical witness is the generated note
 entry tables (aliases and the `FileFunction` macro family included) to its C
 function at the pinned php-src, lists the raise calls its call graph reaches and
 classifies the name as `none`, `argument-checking`, `destructor-hazard` or
-`needs-row`, and a test holds the table to that note. It reads the `php-8.5.11`
-tag, enters function-like macros, and records a call through an object handler
+`needs-row`, and a test holds the table to that note. It reads the `php-8.6.0`
+tag, reads a `Z_PARAM_PATH*` parse as the `ValueError` PHP raises for a NUL byte, enters function-like macros, and records a call through an object handler
 pointer, which no static walk resolves, as a name that needs a review where the
 reach table calls the operand `Inert`; two fuzzes beside it
 (`fuzz_throwless_values.php`, `fuzz_throwless_uninit.php`) are the run-time
@@ -788,9 +793,16 @@ consequences are call-site rules, not table facts: a call below the arity that
 carries the value raises less (`throws_at_arity`: `array_keys($a)`,
 `date_create('now')`, a `*_from_format` without its time zone), and a call whose
 arguments are all flat literals cannot pass such a value (`throws_of_literals`).
-A raise that php-src's development branch adds after 8.5 (`array_filter`'s
-`$mode`, `pathinfo`'s `$flags`, the stream error mode) is not visible to the
-audit and has no row.
+The raises PHP 8.6.0 added are rows of the pin: `pathinfo`'s `$flags` and
+`array_filter`'s `$mode` raise a `ValueError` (the call without that argument
+raises what it did on 8.5, `throws_at_arity`), and the names 8.6 moved onto the
+path parser (`file_exists`, the `is_*`/`file*` stat family, `getenv`) raise one
+for a NUL byte, so a literal call none of whose strings holds one raises nothing
+(`refuses_nul_byte`). The stream error options 8.6 added (`error_mode`,
+`error_handler`) make a stream operation raise or run user code, and that is
+attributed to the context that registered them (ADR-0099 §4.5), so `fwrite` and
+its kin stay on the table. The table is not per minor: a row added for 8.6
+holds for an older target too, the conservative side.
 
 Converting an object argument to a string raises an `Error`, and that is not the
 table's business: every position that can hold an object is an `ArgReach`
