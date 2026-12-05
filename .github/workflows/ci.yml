@@ -123,13 +123,15 @@ jobs:
         # IS available as an expression inside the matrix definition itself,
         # since only `github` (not `matrix`) is needed to compute it.
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
-        # Both PHP minors Steins supports. The sidecar folds through whatever
-        # `php` is on PATH, so the engine is a real input to the suite, not
-        # ambient setup: 8.5 changed enough builtin return types (`range()`
-        # returning ints, #356) that a fold correct on one minor can be wrong
-        # on the other. Cheap next to the OS axis — PHP setup is seconds and
-        # the Rust build cache is keyed on the OS, which is what actually costs.
-        php: ["8.4", "8.5"]
+        # The PHP minors Steins supports, the catalog's pin (`PINNED_PHP`, 8.6)
+        # last. The sidecar folds through whatever `php` is on PATH, so the
+        # engine is a real input to the suite, not ambient setup: 8.5 changed
+        # enough builtin return types (`range()` returning ints, #356) that a
+        # fold correct on one minor can be wrong on the other, and only the
+        # pinned minor runs the pin-gated lanes (folds, resource tracking).
+        # Cheap next to the OS axis — PHP setup is seconds and the Rust build
+        # cache is keyed on the OS, which is what actually costs.
+        php: ["8.4", "8.5", "8.6"]
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -428,14 +430,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      # The minor the union's TOP source is pinned to. The miner reads arginfo
-      # through `ReflectionFunction` and needs no extension beyond Core, but the
-      # UNIVERSE is the build's, so the extension set is what decides how many
-      # Linux-only names this job can contribute.
+      # The minor the union's TOP source is pinned to (`PINNED_PHP`). The miner
+      # reads arginfo through `ReflectionFunction` and needs no extension beyond
+      # Core, but the UNIVERSE is the build's, so the extension set is what
+      # decides how many Linux-only names this job can contribute.
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: "8.5"
+          php-version: "8.6"
           extensions: bcmath, calendar, curl, dom, exif, fileinfo, filter, ftp, gd, gettext, gmp, iconv, intl, ldap, mbstring, mysqli, odbc, openssl, pcntl, pgsql, posix, readline, shmop, snmp, soap, sockets, sodium, sqlite3, sysvmsg, sysvsem, sysvshm, tidy, xml, xsl, zip, zlib
           coverage: none
 
