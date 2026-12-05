@@ -42,12 +42,12 @@
 # stub's claim and not a measurement.
 #
 # `accepts_closed` is the bit that CONVICTS, so every row owes a closed-handle
-# probe and `[meta] probed` counts the ones that have one. The rows that do not,
-# at the 8.5.10 run, are the four `ftp_*` ones — argument #0 is a declared
-# `FTP\Connection`, so the engine throws there before the resource position is
-# reached, and a live FTP server is needed to get past it — plus
-# `sapi_windows_vt100_support` (Windows-only) and
-# `stream_socket_get_crypto_status`, neither of which the probing build has.
+# probe and `[meta] probed` counts the ones that have one, every probe re-run on
+# PHP 8.6.0 at the re-pin (issue #1153). The rows that do not are the four `ftp_*`
+# ones — argument #0 is a declared `FTP\Connection`, so the engine throws there
+# before the resource position is reached, and a live FTP server is needed to get
+# past it — plus `sapi_windows_vt100_support` (Windows-only) and
+# `stream_socket_get_crypto_status`, which has no probe yet.
 # Those rows convict on the default; every other row's transcript is the
 # measurement behind its bit.
 #
@@ -73,7 +73,7 @@
 
 [meta]
 php_src_commit = "8aaada3f9605d81a38b8240f93c7389dfbc77ef9"
-probe_php = "8.5.10"
+probe_php = "8.6.0"
 generator = "cargo xtask mine-resource-params"
 stub_scan = "docblock `@param` of exactly `resource` on a free function's untyped, by-value, non-variadic position with no null default"
 stub_files = 136
