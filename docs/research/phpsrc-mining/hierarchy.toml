@@ -329,6 +329,7 @@ name = 'dotnet'
 kind = 'class'
 extends = ['variant']
 implements = []
+guard = 'defined(HAVE_MSCOREE_H)'
 source = 'ext/com_dotnet/com_extension.stub.php:367'
 
 [[class]]
@@ -683,6 +684,7 @@ name = 'DOMXPath'
 kind = 'class'
 extends = []
 implements = []
+guard = 'defined(LIBXML_XPATH_ENABLED)'
 source = 'ext/dom/php_dom.stub.php:1010'
 
 [[class]]
@@ -885,6 +887,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+guard = 'defined(LIBXML_XPATH_ENABLED)'
 source = 'ext/dom/php_dom.stub.php:1772'
 
 [[class]]
@@ -1902,6 +1905,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+guard = 'defined(crypto_xof_shake128_STATEBYTES)'
 source = 'ext/sodium/libsodium.stub.php:949'
 
 [[class]]
@@ -1910,6 +1914,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+guard = 'defined(crypto_xof_shake128_STATEBYTES)'
 source = 'ext/sodium/libsodium.stub.php:965'
 
 [[class]]
@@ -1918,6 +1923,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+guard = 'defined(crypto_xof_shake128_STATEBYTES)'
 source = 'ext/sodium/libsodium.stub.php:981'
 
 [[class]]
@@ -1926,6 +1932,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+guard = 'defined(crypto_xof_shake128_STATEBYTES)'
 source = 'ext/sodium/libsodium.stub.php:997'
 
 [[class]]

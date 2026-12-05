@@ -61,7 +61,8 @@ the line before committing.
 Membership is the pin's, not the running engine's, as the function rows are: a class of an
 extension the build lacks (`SNMPException`, `com_exception`) is still a row. The
 `engine_hierarchy_keys` test holds each row to a live PHP's `ReflectionClass`; a row the running
-PHP lacks has to say why (its extension is not loaded, the PHP is an older minor than the pin, or
+PHP lacks has to say why (its extension is not loaded, the PHP is an older minor than the pin, the
+stub declares it under a preprocessor condition, which the script records as the row's `guard`, or
 it is a stub-only pseudo-class), and no share of unexplained absences is tolerated.
 
 ## The engine set
