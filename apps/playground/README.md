@@ -48,8 +48,9 @@ half-converged envelope is a partial lie and is never shown.
 
 ### What lights up, and what does not
 
-php-wasm 0.1.0 is PHP **8.5.2 built 32-bit** (`PHP_INT_SIZE = 4`), and that
-machine — not the version — decides the boundary. On it:
+php-wasm 0.1.0 is PHP **8.5.2 built 32-bit** (`PHP_INT_SIZE = 4`). That machine
+decides most of the boundary, and since the catalog pin moved to PHP 8.6
+(issue #1153) the version is a skew as well. On it:
 
 | lane | state | why |
 | --- | --- | --- |
@@ -57,7 +58,8 @@ machine — not the version — decides the boundary. On it:
 | the refused names (`abs`, `intval`, `sprintf`, `version_compare`, `range`, `json_decode`, `json_encode`, `preg_split`, `preg_match`, `preg_match_all`, the `dec*`/`bindec`/`hexdec` family) | refused | twelve of them produce or render an integer in the machine's word; `sprintf("%x", -1)` is `"ffffffff"` here and `"ffffffffffffffff"` on a 64-bit runtime, `version_compare` compares numeric runs through a C `long`, `range("3000000000", …)` and `json_decode("3000000000")` yield floats here where a 64-bit engine yields ints, and `json_encode` turns the same numeric string into `3000000000.0` here under `JSON_NUMERIC_CHECK\|JSON_PRESERVE_ZERO_FRACTION`. `preg_split`, `preg_match` and `preg_match_all` are the odd ones out: all three are refused for this build's PCRE, which has no JIT and so honours the inline `(*LIMIT_MATCH=…)` verbs a JIT-enabled build ignores |
 | reflected return envelopes | live | a declared return type is platform-independent |
 | the absence family | live | existence is not arithmetic |
-| curated refinement rows | declined | a curated row is verified against the 64-bit engine at the pinned minor; `strlen()` is `int` here, not `int<0, max>` |
+| curated refinement rows | declined | a curated row is verified against the 64-bit engine at the pinned minor; `strlen()` is `int` here, not `int<0, max>`. The resource lanes sit behind the same gate, so an `fopen()` handle is not tracked here |
+| catalog-backed is-a verdicts | demoted | 8.5 is not the catalog's pinned minor (ADR-0052 A11), so a class-hierarchy fact read from the catalog deletes no arm: `$a->missing()` after `$a instanceof Named` is not reported here, as it is on an 8.6 engine. The *Precision boundary* panel does not show this row yet |
 
 None of that is written into the frontend. Every replay envelope carries a
 `boot` object — the engine surface **as the shared fold policy sees it**,

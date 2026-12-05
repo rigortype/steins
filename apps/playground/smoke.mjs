@@ -151,7 +151,7 @@ function greet(int $times, string $name): string {
 
 const ANSWERS = {
   '{"method":"env","params":{}}': {
-    php_version: "8.5.8",
+    php_version: "8.6.0",
     extensions: ["Core", "standard"],
     sapi: "cli",
     int_size: 8,
@@ -248,7 +248,7 @@ assert(empty.boot !== undefined, "a replay envelope always carries a boot object
 assert(empty.boot.fold_lane === "declined", "before the env answer, nothing folds");
 assert(empty.boot.label === null && empty.boot.int_size === null, "…and nothing is described");
 const boot = result.boot;
-assert(boot.php_version === "8.5.8" && boot.int_size === 8, `boot reports the engine (${JSON.stringify(boot)})`);
+assert(boot.php_version === "8.6.0" && boot.int_size === 8, `boot reports the engine (${JSON.stringify(boot)})`);
 assert(boot.fold_lane === "full", `a 64-bit engine folds the whole allowlist (got ${boot.fold_lane})`);
 assert(boot.curated_rows === true && boot.absence_family === true, "every lane is live at the pin");
 assert(boot.refused_folds === undefined, "nothing is refused on the full lane");
