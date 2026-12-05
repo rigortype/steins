@@ -106,7 +106,9 @@ sort($extensions);
  * `absent` for a fact this build cannot answer — that is itself a difference
  * from a build that can, which is the reading the caller wants.
  */
-$constant = static fn (string $name): string => defined($name) ? (string) constant($name) : 'absent';
+// `@`: reading a deprecated version constant (`MB_ONIGURUMA_VERSION` on 8.6) prints
+// its `E_DEPRECATED` to stdout, ahead of the JSON.
+$constant = static fn (string $name): string => defined($name) ? (string) @constant($name) : 'absent';
 $build = [
     // Which packager built this engine. An `until` is never minted across a
     // change of packager: "the name is gone at the next minor" and "the next

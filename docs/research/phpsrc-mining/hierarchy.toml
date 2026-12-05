@@ -1,10 +1,10 @@
 # hierarchy.toml — builtin class/interface/enum hierarchy mined from php-src stubs
-# php-src tag: php-8.5.11 (597eb0b4e32cc8802e112fe13cc92fb5636a1781)
-# php-src commit: 678778973bb4d4185c06ef1320de50f1a975d3c8
+# php-src tag: php-8.6.0 (48a5ee8a311db69103a6fa25b330e5ff3847af3d)
+# php-src commit: 8aaada3f9605d81a38b8240f93c7389dfbc77ef9
 # Names preserve declared casing; Steins lowercases at its seam.
 # Namespaced names are fully-qualified (no leading backslash).
 # Test-only extensions (ext/zend_test, ext/skeleton, ext/dl_test, sapi/*) are EXCLUDED.
-# Total production declarations: 337
+# Total production declarations: 380
 
 [[class]]
 name = 'Attribute'
@@ -361,7 +361,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/curl/curl.stub.php:3714'
+source = 'ext/curl/curl.stub.php:3746'
 
 [[class]]
 name = 'CurlMultiHandle'
@@ -369,7 +369,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/curl/curl.stub.php:3722'
+source = 'ext/curl/curl.stub.php:3754'
 
 [[class]]
 name = 'CurlShareHandle'
@@ -377,7 +377,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/curl/curl.stub.php:3730'
+source = 'ext/curl/curl.stub.php:3762'
 
 [[class]]
 name = 'CurlSharePersistentHandle'
@@ -385,7 +385,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/curl/curl.stub.php:3738'
+source = 'ext/curl/curl.stub.php:3770'
 
 [[class]]
 name = 'CURLFile'
@@ -507,6 +507,21 @@ implements = []
 source = 'ext/date/php_date.stub.php:810'
 
 [[class]]
+name = 'Time\TimeException'
+kind = 'class'
+extends = ['Exception']
+implements = []
+source = 'ext/date/time.stub.php:7'
+
+[[class]]
+name = 'Time\Duration'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/date/time.stub.php:12'
+
+[[class]]
 name = 'Dba\Connection'
 kind = 'class'
 extends = []
@@ -519,98 +534,98 @@ name = 'DOMDocumentType'
 kind = 'class'
 extends = ['DOMNode']
 implements = []
-source = 'ext/dom/php_dom.stub.php:235'
+source = 'ext/dom/php_dom.stub.php:238'
 
 [[class]]
 name = 'DOMCdataSection'
 kind = 'class'
 extends = ['DOMText']
 implements = []
-source = 'ext/dom/php_dom.stub.php:274'
+source = 'ext/dom/php_dom.stub.php:259'
 
 [[class]]
 name = 'DOMComment'
 kind = 'class'
 extends = ['DOMCharacterData']
 implements = []
-source = 'ext/dom/php_dom.stub.php:279'
+source = 'ext/dom/php_dom.stub.php:264'
 
 [[class]]
 name = 'DOMParentNode'
 kind = 'interface'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:284'
+source = 'ext/dom/php_dom.stub.php:269'
 
 [[class]]
 name = 'DOMChildNode'
 kind = 'interface'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:296'
+source = 'ext/dom/php_dom.stub.php:281'
 
 [[class]]
 name = 'DOMNode'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:310'
+source = 'ext/dom/php_dom.stub.php:295'
 
 [[class]]
 name = 'DOMNameSpaceNode'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:482'
+source = 'ext/dom/php_dom.stub.php:422'
 
 [[class]]
 name = 'DOMImplementation'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:551'
+source = 'ext/dom/php_dom.stub.php:461'
 
 [[class]]
 name = 'DOMDocumentFragment'
 kind = 'class'
 extends = ['DOMNode']
 implements = ['DOMParentNode']
-source = 'ext/dom/php_dom.stub.php:563'
+source = 'ext/dom/php_dom.stub.php:473'
 
 [[class]]
 name = 'DOMNodeList'
 kind = 'class'
 extends = []
 implements = ['IteratorAggregate', 'Countable']
-source = 'ext/dom/php_dom.stub.php:607'
+source = 'ext/dom/php_dom.stub.php:508'
 
 [[class]]
 name = 'DOMCharacterData'
 kind = 'class'
 extends = ['DOMNode']
 implements = ['DOMChildNode']
-source = 'ext/dom/php_dom.stub.php:624'
+source = 'ext/dom/php_dom.stub.php:522'
 
 [[class]]
 name = 'DOMAttr'
 kind = 'class'
 extends = ['DOMNode']
 implements = []
-source = 'ext/dom/php_dom.stub.php:684'
+source = 'ext/dom/php_dom.stub.php:573'
 
 [[class]]
 name = 'DOMElement'
 kind = 'class'
 extends = ['DOMNode']
 implements = ['DOMParentNode', 'DOMChildNode']
-source = 'ext/dom/php_dom.stub.php:719'
+source = 'ext/dom/php_dom.stub.php:596'
 
 [[class]]
 name = 'DOMDocument'
 kind = 'class'
 extends = ['DOMNode']
 implements = ['DOMParentNode']
-source = 'ext/dom/php_dom.stub.php:854'
+source = 'ext/dom/php_dom.stub.php:710'
 
 [[class]]
 name = 'DOMException'
@@ -619,210 +634,210 @@ extends = ['Exception']
 implements = []
 final = true
 aliases = ['Dom\DOMException']
-source = 'ext/dom/php_dom.stub.php:1073'
+source = 'ext/dom/php_dom.stub.php:904'
 
 [[class]]
 name = 'DOMText'
 kind = 'class'
 extends = ['DOMCharacterData']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1082'
+source = 'ext/dom/php_dom.stub.php:913'
 
 [[class]]
 name = 'DOMNamedNodeMap'
 kind = 'class'
 extends = []
 implements = ['IteratorAggregate', 'Countable']
-source = 'ext/dom/php_dom.stub.php:1105'
+source = 'ext/dom/php_dom.stub.php:933'
 
 [[class]]
 name = 'DOMEntity'
 kind = 'class'
 extends = ['DOMNode']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1128'
+source = 'ext/dom/php_dom.stub.php:953'
 
 [[class]]
 name = 'DOMEntityReference'
 kind = 'class'
 extends = ['DOMNode']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1170'
+source = 'ext/dom/php_dom.stub.php:983'
 
 [[class]]
 name = 'DOMNotation'
 kind = 'class'
 extends = ['DOMNode']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1175'
+source = 'ext/dom/php_dom.stub.php:988'
 
 [[class]]
 name = 'DOMProcessingInstruction'
 kind = 'class'
 extends = ['DOMNode']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1190'
+source = 'ext/dom/php_dom.stub.php:997'
 
 [[class]]
 name = 'DOMXPath'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:1206'
+source = 'ext/dom/php_dom.stub.php:1010'
 
 [[class]]
 name = 'Dom\ParentNode'
 kind = 'interface'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:1324'
+source = 'ext/dom/php_dom.stub.php:1125'
 
 [[class]]
 name = 'Dom\ChildNode'
 kind = 'interface'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:1334'
+source = 'ext/dom/php_dom.stub.php:1135'
 
 [[class]]
 name = 'Dom\Implementation'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:1346'
+source = 'ext/dom/php_dom.stub.php:1147'
 
 [[class]]
 name = 'Dom\Node'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:1356'
+source = 'ext/dom/php_dom.stub.php:1157'
 
 [[class]]
 name = 'Dom\NodeList'
 kind = 'class'
 extends = []
 implements = ['IteratorAggregate', 'Countable']
-source = 'ext/dom/php_dom.stub.php:1474'
+source = 'ext/dom/php_dom.stub.php:1239'
 
 [[class]]
 name = 'Dom\NamedNodeMap'
 kind = 'class'
 extends = []
 implements = ['IteratorAggregate', 'Countable']
-source = 'ext/dom/php_dom.stub.php:1492'
+source = 'ext/dom/php_dom.stub.php:1254'
 
 [[class]]
 name = 'Dom\DtdNamedNodeMap'
 kind = 'class'
 extends = []
 implements = ['IteratorAggregate', 'Countable']
-source = 'ext/dom/php_dom.stub.php:1514'
+source = 'ext/dom/php_dom.stub.php:1273'
 
 [[class]]
 name = 'Dom\HTMLCollection'
 kind = 'class'
 extends = []
 implements = ['IteratorAggregate', 'Countable']
-source = 'ext/dom/php_dom.stub.php:1536'
+source = 'ext/dom/php_dom.stub.php:1292'
 
 [[class]]
 name = 'Dom\AdjacentPosition'
 kind = 'enum'
 extends = []
 implements = []
-source = 'ext/dom/php_dom.stub.php:1556'
+source = 'ext/dom/php_dom.stub.php:1309'
 
 [[class]]
 name = 'Dom\Element'
 kind = 'class'
 extends = ['Dom\Node']
 implements = ['Dom\ParentNode', 'Dom\ChildNode']
-source = 'ext/dom/php_dom.stub.php:1564'
+source = 'ext/dom/php_dom.stub.php:1317'
 
 [[class]]
 name = 'Dom\HTMLElement'
 kind = 'class'
 extends = ['Dom\Element']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1712'
+source = 'ext/dom/php_dom.stub.php:1431'
 
 [[class]]
 name = 'Dom\Attr'
 kind = 'class'
 extends = ['Dom\Node']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1716'
+source = 'ext/dom/php_dom.stub.php:1435'
 
 [[class]]
 name = 'Dom\CharacterData'
 kind = 'class'
 extends = ['Dom\Node']
 implements = ['Dom\ChildNode']
-source = 'ext/dom/php_dom.stub.php:1760'
+source = 'ext/dom/php_dom.stub.php:1461'
 
 [[class]]
 name = 'Dom\Text'
 kind = 'class'
 extends = ['Dom\CharacterData']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1797'
+source = 'ext/dom/php_dom.stub.php:1489'
 
 [[class]]
 name = 'Dom\CDATASection'
 kind = 'class'
 extends = ['Dom\Text']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1810'
+source = 'ext/dom/php_dom.stub.php:1499'
 
 [[class]]
 name = 'Dom\ProcessingInstruction'
 kind = 'class'
 extends = ['Dom\CharacterData']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1812'
+source = 'ext/dom/php_dom.stub.php:1501'
 
 [[class]]
 name = 'Dom\Comment'
 kind = 'class'
 extends = ['Dom\CharacterData']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1821'
+source = 'ext/dom/php_dom.stub.php:1507'
 
 [[class]]
 name = 'Dom\DocumentType'
 kind = 'class'
 extends = ['Dom\Node']
 implements = ['Dom\ChildNode']
-source = 'ext/dom/php_dom.stub.php:1826'
+source = 'ext/dom/php_dom.stub.php:1512'
 
 [[class]]
 name = 'Dom\DocumentFragment'
 kind = 'class'
 extends = ['Dom\Node']
 implements = ['Dom\ParentNode']
-source = 'ext/dom/php_dom.stub.php:1869'
+source = 'ext/dom/php_dom.stub.php:1537'
 
 [[class]]
 name = 'Dom\Entity'
 kind = 'class'
 extends = ['Dom\Node']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1906'
+source = 'ext/dom/php_dom.stub.php:1562'
 
 [[class]]
 name = 'Dom\EntityReference'
 kind = 'class'
 extends = ['Dom\Node']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1925'
+source = 'ext/dom/php_dom.stub.php:1572'
 
 [[class]]
 name = 'Dom\Notation'
 kind = 'class'
 extends = ['Dom\Node']
 implements = []
-source = 'ext/dom/php_dom.stub.php:1927'
+source = 'ext/dom/php_dom.stub.php:1574'
 
 [[class]]
 name = 'Dom\Document'
@@ -830,7 +845,7 @@ kind = 'class'
 extends = ['Dom\Node']
 implements = ['Dom\ParentNode']
 abstract = true
-source = 'ext/dom/php_dom.stub.php:1941'
+source = 'ext/dom/php_dom.stub.php:1582'
 
 [[class]]
 name = 'Dom\HTMLDocument'
@@ -838,7 +853,7 @@ kind = 'class'
 extends = ['Dom\Document']
 implements = []
 final = true
-source = 'ext/dom/php_dom.stub.php:2054'
+source = 'ext/dom/php_dom.stub.php:1673'
 
 [[class]]
 name = 'Dom\XMLDocument'
@@ -846,7 +861,7 @@ kind = 'class'
 extends = ['Dom\Document']
 implements = []
 final = true
-source = 'ext/dom/php_dom.stub.php:2077'
+source = 'ext/dom/php_dom.stub.php:1696'
 
 [[class]]
 name = 'Dom\TokenList'
@@ -854,7 +869,7 @@ kind = 'class'
 extends = []
 implements = ['IteratorAggregate', 'Countable']
 final = true
-source = 'ext/dom/php_dom.stub.php:2118'
+source = 'ext/dom/php_dom.stub.php:1734'
 
 [[class]]
 name = 'Dom\NamespaceInfo'
@@ -862,7 +877,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/dom/php_dom.stub.php:2147'
+source = 'ext/dom/php_dom.stub.php:1760'
 
 [[class]]
 name = 'Dom\XPath'
@@ -870,7 +885,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/dom/php_dom.stub.php:2159'
+source = 'ext/dom/php_dom.stub.php:1772'
 
 [[class]]
 name = 'EnchantBroker'
@@ -1109,6 +1124,14 @@ implements = []
 source = 'ext/intl/php_intl.stub.php:170'
 
 [[class]]
+name = 'IntlNumberRangeFormatter'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/intl/rangeformatter/rangeformatter.stub.php:9'
+
+[[class]]
 name = 'ResourceBundle'
 kind = 'class'
 extends = []
@@ -1194,28 +1217,28 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/mysqli/mysqli.stub.php:595'
+source = 'ext/mysqli/mysqli.stub.php:600'
 
 [[class]]
 name = 'mysqli'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/mysqli/mysqli.stub.php:609'
+source = 'ext/mysqli/mysqli.stub.php:614'
 
 [[class]]
 name = 'mysqli_result'
 kind = 'class'
 extends = []
 implements = ['IteratorAggregate']
-source = 'ext/mysqli/mysqli.stub.php:1016'
+source = 'ext/mysqli/mysqli.stub.php:1028'
 
 [[class]]
 name = 'mysqli_stmt'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/mysqli/mysqli.stub.php:1135'
+source = 'ext/mysqli/mysqli.stub.php:1147'
 
 [[class]]
 name = 'mysqli_warning'
@@ -1223,7 +1246,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/mysqli/mysqli.stub.php:1310'
+source = 'ext/mysqli/mysqli.stub.php:1322'
 
 [[class]]
 name = 'mysqli_sql_exception'
@@ -1231,7 +1254,7 @@ kind = 'class'
 extends = ['RuntimeException']
 implements = []
 final = true
-source = 'ext/mysqli/mysqli.stub.php:1323'
+source = 'ext/mysqli/mysqli.stub.php:1335'
 
 [[class]]
 name = 'Odbc\Connection'
@@ -1248,12 +1271,35 @@ implements = []
 source = 'ext/odbc/odbc.stub.php:18'
 
 [[class]]
+name = 'Openssl\OpensslException'
+kind = 'class'
+extends = ['Exception']
+implements = []
+source = 'ext/openssl/openssl.stub.php:7'
+
+[[class]]
+name = 'Openssl\Psk'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/openssl/openssl.stub.php:14'
+
+[[class]]
+name = 'Openssl\Session'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/openssl/openssl.stub.php:35'
+
+[[class]]
 name = 'OpenSSLCertificate'
 kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/openssl/openssl.stub.php:417'
+source = 'ext/openssl/openssl.stub.php:493'
 
 [[class]]
 name = 'OpenSSLCertificateSigningRequest'
@@ -1261,7 +1307,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/openssl/openssl.stub.php:425'
+source = 'ext/openssl/openssl.stub.php:501'
 
 [[class]]
 name = 'OpenSSLAsymmetricKey'
@@ -1269,14 +1315,14 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/openssl/openssl.stub.php:433'
+source = 'ext/openssl/openssl.stub.php:509'
 
 [[class]]
 name = 'Pcntl\QosClass'
 kind = 'enum'
 extends = []
 implements = []
-source = 'ext/pcntl/pcntl.stub.php:1114'
+source = 'ext/pcntl/pcntl.stub.php:1115'
 
 [[class]]
 name = 'PDOException'
@@ -1369,7 +1415,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/pgsql/pgsql.stub.php:986'
+source = 'ext/pgsql/pgsql.stub.php:965'
 
 [[class]]
 name = 'PgSql\Result'
@@ -1377,7 +1423,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/pgsql/pgsql.stub.php:994'
+source = 'ext/pgsql/pgsql.stub.php:973'
 
 [[class]]
 name = 'PgSql\Lob'
@@ -1385,7 +1431,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/pgsql/pgsql.stub.php:1002'
+source = 'ext/pgsql/pgsql.stub.php:981'
 
 [[class]]
 name = 'PharException'
@@ -1421,7 +1467,7 @@ kind = 'class'
 extends = []
 implements = ['Random\Engine']
 final = true
-source = 'ext/random/random.stub.php:50'
+source = 'ext/random/random.stub.php:53'
 
 [[class]]
 name = 'Random\Engine\PcgOneseq128XslRr64'
@@ -1429,7 +1475,7 @@ kind = 'class'
 extends = []
 implements = ['Random\Engine']
 final = true
-source = 'ext/random/random.stub.php:66'
+source = 'ext/random/random.stub.php:69'
 
 [[class]]
 name = 'Random\Engine\Xoshiro256StarStar'
@@ -1437,7 +1483,7 @@ kind = 'class'
 extends = []
 implements = ['Random\Engine']
 final = true
-source = 'ext/random/random.stub.php:88'
+source = 'ext/random/random.stub.php:91'
 
 [[class]]
 name = 'Random\Engine\Secure'
@@ -1445,21 +1491,21 @@ kind = 'class'
 extends = []
 implements = ['Random\CryptoSafeEngine']
 final = true
-source = 'ext/random/random.stub.php:113'
+source = 'ext/random/random.stub.php:116'
 
 [[class]]
 name = 'Random\Engine'
 kind = 'interface'
 extends = []
 implements = []
-source = 'ext/random/random.stub.php:122'
+source = 'ext/random/random.stub.php:125'
 
 [[class]]
 name = 'Random\CryptoSafeEngine'
 kind = 'interface'
 extends = ['Random\Engine']
 implements = []
-source = 'ext/random/random.stub.php:127'
+source = 'ext/random/random.stub.php:130'
 
 [[class]]
 name = 'Random\Randomizer'
@@ -1467,56 +1513,56 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/random/random.stub.php:134'
+source = 'ext/random/random.stub.php:137'
 
 [[class]]
 name = 'Random\IntervalBoundary'
 kind = 'enum'
 extends = []
 implements = []
-source = 'ext/random/random.stub.php:163'
+source = 'ext/random/random.stub.php:166'
 
 [[class]]
 name = 'Random\RandomError'
 kind = 'class'
 extends = ['Error']
 implements = []
-source = 'ext/random/random.stub.php:173'
+source = 'ext/random/random.stub.php:176'
 
 [[class]]
 name = 'Random\BrokenRandomEngineError'
 kind = 'class'
 extends = ['Random\RandomError']
 implements = []
-source = 'ext/random/random.stub.php:180'
+source = 'ext/random/random.stub.php:183'
 
 [[class]]
 name = 'Random\RandomException'
 kind = 'class'
 extends = ['Exception']
 implements = []
-source = 'ext/random/random.stub.php:187'
+source = 'ext/random/random.stub.php:190'
 
 [[class]]
 name = 'ReflectionException'
 kind = 'class'
 extends = ['Exception']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:5'
+source = 'ext/reflection/php_reflection.stub.php:8'
 
 [[class]]
 name = 'Reflection'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:9'
+source = 'ext/reflection/php_reflection.stub.php:12'
 
 [[class]]
 name = 'Reflector'
 kind = 'interface'
 extends = ['Stringable']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:15'
+source = 'ext/reflection/php_reflection.stub.php:18'
 
 [[class]]
 name = 'ReflectionFunctionAbstract'
@@ -1524,14 +1570,14 @@ kind = 'class'
 extends = []
 implements = ['Reflector']
 abstract = true
-source = 'ext/reflection/php_reflection.stub.php:20'
+source = 'ext/reflection/php_reflection.stub.php:23'
 
 [[class]]
 name = 'ReflectionFunction'
 kind = 'class'
 extends = ['ReflectionFunctionAbstract']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:117'
+source = 'ext/reflection/php_reflection.stub.php:120'
 
 [[class]]
 name = 'ReflectionGenerator'
@@ -1539,56 +1585,56 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/reflection/php_reflection.stub.php:145'
+source = 'ext/reflection/php_reflection.stub.php:148'
 
 [[class]]
 name = 'ReflectionMethod'
 kind = 'class'
 extends = ['ReflectionFunctionAbstract']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:164'
+source = 'ext/reflection/php_reflection.stub.php:167'
 
 [[class]]
 name = 'ReflectionClass'
 kind = 'class'
 extends = []
 implements = ['Reflector']
-source = 'ext/reflection/php_reflection.stub.php:234'
+source = 'ext/reflection/php_reflection.stub.php:237'
 
 [[class]]
 name = 'ReflectionObject'
 kind = 'class'
 extends = ['ReflectionClass']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:438'
+source = 'ext/reflection/php_reflection.stub.php:441'
 
 [[class]]
 name = 'PropertyHookType'
 kind = 'enum'
 extends = []
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:443'
+source = 'ext/reflection/php_reflection.stub.php:446'
 
 [[class]]
 name = 'ReflectionProperty'
 kind = 'class'
 extends = []
 implements = ['Reflector']
-source = 'ext/reflection/php_reflection.stub.php:450'
+source = 'ext/reflection/php_reflection.stub.php:453'
 
 [[class]]
 name = 'ReflectionClassConstant'
 kind = 'class'
 extends = []
 implements = ['Reflector']
-source = 'ext/reflection/php_reflection.stub.php:577'
+source = 'ext/reflection/php_reflection.stub.php:584'
 
 [[class]]
 name = 'ReflectionParameter'
 kind = 'class'
 extends = []
 implements = ['Reflector']
-source = 'ext/reflection/php_reflection.stub.php:636'
+source = 'ext/reflection/php_reflection.stub.php:643'
 
 [[class]]
 name = 'ReflectionType'
@@ -1596,42 +1642,42 @@ kind = 'class'
 extends = []
 implements = ['Stringable']
 abstract = true
-source = 'ext/reflection/php_reflection.stub.php:717'
+source = 'ext/reflection/php_reflection.stub.php:726'
 
 [[class]]
 name = 'ReflectionNamedType'
 kind = 'class'
 extends = ['ReflectionType']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:728'
+source = 'ext/reflection/php_reflection.stub.php:737'
 
 [[class]]
 name = 'ReflectionUnionType'
 kind = 'class'
 extends = ['ReflectionType']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:737'
+source = 'ext/reflection/php_reflection.stub.php:746'
 
 [[class]]
 name = 'ReflectionIntersectionType'
 kind = 'class'
 extends = ['ReflectionType']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:742'
+source = 'ext/reflection/php_reflection.stub.php:751'
 
 [[class]]
 name = 'ReflectionExtension'
 kind = 'class'
 extends = []
 implements = ['Reflector']
-source = 'ext/reflection/php_reflection.stub.php:748'
+source = 'ext/reflection/php_reflection.stub.php:757'
 
 [[class]]
 name = 'ReflectionZendExtension'
 kind = 'class'
 extends = []
 implements = ['Reflector']
-source = 'ext/reflection/php_reflection.stub.php:794'
+source = 'ext/reflection/php_reflection.stub.php:803'
 
 [[class]]
 name = 'ReflectionReference'
@@ -1639,35 +1685,35 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/reflection/php_reflection.stub.php:822'
+source = 'ext/reflection/php_reflection.stub.php:831'
 
 [[class]]
 name = 'ReflectionAttribute'
 kind = 'class'
 extends = []
 implements = ['Reflector']
-source = 'ext/reflection/php_reflection.stub.php:835'
+source = 'ext/reflection/php_reflection.stub.php:844'
 
 [[class]]
 name = 'ReflectionEnum'
 kind = 'class'
 extends = ['ReflectionClass']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:855'
+source = 'ext/reflection/php_reflection.stub.php:867'
 
 [[class]]
 name = 'ReflectionEnumUnitCase'
 kind = 'class'
 extends = ['ReflectionClassConstant']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:870'
+source = 'ext/reflection/php_reflection.stub.php:882'
 
 [[class]]
 name = 'ReflectionEnumBackedCase'
 kind = 'class'
 extends = ['ReflectionEnumUnitCase']
 implements = []
-source = 'ext/reflection/php_reflection.stub.php:880'
+source = 'ext/reflection/php_reflection.stub.php:892'
 
 [[class]]
 name = 'ReflectionFiber'
@@ -1675,14 +1721,14 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/reflection/php_reflection.stub.php:888'
+source = 'ext/reflection/php_reflection.stub.php:900'
 
 [[class]]
 name = 'ReflectionConstant'
 kind = 'class'
 extends = []
 implements = ['Reflector']
-source = 'ext/reflection/php_reflection.stub.php:907'
+source = 'ext/reflection/php_reflection.stub.php:919'
 
 [[class]]
 name = 'SessionHandlerInterface'
@@ -1739,14 +1785,42 @@ name = 'SNMP'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/snmp/snmp.stub.php:184'
+source = 'ext/snmp/snmp.stub.php:198'
 
 [[class]]
 name = 'SNMPException'
 kind = 'class'
 extends = ['RuntimeException']
 implements = []
-source = 'ext/snmp/snmp.stub.php:252'
+source = 'ext/snmp/snmp.stub.php:278'
+
+[[class]]
+name = 'Snmp\Mib'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/snmp/snmp.stub.php:284'
+
+[[class]]
+name = 'Snmp\OidOutput'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/snmp/snmp.stub.php:291'
+
+[[class]]
+name = 'Snmp\Output'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/snmp/snmp.stub.php:301'
+
+[[class]]
+name = 'Snmp\StringOutput'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/snmp/snmp.stub.php:313'
 
 [[class]]
 name = 'Soap\Url'
@@ -1812,7 +1886,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/sockets/sockets.stub.php:2056'
+source = 'ext/sockets/sockets.stub.php:2211'
 
 [[class]]
 name = 'AddressInfo'
@@ -1820,14 +1894,46 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/sockets/sockets.stub.php:2064'
+source = 'ext/sockets/sockets.stub.php:2219'
+
+[[class]]
+name = 'SodiumCryptoXofShake128State'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/sodium/libsodium.stub.php:949'
+
+[[class]]
+name = 'SodiumCryptoXofShake256State'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/sodium/libsodium.stub.php:965'
+
+[[class]]
+name = 'SodiumCryptoXofTurboshake128State'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/sodium/libsodium.stub.php:981'
+
+[[class]]
+name = 'SodiumCryptoXofTurboshake256State'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/sodium/libsodium.stub.php:997'
 
 [[class]]
 name = 'SodiumException'
 kind = 'class'
 extends = ['Exception']
 implements = []
-source = 'ext/sodium/libsodium.stub.php:804'
+source = 'ext/sodium/libsodium.stub.php:1092'
 
 [[class]]
 name = 'ArrayObject'
@@ -1848,7 +1954,7 @@ name = 'RecursiveArrayIterator'
 kind = 'class'
 extends = ['ArrayIterator']
 implements = ['RecursiveIterator']
-source = 'ext/spl/spl_array.stub.php:235'
+source = 'ext/spl/spl_array.stub.php:245'
 
 [[class]]
 name = 'SplFileInfo'
@@ -1869,35 +1975,35 @@ name = 'FilesystemIterator'
 kind = 'class'
 extends = ['DirectoryIterator']
 implements = []
-source = 'ext/spl/spl_directory.stub.php:148'
+source = 'ext/spl/spl_directory.stub.php:142'
 
 [[class]]
 name = 'RecursiveDirectoryIterator'
 kind = 'class'
 extends = ['FilesystemIterator']
 implements = ['RecursiveIterator']
-source = 'ext/spl/spl_directory.stub.php:193'
+source = 'ext/spl/spl_directory.stub.php:187'
 
 [[class]]
 name = 'GlobIterator'
 kind = 'class'
 extends = ['FilesystemIterator']
 implements = ['Countable']
-source = 'ext/spl/spl_directory.stub.php:210'
+source = 'ext/spl/spl_directory.stub.php:204'
 
 [[class]]
 name = 'SplFileObject'
 kind = 'class'
 extends = ['SplFileInfo']
 implements = ['RecursiveIterator', 'SeekableIterator']
-source = 'ext/spl/spl_directory.stub.php:218'
+source = 'ext/spl/spl_directory.stub.php:212'
 
 [[class]]
 name = 'SplTempFileObject'
 kind = 'class'
 extends = ['SplFileObject']
 implements = []
-source = 'ext/spl/spl_directory.stub.php:331'
+source = 'ext/spl/spl_directory.stub.php:329'
 
 [[class]]
 name = 'SplDoublyLinkedList'
@@ -2236,14 +2342,21 @@ name = 'SQLite3Stmt'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/sqlite3/sqlite3.stub.php:245'
+source = 'ext/sqlite3/sqlite3.stub.php:243'
 
 [[class]]
 name = 'SQLite3Result'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/sqlite3/sqlite3.stub.php:289'
+source = 'ext/sqlite3/sqlite3.stub.php:287'
+
+[[class]]
+name = 'SortDirection'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/standard/basic_functions.stub.php:94'
 
 [[class]]
 name = '__PHP_Incomplete_Class'
@@ -2251,21 +2364,21 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/standard/basic_functions.stub.php:1480'
+source = 'ext/standard/basic_functions.stub.php:1494'
 
 [[class]]
 name = 'AssertionError'
 kind = 'class'
 extends = ['Error']
 implements = []
-source = 'ext/standard/basic_functions.stub.php:1484'
+source = 'ext/standard/basic_functions.stub.php:1498'
 
 [[class]]
 name = 'RoundingMode'
 kind = 'enum'
 extends = []
 implements = []
-source = 'ext/standard/basic_functions.stub.php:3109'
+source = 'ext/standard/basic_functions.stub.php:3150'
 
 [[class]]
 name = 'Directory'
@@ -2274,6 +2387,129 @@ extends = []
 implements = []
 final = true
 source = 'ext/standard/dir.stub.php:92'
+
+[[class]]
+name = 'Io\IoException'
+kind = 'class'
+extends = ['Exception']
+implements = []
+source = 'ext/standard/io_poll.stub.php:9'
+
+[[class]]
+name = 'Io\Poll\Backend'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/standard/io_poll.stub.php:15'
+
+[[class]]
+name = 'Io\Poll\Event'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/standard/io_poll.stub.php:33'
+
+[[class]]
+name = 'Io\Poll\Handle'
+kind = 'interface'
+extends = []
+implements = []
+source = 'ext/standard/io_poll.stub.php:43'
+
+[[class]]
+name = 'Io\Poll\Watcher'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/standard/io_poll.stub.php:51'
+
+[[class]]
+name = 'Io\Poll\Context'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/standard/io_poll.stub.php:82'
+
+[[class]]
+name = 'Io\Poll\PollException'
+kind = 'class'
+extends = ['Io\IoException']
+implements = []
+source = 'ext/standard/io_poll.stub.php:94'
+
+[[class]]
+name = 'Io\Poll\FailedPollOperationException'
+kind = 'class'
+extends = ['Io\Poll\PollException']
+implements = []
+abstract = true
+source = 'ext/standard/io_poll.stub.php:96'
+
+[[class]]
+name = 'Io\Poll\FailedContextInitializationException'
+kind = 'class'
+extends = ['Io\Poll\FailedPollOperationException']
+implements = []
+source = 'ext/standard/io_poll.stub.php:135'
+
+[[class]]
+name = 'Io\Poll\FailedHandleAddException'
+kind = 'class'
+extends = ['Io\Poll\FailedPollOperationException']
+implements = []
+source = 'ext/standard/io_poll.stub.php:137'
+
+[[class]]
+name = 'Io\Poll\FailedWatcherModificationException'
+kind = 'class'
+extends = ['Io\Poll\FailedPollOperationException']
+implements = []
+source = 'ext/standard/io_poll.stub.php:139'
+
+[[class]]
+name = 'Io\Poll\FailedPollWaitException'
+kind = 'class'
+extends = ['Io\Poll\FailedPollOperationException']
+implements = []
+source = 'ext/standard/io_poll.stub.php:141'
+
+[[class]]
+name = 'Io\Poll\BackendUnavailableException'
+kind = 'class'
+extends = ['Io\Poll\PollException']
+implements = []
+source = 'ext/standard/io_poll.stub.php:143'
+
+[[class]]
+name = 'Io\Poll\InactiveWatcherException'
+kind = 'class'
+extends = ['Io\Poll\PollException']
+implements = []
+source = 'ext/standard/io_poll.stub.php:145'
+
+[[class]]
+name = 'Io\Poll\HandleAlreadyWatchedException'
+kind = 'class'
+extends = ['Io\Poll\PollException']
+implements = []
+source = 'ext/standard/io_poll.stub.php:147'
+
+[[class]]
+name = 'Io\Poll\InvalidHandleException'
+kind = 'class'
+extends = ['Io\Poll\PollException']
+implements = []
+source = 'ext/standard/io_poll.stub.php:149'
+
+[[class]]
+name = 'StreamPollHandle'
+kind = 'class'
+extends = []
+implements = ['Io\Poll\Handle']
+final = true
+source = 'ext/standard/io_poll.stub.php:157'
 
 [[class]]
 name = 'php_user_filter'
@@ -2288,7 +2524,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/standard/user_filters.stub.php:59'
+source = 'ext/standard/user_filters.stub.php:62'
 
 [[class]]
 name = 'SysvMessageQueue'
@@ -2319,7 +2555,7 @@ name = 'tidy'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/tidy/tidy.stub.php:864'
+source = 'ext/tidy/tidy.stub.php:865'
 
 [[class]]
 name = 'tidyNode'
@@ -2327,7 +2563,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/tidy/tidy.stub.php:976'
+source = 'ext/tidy/tidy.stub.php:978'
 
 [[class]]
 name = 'PhpToken'
@@ -2341,28 +2577,50 @@ name = 'Uri\UriException'
 kind = 'class'
 extends = ['Exception']
 implements = []
-source = 'ext/uri/php_uri.stub.php:7'
+source = 'ext/uri/php_uri.stub.php:10'
 
 [[class]]
 name = 'Uri\UriError'
 kind = 'class'
 extends = ['Error']
 implements = []
-source = 'ext/uri/php_uri.stub.php:12'
+source = 'ext/uri/php_uri.stub.php:15'
 
 [[class]]
 name = 'Uri\InvalidUriException'
 kind = 'class'
 extends = ['Uri\UriException']
 implements = []
-source = 'ext/uri/php_uri.stub.php:17'
+source = 'ext/uri/php_uri.stub.php:20'
 
 [[class]]
 name = 'Uri\UriComparisonMode'
 kind = 'enum'
 extends = []
 implements = []
-source = 'ext/uri/php_uri.stub.php:21'
+source = 'ext/uri/php_uri.stub.php:24'
+
+[[class]]
+name = 'Uri\Rfc3986\UriType'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/uri/php_uri.stub.php:32'
+
+[[class]]
+name = 'Uri\Rfc3986\UriHostType'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/uri/php_uri.stub.php:40'
+
+[[class]]
+name = 'Uri\Rfc3986\UriBuilder'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/uri/php_uri.stub.php:49'
 
 [[class]]
 name = 'Uri\Rfc3986\Uri'
@@ -2370,21 +2628,21 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/uri/php_uri.stub.php:30'
+source = 'ext/uri/php_uri.stub.php:79'
 
 [[class]]
 name = 'Uri\WhatWg\InvalidUrlException'
 kind = 'class'
 extends = ['Uri\InvalidUriException']
 implements = []
-source = 'ext/uri/php_uri.stub.php:102'
+source = 'ext/uri/php_uri.stub.php:155'
 
 [[class]]
 name = 'Uri\WhatWg\UrlValidationErrorType'
 kind = 'enum'
 extends = []
 implements = []
-source = 'ext/uri/php_uri.stub.php:109'
+source = 'ext/uri/php_uri.stub.php:162'
 
 [[class]]
 name = 'Uri\WhatWg\UrlValidationError'
@@ -2392,7 +2650,22 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/uri/php_uri.stub.php:143'
+source = 'ext/uri/php_uri.stub.php:196'
+
+[[class]]
+name = 'Uri\WhatWg\UrlHostType'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/uri/php_uri.stub.php:205'
+
+[[class]]
+name = 'Uri\WhatWg\UrlBuilder'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'ext/uri/php_uri.stub.php:214'
 
 [[class]]
 name = 'Uri\WhatWg\Url'
@@ -2400,7 +2673,14 @@ kind = 'class'
 extends = []
 implements = []
 final = true
-source = 'ext/uri/php_uri.stub.php:153'
+source = 'ext/uri/php_uri.stub.php:248'
+
+[[class]]
+name = 'Uri\WhatWg\UrlPercentEncodingMode'
+kind = 'enum'
+extends = []
+implements = []
+source = 'ext/uri/php_uri.stub.php:321'
 
 [[class]]
 name = 'XMLParser'
@@ -2415,14 +2695,14 @@ name = 'XMLReader'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/xmlreader/php_xmlreader.stub.php:5'
+source = 'ext/xmlreader/php_xmlreader.stub.php:6'
 
 [[class]]
 name = 'XMLWriter'
 kind = 'class'
 extends = []
 implements = []
-source = 'ext/xmlwriter/php_xmlwriter.stub.php:89'
+source = 'ext/xmlwriter/php_xmlwriter.stub.php:90'
 
 [[class]]
 name = 'XSLTProcessor'
@@ -2453,4 +2733,40 @@ extends = []
 implements = []
 final = true
 source = 'ext/zlib/zlib.stub.php:158'
+
+[[class]]
+name = 'StreamErrorCode'
+kind = 'enum'
+extends = []
+implements = []
+source = 'main/streams/stream_errors.stub.php:9'
+
+[[class]]
+name = 'StreamErrorMode'
+kind = 'enum'
+extends = []
+implements = []
+source = 'main/streams/stream_errors.stub.php:112'
+
+[[class]]
+name = 'StreamErrorStore'
+kind = 'enum'
+extends = []
+implements = []
+source = 'main/streams/stream_errors.stub.php:119'
+
+[[class]]
+name = 'StreamError'
+kind = 'class'
+extends = []
+implements = []
+final = true
+source = 'main/streams/stream_errors.stub.php:128'
+
+[[class]]
+name = 'StreamException'
+kind = 'class'
+extends = ['Exception']
+implements = []
+source = 'main/streams/stream_errors.stub.php:137'
 

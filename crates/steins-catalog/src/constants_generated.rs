@@ -31,22 +31,22 @@
 // target. Build-dependent names (a linked library's version, an installation
 // path) are refused outright and answer nothing.
 //
-// Mined at PHP 8.5.10, over the engines' extensions:
-//   Core, PDO_ODBC, ast, brotli, calendar, curl, date, dom, exif, fileinfo, filter, ftp, gd,
-//   gmp, gnupg, hash, iconv, intl, json, ldap, libxml, mbstring, mysqli, odbc, openssl, pcntl,
-//   pcov, pcre, pgsql, posix, random, readline, session, snmp, soap, sockets, sodium, sqlite3,
-//   standard, sysvmsg, tidy, tokenizer, xml, xsl, zlib
+// Mined at PHP 8.6.0, over the engines' extensions:
+//   Core, PDO_ODBC, calendar, curl, date, dom, exif, fileinfo, filter, ftp, gd, gmp, hash,
+//   iconv, intl, json, ldap, libxml, mbstring, mysqli, odbc, openssl, pcntl, pcre, pgsql,
+//   posix, random, readline, session, snmp, soap, sockets, sodium, sqlite3, standard, sysvmsg,
+//   tidy, tokenizer, xml, xsl, zlib
 //
 // The engines this run diffed, low minor first — a name they disagreed about
 // inside its own minor range is refused, not mined from whichever answered
 // first, and their presence is what every `since` and `until` below is read
 // off:
-//   8.2.33, 8.3.33, 8.4.25, 8.5.10
+//   8.2.33, 8.3.33, 8.4.25, 8.5.10, 8.6.0
 //
 // Counts at the mining pin:
-//    3286  constants the build had, over the catalog's extensions
-//    2571  rows (the spec-fixed literals, plus the value-less)
-//      80    of those, carrying a `since` the engines' presence proved
+//    3086  constants the build had, over the catalog's extensions
+//    2358  rows (the spec-fixed literals, plus the value-less)
+//     125    of those, carrying a `since` the engines' presence proved
 //       5    of those, value-less — `until` and nothing else
 
 // `M_PI` and its siblings ARE the mathematical constants, spelled to the last
@@ -120,21 +120,12 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("APACHE_MAP", ConstRow { value: Some(ConstValue::Int(200)), since: None, until: None }), // soap
     ("ARRAY_FILTER_USE_BOTH", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // standard
     ("ARRAY_FILTER_USE_KEY", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // standard
+    ("ARRAY_FILTER_USE_VALUE", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // standard
     ("ASSERT_ACTIVE", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // standard
     ("ASSERT_BAIL", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // standard
     ("ASSERT_CALLBACK", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // standard
     ("ASSERT_EXCEPTION", ConstRow { value: Some(ConstValue::Int(5)), since: None, until: None }), // standard
     ("ASSERT_WARNING", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // standard
-    ("BROTLI_COMPRESS_LEVEL_DEFAULT", ConstRow { value: Some(ConstValue::Int(11)), since: None, until: None }), // brotli
-    ("BROTLI_COMPRESS_LEVEL_MAX", ConstRow { value: Some(ConstValue::Int(11)), since: None, until: None }), // brotli
-    ("BROTLI_COMPRESS_LEVEL_MIN", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // brotli
-    ("BROTLI_FINISH", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // brotli
-    ("BROTLI_FLUSH", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // brotli
-    ("BROTLI_FONT", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // brotli
-    ("BROTLI_GENERIC", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // brotli
-    ("BROTLI_PROCESS", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // brotli
-    ("BROTLI_TEXT", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // brotli
-    ("BROTLI_VERSION_NUMBER", ConstRow { value: Some(ConstValue::Int(16785408)), since: None, until: None }), // brotli
     ("CAL_DOW_DAYNO", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // calendar
     ("CAL_DOW_LONG", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // calendar
     ("CAL_DOW_SHORT", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // calendar
@@ -185,8 +176,6 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLALTSVC_H2", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // curl
     ("CURLALTSVC_H3", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // curl
     ("CURLALTSVC_READONLYFILE", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // curl
-    ("CURLAUTH_ANY", ConstRow { value: Some(ConstValue::Int(4294967279)), since: None, until: None }), // curl
-    ("CURLAUTH_ANYSAFE", ConstRow { value: Some(ConstValue::Int(4294967278)), since: None, until: None }), // curl
     ("CURLAUTH_AWS_SIGV4", ConstRow { value: Some(ConstValue::Int(128)), since: None, until: None }), // curl
     ("CURLAUTH_BASIC", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // curl
     ("CURLAUTH_BEARER", ConstRow { value: Some(ConstValue::Int(64)), since: None, until: None }), // curl
@@ -273,9 +262,9 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLE_URL_MALFORMAT_USER", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // curl
     ("CURLE_WEIRD_SERVER_REPLY", ConstRow { value: Some(ConstValue::Int(8)), since: None, until: None }), // curl
     ("CURLE_WRITE_ERROR", ConstRow { value: Some(ConstValue::Int(23)), since: None, until: None }), // curl
-    ("CURLFOLLOW_ALL", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // curl
-    ("CURLFOLLOW_FIRSTONLY", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // curl
-    ("CURLFOLLOW_OBEYCODE", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // curl
+    ("CURLFOLLOW_ALL", ConstRow { value: Some(ConstValue::Int(1)), since: Some((8, 5)), until: None }), // curl
+    ("CURLFOLLOW_FIRSTONLY", ConstRow { value: Some(ConstValue::Int(3)), since: Some((8, 5)), until: None }), // curl
+    ("CURLFOLLOW_OBEYCODE", ConstRow { value: Some(ConstValue::Int(2)), since: Some((8, 5)), until: None }), // curl
     ("CURLFTPAUTH_DEFAULT", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // curl
     ("CURLFTPAUTH_SSL", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // curl
     ("CURLFTPAUTH_TLS", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // curl
@@ -307,7 +296,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLINFO_CONDITION_UNMET", ConstRow { value: Some(ConstValue::Int(2097187)), since: None, until: None }), // curl
     ("CURLINFO_CONNECT_TIME", ConstRow { value: Some(ConstValue::Int(3145733)), since: None, until: None }), // curl
     ("CURLINFO_CONNECT_TIME_T", ConstRow { value: Some(ConstValue::Int(6291508)), since: None, until: None }), // curl
-    ("CURLINFO_CONN_ID", ConstRow { value: Some(ConstValue::Int(6291520)), since: None, until: None }), // curl
+    ("CURLINFO_CONN_ID", ConstRow { value: Some(ConstValue::Int(6291520)), since: Some((8, 5)), until: None }), // curl
     ("CURLINFO_CONTENT_LENGTH_DOWNLOAD", ConstRow { value: Some(ConstValue::Int(3145743)), since: None, until: None }), // curl
     ("CURLINFO_CONTENT_LENGTH_DOWNLOAD_T", ConstRow { value: Some(ConstValue::Int(6291471)), since: None, until: None }), // curl
     ("CURLINFO_CONTENT_LENGTH_UPLOAD", ConstRow { value: Some(ConstValue::Int(3145744)), since: None, until: None }), // curl
@@ -325,7 +314,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLINFO_HEADER_OUT", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // curl
     ("CURLINFO_HEADER_SIZE", ConstRow { value: Some(ConstValue::Int(2097163)), since: None, until: None }), // curl
     ("CURLINFO_HTTPAUTH_AVAIL", ConstRow { value: Some(ConstValue::Int(2097175)), since: None, until: None }), // curl
-    ("CURLINFO_HTTPAUTH_USED", ConstRow { value: Some(ConstValue::Int(2097221)), since: None, until: None }), // curl
+    ("CURLINFO_HTTPAUTH_USED", ConstRow { value: Some(ConstValue::Int(2097221)), since: Some((8, 5)), until: None }), // curl
     ("CURLINFO_HTTP_CODE", ConstRow { value: Some(ConstValue::Int(2097154)), since: None, until: None }), // curl
     ("CURLINFO_HTTP_CONNECTCODE", ConstRow { value: Some(ConstValue::Int(2097174)), since: None, until: None }), // curl
     ("CURLINFO_HTTP_VERSION", ConstRow { value: Some(ConstValue::Int(2097198)), since: None, until: None }), // curl
@@ -344,10 +333,10 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLINFO_PRIVATE", ConstRow { value: Some(ConstValue::Int(1048597)), since: None, until: None }), // curl
     ("CURLINFO_PROTOCOL", ConstRow { value: Some(ConstValue::Int(2097200)), since: None, until: None }), // curl
     ("CURLINFO_PROXYAUTH_AVAIL", ConstRow { value: Some(ConstValue::Int(2097176)), since: None, until: None }), // curl
-    ("CURLINFO_PROXYAUTH_USED", ConstRow { value: Some(ConstValue::Int(2097222)), since: None, until: None }), // curl
+    ("CURLINFO_PROXYAUTH_USED", ConstRow { value: Some(ConstValue::Int(2097222)), since: Some((8, 5)), until: None }), // curl
     ("CURLINFO_PROXY_ERROR", ConstRow { value: Some(ConstValue::Int(2097211)), since: None, until: None }), // curl
     ("CURLINFO_PROXY_SSL_VERIFYRESULT", ConstRow { value: Some(ConstValue::Int(2097199)), since: None, until: None }), // curl
-    ("CURLINFO_QUEUE_TIME_T", ConstRow { value: Some(ConstValue::Int(6291521)), since: None, until: None }), // curl
+    ("CURLINFO_QUEUE_TIME_T", ConstRow { value: Some(ConstValue::Int(6291521)), since: Some((8, 5)), until: None }), // curl
     ("CURLINFO_REDIRECT_COUNT", ConstRow { value: Some(ConstValue::Int(2097172)), since: None, until: None }), // curl
     ("CURLINFO_REDIRECT_TIME", ConstRow { value: Some(ConstValue::Int(3145747)), since: None, until: None }), // curl
     ("CURLINFO_REDIRECT_TIME_T", ConstRow { value: Some(ConstValue::Int(6291511)), since: None, until: None }), // curl
@@ -361,6 +350,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLINFO_RTSP_SERVER_CSEQ", ConstRow { value: Some(ConstValue::Int(2097190)), since: None, until: None }), // curl
     ("CURLINFO_RTSP_SESSION_ID", ConstRow { value: Some(ConstValue::Int(1048612)), since: None, until: None }), // curl
     ("CURLINFO_SCHEME", ConstRow { value: Some(ConstValue::Int(1048625)), since: None, until: None }), // curl
+    ("CURLINFO_SIZE_DELIVERED", ConstRow { value: Some(ConstValue::Int(6291527)), since: None, until: None }), // curl
     ("CURLINFO_SIZE_DOWNLOAD", ConstRow { value: Some(ConstValue::Int(3145736)), since: None, until: None }), // curl
     ("CURLINFO_SIZE_DOWNLOAD_T", ConstRow { value: Some(ConstValue::Int(6291464)), since: None, until: None }), // curl
     ("CURLINFO_SIZE_UPLOAD", ConstRow { value: Some(ConstValue::Int(3145735)), since: None, until: None }), // curl
@@ -378,7 +368,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLINFO_TEXT", ConstRow { value: Some(ConstValue::Int(0)), since: Some((8, 4)), until: None }), // curl
     ("CURLINFO_TOTAL_TIME", ConstRow { value: Some(ConstValue::Int(3145731)), since: None, until: None }), // curl
     ("CURLINFO_TOTAL_TIME_T", ConstRow { value: Some(ConstValue::Int(6291506)), since: None, until: None }), // curl
-    ("CURLINFO_USED_PROXY", ConstRow { value: Some(ConstValue::Int(2097218)), since: None, until: None }), // curl
+    ("CURLINFO_USED_PROXY", ConstRow { value: Some(ConstValue::Int(2097218)), since: Some((8, 5)), until: None }), // curl
     ("CURLKHMATCH_LAST", ConstRow { value: Some(ConstValue::Int(3)), since: Some((8, 3)), until: None }), // curl
     ("CURLKHMATCH_MISMATCH", ConstRow { value: Some(ConstValue::Int(1)), since: Some((8, 3)), until: None }), // curl
     ("CURLKHMATCH_MISSING", ConstRow { value: Some(ConstValue::Int(2)), since: Some((8, 3)), until: None }), // curl
@@ -489,7 +479,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLOPT_IGNORE_CONTENT_LENGTH", ConstRow { value: Some(ConstValue::Int(136)), since: None, until: None }), // curl
     ("CURLOPT_INFILE", ConstRow { value: Some(ConstValue::Int(10009)), since: None, until: None }), // curl
     ("CURLOPT_INFILESIZE", ConstRow { value: Some(ConstValue::Int(14)), since: None, until: None }), // curl
-    ("CURLOPT_INFILESIZE_LARGE", ConstRow { value: Some(ConstValue::Int(30115)), since: None, until: None }), // curl
+    ("CURLOPT_INFILESIZE_LARGE", ConstRow { value: Some(ConstValue::Int(30115)), since: Some((8, 5)), until: None }), // curl
     ("CURLOPT_INTERFACE", ConstRow { value: Some(ConstValue::Int(10062)), since: None, until: None }), // curl
     ("CURLOPT_IPRESOLVE", ConstRow { value: Some(ConstValue::Int(113)), since: None, until: None }), // curl
     ("CURLOPT_ISSUERCERT", ConstRow { value: Some(ConstValue::Int(10170)), since: None, until: None }), // curl
@@ -596,6 +586,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLOPT_SAFE_UPLOAD", ConstRow { value: Some(ConstValue::Int(-1)), since: None, until: None }), // curl
     ("CURLOPT_SASL_AUTHZID", ConstRow { value: Some(ConstValue::Int(10289)), since: None, until: None }), // curl
     ("CURLOPT_SASL_IR", ConstRow { value: Some(ConstValue::Int(218)), since: None, until: None }), // curl
+    ("CURLOPT_SEEKFUNCTION", ConstRow { value: Some(ConstValue::Int(20167)), since: None, until: None }), // curl
     ("CURLOPT_SERVER_RESPONSE_TIMEOUT", ConstRow { value: Some(ConstValue::Int(112)), since: Some((8, 4)), until: None }), // curl
     ("CURLOPT_SERVICE_NAME", ConstRow { value: Some(ConstValue::Int(10236)), since: None, until: None }), // curl
     ("CURLOPT_SHARE", ConstRow { value: Some(ConstValue::Int(10100)), since: None, until: None }), // curl
@@ -628,7 +619,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURLOPT_SSL_FALSESTART", ConstRow { value: Some(ConstValue::Int(233)), since: None, until: None }), // curl
     ("CURLOPT_SSL_OPTIONS", ConstRow { value: Some(ConstValue::Int(216)), since: None, until: None }), // curl
     ("CURLOPT_SSL_SESSIONID_CACHE", ConstRow { value: Some(ConstValue::Int(150)), since: None, until: None }), // curl
-    ("CURLOPT_SSL_SIGNATURE_ALGORITHMS", ConstRow { value: Some(ConstValue::Int(10328)), since: None, until: None }), // curl
+    ("CURLOPT_SSL_SIGNATURE_ALGORITHMS", ConstRow { value: Some(ConstValue::Int(10328)), since: Some((8, 5)), until: None }), // curl
     ("CURLOPT_SSL_VERIFYHOST", ConstRow { value: Some(ConstValue::Int(81)), since: None, until: None }), // curl
     ("CURLOPT_SSL_VERIFYPEER", ConstRow { value: Some(ConstValue::Int(64)), since: None, until: None }), // curl
     ("CURLOPT_SSL_VERIFYSTATUS", ConstRow { value: Some(ConstValue::Int(232)), since: None, until: None }), // curl
@@ -803,6 +794,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURL_PREREQFUNC_OK", ConstRow { value: Some(ConstValue::Int(0)), since: Some((8, 4)), until: None }), // curl
     ("CURL_PUSH_DENY", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // curl
     ("CURL_PUSH_OK", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // curl
+    ("CURL_READFUNC_ABORT", ConstRow { value: Some(ConstValue::Int(268435456)), since: None, until: None }), // curl
     ("CURL_READFUNC_PAUSE", ConstRow { value: Some(ConstValue::Int(268435457)), since: None, until: None }), // curl
     ("CURL_REDIR_POST_301", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // curl
     ("CURL_REDIR_POST_302", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // curl
@@ -819,6 +811,9 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("CURL_RTSPREQ_SETUP", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // curl
     ("CURL_RTSPREQ_SET_PARAMETER", ConstRow { value: Some(ConstValue::Int(9)), since: None, until: None }), // curl
     ("CURL_RTSPREQ_TEARDOWN", ConstRow { value: Some(ConstValue::Int(7)), since: None, until: None }), // curl
+    ("CURL_SEEKFUNC_CANTSEEK", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // curl
+    ("CURL_SEEKFUNC_FAIL", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // curl
+    ("CURL_SEEKFUNC_OK", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // curl
     ("CURL_SSLVERSION_DEFAULT", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // curl
     ("CURL_SSLVERSION_MAX_DEFAULT", ConstRow { value: Some(ConstValue::Int(65536)), since: None, until: None }), // curl
     ("CURL_SSLVERSION_MAX_NONE", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // curl
@@ -1059,41 +1054,6 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("GMP_ROUND_MINUSINF", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // gmp
     ("GMP_ROUND_PLUSINF", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // gmp
     ("GMP_ROUND_ZERO", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // gmp
-    ("GNUPG_ERROR_EXCEPTION", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // gnupg
-    ("GNUPG_ERROR_SILENT", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // gnupg
-    ("GNUPG_ERROR_WARNING", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_DSA", ConstRow { value: Some(ConstValue::Int(17)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_ECC", ConstRow { value: Some(ConstValue::Int(18)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_ECDH", ConstRow { value: Some(ConstValue::Int(302)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_ECDSA", ConstRow { value: Some(ConstValue::Int(301)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_EDDSA", ConstRow { value: Some(ConstValue::Int(303)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_ELG", ConstRow { value: Some(ConstValue::Int(20)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_ELG_E", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_RSA", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_RSA_E", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // gnupg
-    ("GNUPG_PK_RSA_S", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // gnupg
-    ("GNUPG_PROTOCOL_CMS", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // gnupg
-    ("GNUPG_PROTOCOL_OpenPGP", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_BAD_POLICY", ConstRow { value: Some(ConstValue::Int(1024)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_CRL_MISSING", ConstRow { value: Some(ConstValue::Int(256)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_CRL_TOO_OLD", ConstRow { value: Some(ConstValue::Int(512)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_GREEN", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_KEY_EXPIRED", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_KEY_MISSING", ConstRow { value: Some(ConstValue::Int(128)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_KEY_REVOKED", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_RED", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_SIG_EXPIRED", ConstRow { value: Some(ConstValue::Int(64)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_SYS_ERROR", ConstRow { value: Some(ConstValue::Int(2048)), since: None, until: None }), // gnupg
-    ("GNUPG_SIGSUM_VALID", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // gnupg
-    ("GNUPG_SIG_MODE_CLEAR", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // gnupg
-    ("GNUPG_SIG_MODE_DETACH", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // gnupg
-    ("GNUPG_SIG_MODE_NORMAL", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // gnupg
-    ("GNUPG_VALIDITY_FULL", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // gnupg
-    ("GNUPG_VALIDITY_MARGINAL", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // gnupg
-    ("GNUPG_VALIDITY_NEVER", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // gnupg
-    ("GNUPG_VALIDITY_ULTIMATE", ConstRow { value: Some(ConstValue::Int(5)), since: None, until: None }), // gnupg
-    ("GNUPG_VALIDITY_UNDEFINED", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // gnupg
-    ("GNUPG_VALIDITY_UNKNOWN", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // gnupg
     ("GRAPHEME_EXTR_COUNT", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // intl
     ("GRAPHEME_EXTR_MAXBYTES", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // intl
     ("GRAPHEME_EXTR_MAXCHARS", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // intl
@@ -1124,7 +1084,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("IMAGETYPE_AVIF", ConstRow { value: Some(ConstValue::Int(19)), since: None, until: None }), // standard
     ("IMAGETYPE_BMP", ConstRow { value: Some(ConstValue::Int(6)), since: None, until: None }), // standard
     ("IMAGETYPE_GIF", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // standard
-    ("IMAGETYPE_HEIF", ConstRow { value: Some(ConstValue::Int(20)), since: None, until: None }), // standard
+    ("IMAGETYPE_HEIF", ConstRow { value: Some(ConstValue::Int(20)), since: Some((8, 5)), until: None }), // standard
     ("IMAGETYPE_ICO", ConstRow { value: Some(ConstValue::Int(17)), since: None, until: None }), // standard
     ("IMAGETYPE_IFF", ConstRow { value: Some(ConstValue::Int(14)), since: None, until: None }), // standard
     ("IMAGETYPE_JB2", ConstRow { value: Some(ConstValue::Int(12)), since: None, until: None }), // standard
@@ -1135,7 +1095,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("IMAGETYPE_JPX", ConstRow { value: Some(ConstValue::Int(11)), since: None, until: None }), // standard
     ("IMAGETYPE_PNG", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // standard
     ("IMAGETYPE_PSD", ConstRow { value: Some(ConstValue::Int(5)), since: None, until: None }), // standard
-    ("IMAGETYPE_SVG", ConstRow { value: Some(ConstValue::Int(21)), since: None, until: None }), // standard
+    ("IMAGETYPE_SVG", ConstRow { value: Some(ConstValue::Int(21)), since: Some((8, 5)), until: None }), // standard
     ("IMAGETYPE_SWC", ConstRow { value: Some(ConstValue::Int(13)), since: None, until: None }), // standard
     ("IMAGETYPE_SWF", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // standard
     ("IMAGETYPE_TIFF_II", ConstRow { value: Some(ConstValue::Int(7)), since: None, until: None }), // standard
@@ -1536,6 +1496,7 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("MYSQLI_NUM_FLAG", ConstRow { value: Some(ConstValue::Int(32768)), since: None, until: None }), // mysqli
     ("MYSQLI_ON_UPDATE_NOW_FLAG", ConstRow { value: Some(ConstValue::Int(8192)), since: None, until: None }), // mysqli
     ("MYSQLI_OPT_CAN_HANDLE_EXPIRED_PASSWORDS", ConstRow { value: Some(ConstValue::Int(37)), since: None, until: None }), // mysqli
+    ("MYSQLI_OPT_COMPRESS", ConstRow { value: Some(ConstValue::Int(1)), since: Some((8, 6)), until: None }), // mysqli
     ("MYSQLI_OPT_CONNECT_TIMEOUT", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // mysqli
     ("MYSQLI_OPT_INT_AND_FLOAT_NATIVE", ConstRow { value: Some(ConstValue::Int(201)), since: None, until: None }), // mysqli
     ("MYSQLI_OPT_LOAD_DATA_LOCAL_DIR", ConstRow { value: Some(ConstValue::Int(43)), since: None, until: None }), // mysqli
@@ -1683,6 +1644,9 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("OPENSSL_PKCS1_PADDING", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // openssl
     ("OPENSSL_PKCS1_PSS_PADDING", ConstRow { value: Some(ConstValue::Int(6)), since: Some((8, 5)), until: None }), // openssl
     ("OPENSSL_RAW_DATA", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // openssl
+    ("OPENSSL_RSA_PSS_SALTLEN_AUTO", ConstRow { value: Some(ConstValue::Int(-2)), since: None, until: None }), // openssl
+    ("OPENSSL_RSA_PSS_SALTLEN_DIGEST", ConstRow { value: Some(ConstValue::Int(-1)), since: None, until: None }), // openssl
+    ("OPENSSL_RSA_PSS_SALTLEN_MAX", ConstRow { value: Some(ConstValue::Int(-3)), since: None, until: None }), // openssl
     ("OPENSSL_TLSEXT_SERVER_NAME", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // openssl
     ("OPENSSL_ZERO_PADDING", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // openssl
     ("PASSWORD_ARGON2I", ConstRow { value: Some(ConstValue::Str("argon2i")), since: None, until: None }), // standard
@@ -1895,10 +1859,34 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("SODIUM_CRYPTO_GENERICHASH_KEYBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // sodium
     ("SODIUM_CRYPTO_GENERICHASH_KEYBYTES_MAX", ConstRow { value: Some(ConstValue::Int(64)), since: None, until: None }), // sodium
     ("SODIUM_CRYPTO_GENERICHASH_KEYBYTES_MIN", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_BYTES", ConstRow { value: Some(ConstValue::Int(16)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_KEYBYTES", ConstRow { value: Some(ConstValue::Int(16)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_NDX_INPUTBYTES", ConstRow { value: Some(ConstValue::Int(16)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_NDX_KEYBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_NDX_OUTPUTBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_NDX_TWEAKBYTES", ConstRow { value: Some(ConstValue::Int(16)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_ND_INPUTBYTES", ConstRow { value: Some(ConstValue::Int(16)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_ND_KEYBYTES", ConstRow { value: Some(ConstValue::Int(16)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_ND_OUTPUTBYTES", ConstRow { value: Some(ConstValue::Int(24)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_ND_TWEAKBYTES", ConstRow { value: Some(ConstValue::Int(8)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_PFX_BYTES", ConstRow { value: Some(ConstValue::Int(16)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_IPCRYPT_PFX_KEYBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: Some((8, 6)), until: None }), // sodium
     ("SODIUM_CRYPTO_KDF_BYTES_MAX", ConstRow { value: Some(ConstValue::Int(64)), since: None, until: None }), // sodium
     ("SODIUM_CRYPTO_KDF_BYTES_MIN", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // sodium
     ("SODIUM_CRYPTO_KDF_CONTEXTBYTES", ConstRow { value: Some(ConstValue::Int(8)), since: None, until: None }), // sodium
     ("SODIUM_CRYPTO_KDF_KEYBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_CIPHERTEXTBYTES", ConstRow { value: Some(ConstValue::Int(1120)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_KEYPAIRBYTES", ConstRow { value: Some(ConstValue::Int(1248)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_MLKEM768_CIPHERTEXTBYTES", ConstRow { value: Some(ConstValue::Int(1088)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_MLKEM768_KEYPAIRBYTES", ConstRow { value: Some(ConstValue::Int(3584)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_MLKEM768_PUBLICKEYBYTES", ConstRow { value: Some(ConstValue::Int(1184)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_MLKEM768_SECRETKEYBYTES", ConstRow { value: Some(ConstValue::Int(2400)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_MLKEM768_SEEDBYTES", ConstRow { value: Some(ConstValue::Int(64)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_MLKEM768_SHAREDSECRETBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_PUBLICKEYBYTES", ConstRow { value: Some(ConstValue::Int(1216)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_SECRETKEYBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_SEEDBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_KEM_SHAREDSECRETBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: Some((8, 6)), until: None }), // sodium
     ("SODIUM_CRYPTO_KX_KEYPAIRBYTES", ConstRow { value: Some(ConstValue::Int(64)), since: None, until: None }), // sodium
     ("SODIUM_CRYPTO_KX_PUBLICKEYBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // sodium
     ("SODIUM_CRYPTO_KX_SECRETKEYBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // sodium
@@ -1947,6 +1935,14 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("SODIUM_CRYPTO_STREAM_NONCEBYTES", ConstRow { value: Some(ConstValue::Int(24)), since: None, until: None }), // sodium
     ("SODIUM_CRYPTO_STREAM_XCHACHA20_KEYBYTES", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // sodium
     ("SODIUM_CRYPTO_STREAM_XCHACHA20_NONCEBYTES", ConstRow { value: Some(ConstValue::Int(24)), since: None, until: None }), // sodium
+    ("SODIUM_CRYPTO_XOF_SHAKE128_BLOCKBYTES", ConstRow { value: Some(ConstValue::Int(168)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_XOF_SHAKE128_STATEBYTES", ConstRow { value: Some(ConstValue::Int(256)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_XOF_SHAKE256_BLOCKBYTES", ConstRow { value: Some(ConstValue::Int(136)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_XOF_SHAKE256_STATEBYTES", ConstRow { value: Some(ConstValue::Int(256)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_XOF_TURBOSHAKE128_BLOCKBYTES", ConstRow { value: Some(ConstValue::Int(168)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_XOF_TURBOSHAKE128_STATEBYTES", ConstRow { value: Some(ConstValue::Int(256)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_XOF_TURBOSHAKE256_BLOCKBYTES", ConstRow { value: Some(ConstValue::Int(136)), since: Some((8, 6)), until: None }), // sodium
+    ("SODIUM_CRYPTO_XOF_TURBOSHAKE256_STATEBYTES", ConstRow { value: Some(ConstValue::Int(256)), since: Some((8, 6)), until: None }), // sodium
     ("SORT_ASC", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // standard
     ("SORT_DESC", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // standard
     ("SORT_FLAG_CASE", ConstRow { value: Some(ConstValue::Int(8)), since: None, until: None }), // standard
@@ -2051,6 +2047,9 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("STREAM_CRYPTO_PROTO_TLSv1_1", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // standard
     ("STREAM_CRYPTO_PROTO_TLSv1_2", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // standard
     ("STREAM_CRYPTO_PROTO_TLSv1_3", ConstRow { value: Some(ConstValue::Int(64)), since: None, until: None }), // standard
+    ("STREAM_CRYPTO_STATUS_NONE", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // standard
+    ("STREAM_CRYPTO_STATUS_WANT_READ", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // standard
+    ("STREAM_CRYPTO_STATUS_WANT_WRITE", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // standard
     ("STREAM_FILTER_ALL", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // standard
     ("STREAM_FILTER_READ", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // standard
     ("STREAM_FILTER_WRITE", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // standard
@@ -2439,215 +2438,6 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("ZLIB_STREAM_ERROR", ConstRow { value: Some(ConstValue::Int(-2)), since: None, until: None }), // zlib
     ("ZLIB_SYNC_FLUSH", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // zlib
     ("ZLIB_VERSION_ERROR", ConstRow { value: Some(ConstValue::Int(-6)), since: None, until: None }), // zlib
-    ("ast\\AST_ARG_LIST", ConstRow { value: Some(ConstValue::Int(128)), since: None, until: None }), // ast
-    ("ast\\AST_ARRAY", ConstRow { value: Some(ConstValue::Int(129)), since: None, until: None }), // ast
-    ("ast\\AST_ARRAY_ELEM", ConstRow { value: Some(ConstValue::Int(526)), since: None, until: None }), // ast
-    ("ast\\AST_ARROW_FUNC", ConstRow { value: Some(ConstValue::Int(72)), since: None, until: None }), // ast
-    ("ast\\AST_ASSIGN", ConstRow { value: Some(ConstValue::Int(518)), since: None, until: None }), // ast
-    ("ast\\AST_ASSIGN_OP", ConstRow { value: Some(ConstValue::Int(520)), since: None, until: None }), // ast
-    ("ast\\AST_ASSIGN_REF", ConstRow { value: Some(ConstValue::Int(519)), since: None, until: None }), // ast
-    ("ast\\AST_ATTRIBUTE", ConstRow { value: Some(ConstValue::Int(546)), since: None, until: None }), // ast
-    ("ast\\AST_ATTRIBUTE_GROUP", ConstRow { value: Some(ConstValue::Int(147)), since: None, until: None }), // ast
-    ("ast\\AST_ATTRIBUTE_LIST", ConstRow { value: Some(ConstValue::Int(146)), since: None, until: None }), // ast
-    ("ast\\AST_BINARY_OP", ConstRow { value: Some(ConstValue::Int(521)), since: None, until: None }), // ast
-    ("ast\\AST_BREAK", ConstRow { value: Some(ConstValue::Int(285)), since: None, until: None }), // ast
-    ("ast\\AST_CALL", ConstRow { value: Some(ConstValue::Int(516)), since: None, until: None }), // ast
-    ("ast\\AST_CALLABLE_CONVERT", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // ast
-    ("ast\\AST_CAST", ConstRow { value: Some(ConstValue::Int(261)), since: None, until: None }), // ast
-    ("ast\\AST_CATCH", ConstRow { value: Some(ConstValue::Int(773)), since: None, until: None }), // ast
-    ("ast\\AST_CATCH_LIST", ConstRow { value: Some(ConstValue::Int(135)), since: None, until: None }), // ast
-    ("ast\\AST_CLASS", ConstRow { value: Some(ConstValue::Int(71)), since: None, until: None }), // ast
-    ("ast\\AST_CLASS_CONST", ConstRow { value: Some(ConstValue::Int(517)), since: None, until: None }), // ast
-    ("ast\\AST_CLASS_CONST_DECL", ConstRow { value: Some(ConstValue::Int(140)), since: None, until: None }), // ast
-    ("ast\\AST_CLASS_CONST_GROUP", ConstRow { value: Some(ConstValue::Int(776)), since: None, until: None }), // ast
-    ("ast\\AST_CLASS_NAME", ConstRow { value: Some(ConstValue::Int(275)), since: None, until: None }), // ast
-    ("ast\\AST_CLONE", ConstRow { value: Some(ConstValue::Int(508)), since: None, until: None }), // ast
-    ("ast\\AST_CLOSURE", ConstRow { value: Some(ConstValue::Int(69)), since: None, until: None }), // ast
-    ("ast\\AST_CLOSURE_USES", ConstRow { value: Some(ConstValue::Int(137)), since: None, until: None }), // ast
-    ("ast\\AST_CLOSURE_VAR", ConstRow { value: Some(ConstValue::Int(2049)), since: None, until: None }), // ast
-    ("ast\\AST_CONDITIONAL", ConstRow { value: Some(ConstValue::Int(771)), since: None, until: None }), // ast
-    ("ast\\AST_CONST", ConstRow { value: Some(ConstValue::Int(257)), since: None, until: None }), // ast
-    ("ast\\AST_CONST_DECL", ConstRow { value: Some(ConstValue::Int(139)), since: None, until: None }), // ast
-    ("ast\\AST_CONST_ELEM", ConstRow { value: Some(ConstValue::Int(775)), since: None, until: None }), // ast
-    ("ast\\AST_CONTINUE", ConstRow { value: Some(ConstValue::Int(286)), since: None, until: None }), // ast
-    ("ast\\AST_DECLARE", ConstRow { value: Some(ConstValue::Int(538)), since: None, until: None }), // ast
-    ("ast\\AST_DIM", ConstRow { value: Some(ConstValue::Int(512)), since: None, until: None }), // ast
-    ("ast\\AST_DO_WHILE", ConstRow { value: Some(ConstValue::Int(534)), since: None, until: None }), // ast
-    ("ast\\AST_ECHO", ConstRow { value: Some(ConstValue::Int(282)), since: None, until: None }), // ast
-    ("ast\\AST_EMPTY", ConstRow { value: Some(ConstValue::Int(263)), since: None, until: None }), // ast
-    ("ast\\AST_ENCAPS_LIST", ConstRow { value: Some(ConstValue::Int(130)), since: None, until: None }), // ast
-    ("ast\\AST_ENUM_CASE", ConstRow { value: Some(ConstValue::Int(1026)), since: None, until: None }), // ast
-    ("ast\\AST_EXIT", ConstRow { value: Some(ConstValue::Int(509)), since: None, until: None }), // ast
-    ("ast\\AST_EXPR_LIST", ConstRow { value: Some(ConstValue::Int(131)), since: None, until: None }), // ast
-    ("ast\\AST_FOR", ConstRow { value: Some(ConstValue::Int(1024)), since: None, until: None }), // ast
-    ("ast\\AST_FOREACH", ConstRow { value: Some(ConstValue::Int(1025)), since: None, until: None }), // ast
-    ("ast\\AST_FUNC_DECL", ConstRow { value: Some(ConstValue::Int(68)), since: None, until: None }), // ast
-    ("ast\\AST_GLOBAL", ConstRow { value: Some(ConstValue::Int(276)), since: None, until: None }), // ast
-    ("ast\\AST_GOTO", ConstRow { value: Some(ConstValue::Int(284)), since: None, until: None }), // ast
-    ("ast\\AST_GROUP_USE", ConstRow { value: Some(ConstValue::Int(545)), since: None, until: None }), // ast
-    ("ast\\AST_HALT_COMPILER", ConstRow { value: Some(ConstValue::Int(281)), since: None, until: None }), // ast
-    ("ast\\AST_IF", ConstRow { value: Some(ConstValue::Int(133)), since: None, until: None }), // ast
-    ("ast\\AST_IF_ELEM", ConstRow { value: Some(ConstValue::Int(535)), since: None, until: None }), // ast
-    ("ast\\AST_INCLUDE_OR_EVAL", ConstRow { value: Some(ConstValue::Int(268)), since: None, until: None }), // ast
-    ("ast\\AST_INSTANCEOF", ConstRow { value: Some(ConstValue::Int(528)), since: None, until: None }), // ast
-    ("ast\\AST_ISSET", ConstRow { value: Some(ConstValue::Int(264)), since: None, until: None }), // ast
-    ("ast\\AST_LABEL", ConstRow { value: Some(ConstValue::Int(279)), since: None, until: None }), // ast
-    ("ast\\AST_LIST", ConstRow { value: Some(ConstValue::Int(255)), since: None, until: None }), // ast
-    ("ast\\AST_MAGIC_CONST", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // ast
-    ("ast\\AST_MATCH", ConstRow { value: Some(ConstValue::Int(547)), since: None, until: None }), // ast
-    ("ast\\AST_MATCH_ARM", ConstRow { value: Some(ConstValue::Int(548)), since: None, until: None }), // ast
-    ("ast\\AST_MATCH_ARM_LIST", ConstRow { value: Some(ConstValue::Int(148)), since: None, until: None }), // ast
-    ("ast\\AST_METHOD", ConstRow { value: Some(ConstValue::Int(70)), since: None, until: None }), // ast
-    ("ast\\AST_METHOD_CALL", ConstRow { value: Some(ConstValue::Int(768)), since: None, until: None }), // ast
-    ("ast\\AST_METHOD_REFERENCE", ConstRow { value: Some(ConstValue::Int(541)), since: None, until: None }), // ast
-    ("ast\\AST_NAME", ConstRow { value: Some(ConstValue::Int(2048)), since: None, until: None }), // ast
-    ("ast\\AST_NAMED_ARG", ConstRow { value: Some(ConstValue::Int(549)), since: None, until: None }), // ast
-    ("ast\\AST_NAMESPACE", ConstRow { value: Some(ConstValue::Int(542)), since: None, until: None }), // ast
-    ("ast\\AST_NAME_LIST", ConstRow { value: Some(ConstValue::Int(141)), since: None, until: None }), // ast
-    ("ast\\AST_NEW", ConstRow { value: Some(ConstValue::Int(527)), since: None, until: None }), // ast
-    ("ast\\AST_NULLABLE_TYPE", ConstRow { value: Some(ConstValue::Int(2050)), since: None, until: None }), // ast
-    ("ast\\AST_NULLSAFE_METHOD_CALL", ConstRow { value: Some(ConstValue::Int(769)), since: None, until: None }), // ast
-    ("ast\\AST_NULLSAFE_PROP", ConstRow { value: Some(ConstValue::Int(514)), since: None, until: None }), // ast
-    ("ast\\AST_PARAM", ConstRow { value: Some(ConstValue::Int(1536)), since: None, until: None }), // ast
-    ("ast\\AST_PARAM_LIST", ConstRow { value: Some(ConstValue::Int(136)), since: None, until: None }), // ast
-    ("ast\\AST_POST_DEC", ConstRow { value: Some(ConstValue::Int(273)), since: None, until: None }), // ast
-    ("ast\\AST_POST_INC", ConstRow { value: Some(ConstValue::Int(272)), since: None, until: None }), // ast
-    ("ast\\AST_PRE_DEC", ConstRow { value: Some(ConstValue::Int(271)), since: None, until: None }), // ast
-    ("ast\\AST_PRE_INC", ConstRow { value: Some(ConstValue::Int(270)), since: None, until: None }), // ast
-    ("ast\\AST_PRINT", ConstRow { value: Some(ConstValue::Int(267)), since: None, until: None }), // ast
-    ("ast\\AST_PROP", ConstRow { value: Some(ConstValue::Int(513)), since: None, until: None }), // ast
-    ("ast\\AST_PROPERTY_HOOK", ConstRow { value: Some(ConstValue::Int(73)), since: None, until: None }), // ast
-    ("ast\\AST_PROPERTY_HOOK_SHORT_BODY", ConstRow { value: Some(ConstValue::Int(287)), since: None, until: None }), // ast
-    ("ast\\AST_PROP_DECL", ConstRow { value: Some(ConstValue::Int(138)), since: None, until: None }), // ast
-    ("ast\\AST_PROP_ELEM", ConstRow { value: Some(ConstValue::Int(1027)), since: None, until: None }), // ast
-    ("ast\\AST_PROP_GROUP", ConstRow { value: Some(ConstValue::Int(774)), since: None, until: None }), // ast
-    ("ast\\AST_REF", ConstRow { value: Some(ConstValue::Int(280)), since: None, until: None }), // ast
-    ("ast\\AST_RETURN", ConstRow { value: Some(ConstValue::Int(278)), since: None, until: None }), // ast
-    ("ast\\AST_SHELL_EXEC", ConstRow { value: Some(ConstValue::Int(266)), since: None, until: None }), // ast
-    ("ast\\AST_STATIC", ConstRow { value: Some(ConstValue::Int(532)), since: None, until: None }), // ast
-    ("ast\\AST_STATIC_CALL", ConstRow { value: Some(ConstValue::Int(770)), since: None, until: None }), // ast
-    ("ast\\AST_STATIC_PROP", ConstRow { value: Some(ConstValue::Int(515)), since: None, until: None }), // ast
-    ("ast\\AST_STMT_LIST", ConstRow { value: Some(ConstValue::Int(132)), since: None, until: None }), // ast
-    ("ast\\AST_SWITCH", ConstRow { value: Some(ConstValue::Int(536)), since: None, until: None }), // ast
-    ("ast\\AST_SWITCH_CASE", ConstRow { value: Some(ConstValue::Int(537)), since: None, until: None }), // ast
-    ("ast\\AST_SWITCH_LIST", ConstRow { value: Some(ConstValue::Int(134)), since: None, until: None }), // ast
-    ("ast\\AST_THROW", ConstRow { value: Some(ConstValue::Int(283)), since: None, until: None }), // ast
-    ("ast\\AST_TRAIT_ADAPTATIONS", ConstRow { value: Some(ConstValue::Int(142)), since: None, until: None }), // ast
-    ("ast\\AST_TRAIT_ALIAS", ConstRow { value: Some(ConstValue::Int(544)), since: None, until: None }), // ast
-    ("ast\\AST_TRAIT_PRECEDENCE", ConstRow { value: Some(ConstValue::Int(540)), since: None, until: None }), // ast
-    ("ast\\AST_TRY", ConstRow { value: Some(ConstValue::Int(772)), since: None, until: None }), // ast
-    ("ast\\AST_TYPE", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\AST_TYPE_INTERSECTION", ConstRow { value: Some(ConstValue::Int(145)), since: None, until: None }), // ast
-    ("ast\\AST_TYPE_UNION", ConstRow { value: Some(ConstValue::Int(144)), since: None, until: None }), // ast
-    ("ast\\AST_UNARY_OP", ConstRow { value: Some(ConstValue::Int(269)), since: None, until: None }), // ast
-    ("ast\\AST_UNPACK", ConstRow { value: Some(ConstValue::Int(258)), since: None, until: None }), // ast
-    ("ast\\AST_UNSET", ConstRow { value: Some(ConstValue::Int(277)), since: None, until: None }), // ast
-    ("ast\\AST_USE", ConstRow { value: Some(ConstValue::Int(143)), since: None, until: None }), // ast
-    ("ast\\AST_USE_ELEM", ConstRow { value: Some(ConstValue::Int(543)), since: None, until: None }), // ast
-    ("ast\\AST_USE_TRAIT", ConstRow { value: Some(ConstValue::Int(539)), since: None, until: None }), // ast
-    ("ast\\AST_VAR", ConstRow { value: Some(ConstValue::Int(256)), since: None, until: None }), // ast
-    ("ast\\AST_WHILE", ConstRow { value: Some(ConstValue::Int(533)), since: None, until: None }), // ast
-    ("ast\\AST_YIELD", ConstRow { value: Some(ConstValue::Int(529)), since: None, until: None }), // ast
-    ("ast\\AST_YIELD_FROM", ConstRow { value: Some(ConstValue::Int(274)), since: None, until: None }), // ast
-    ("ast\\flags\\ARRAY_ELEM_REF", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\ARRAY_SYNTAX_LIST", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\ARRAY_SYNTAX_LONG", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\ARRAY_SYNTAX_SHORT", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_ADD", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_BITWISE_AND", ConstRow { value: Some(ConstValue::Int(10)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_BITWISE_OR", ConstRow { value: Some(ConstValue::Int(9)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_BITWISE_XOR", ConstRow { value: Some(ConstValue::Int(11)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_BOOL_AND", ConstRow { value: Some(ConstValue::Int(259)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_BOOL_OR", ConstRow { value: Some(ConstValue::Int(258)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_BOOL_XOR", ConstRow { value: Some(ConstValue::Int(15)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_COALESCE", ConstRow { value: Some(ConstValue::Int(260)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_CONCAT", ConstRow { value: Some(ConstValue::Int(8)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_DIV", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_IS_EQUAL", ConstRow { value: Some(ConstValue::Int(18)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_IS_GREATER", ConstRow { value: Some(ConstValue::Int(256)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_IS_GREATER_OR_EQUAL", ConstRow { value: Some(ConstValue::Int(257)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_IS_IDENTICAL", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_IS_NOT_EQUAL", ConstRow { value: Some(ConstValue::Int(19)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_IS_NOT_IDENTICAL", ConstRow { value: Some(ConstValue::Int(17)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_IS_SMALLER", ConstRow { value: Some(ConstValue::Int(20)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_IS_SMALLER_OR_EQUAL", ConstRow { value: Some(ConstValue::Int(21)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_MOD", ConstRow { value: Some(ConstValue::Int(5)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_MUL", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_PIPE", ConstRow { value: Some(ConstValue::Int(261)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_POW", ConstRow { value: Some(ConstValue::Int(12)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_SHIFT_LEFT", ConstRow { value: Some(ConstValue::Int(6)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_SHIFT_RIGHT", ConstRow { value: Some(ConstValue::Int(7)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_SPACESHIP", ConstRow { value: Some(ConstValue::Int(170)), since: None, until: None }), // ast
-    ("ast\\flags\\BINARY_SUB", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\CLASS_ABSTRACT", ConstRow { value: Some(ConstValue::Int(64)), since: None, until: None }), // ast
-    ("ast\\flags\\CLASS_ANONYMOUS", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // ast
-    ("ast\\flags\\CLASS_ENUM", ConstRow { value: Some(ConstValue::Int(268435456)), since: None, until: None }), // ast
-    ("ast\\flags\\CLASS_FINAL", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // ast
-    ("ast\\flags\\CLASS_INTERFACE", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\CLASS_READONLY", ConstRow { value: Some(ConstValue::Int(65536)), since: None, until: None }), // ast
-    ("ast\\flags\\CLASS_TRAIT", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\CLOSURE_USE_REF", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\DIM_ALTERNATIVE_SYNTAX", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\ENCAPS_VAR_DOLLAR_CURLY", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\ENCAPS_VAR_DOLLAR_CURLY_VAR_VAR", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\EXEC_EVAL", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\EXEC_INCLUDE", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\EXEC_INCLUDE_ONCE", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // ast
-    ("ast\\flags\\EXEC_REQUIRE", ConstRow { value: Some(ConstValue::Int(8)), since: None, until: None }), // ast
-    ("ast\\flags\\EXEC_REQUIRE_ONCE", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // ast
-    ("ast\\flags\\FUNC_GENERATOR", ConstRow { value: Some(ConstValue::Int(16777216)), since: None, until: None }), // ast
-    ("ast\\flags\\FUNC_RETURNS_REF", ConstRow { value: Some(ConstValue::Int(4096)), since: None, until: None }), // ast
-    ("ast\\flags\\MAGIC_CLASS", ConstRow { value: Some(ConstValue::Int(349)), since: None, until: None }), // ast
-    ("ast\\flags\\MAGIC_DIR", ConstRow { value: Some(ConstValue::Int(348)), since: None, until: None }), // ast
-    ("ast\\flags\\MAGIC_FILE", ConstRow { value: Some(ConstValue::Int(347)), since: None, until: None }), // ast
-    ("ast\\flags\\MAGIC_FUNCTION", ConstRow { value: Some(ConstValue::Int(352)), since: None, until: None }), // ast
-    ("ast\\flags\\MAGIC_LINE", ConstRow { value: Some(ConstValue::Int(346)), since: None, until: None }), // ast
-    ("ast\\flags\\MAGIC_METHOD", ConstRow { value: Some(ConstValue::Int(351)), since: None, until: None }), // ast
-    ("ast\\flags\\MAGIC_NAMESPACE", ConstRow { value: Some(ConstValue::Int(354)), since: None, until: None }), // ast
-    ("ast\\flags\\MAGIC_TRAIT", ConstRow { value: Some(ConstValue::Int(350)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_ABSTRACT", ConstRow { value: Some(ConstValue::Int(64)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_FINAL", ConstRow { value: Some(ConstValue::Int(32)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_PRIVATE", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_PRIVATE_SET", ConstRow { value: Some(ConstValue::Int(4096)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_PROTECTED", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_PROTECTED_SET", ConstRow { value: Some(ConstValue::Int(2048)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_PUBLIC", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_PUBLIC_SET", ConstRow { value: Some(ConstValue::Int(1024)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_READONLY", ConstRow { value: Some(ConstValue::Int(128)), since: None, until: None }), // ast
-    ("ast\\flags\\MODIFIER_STATIC", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // ast
-    ("ast\\flags\\NAME_FQ", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // ast
-    ("ast\\flags\\NAME_NOT_FQ", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\NAME_RELATIVE", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\PARAM_MODIFIER_PRIVATE", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // ast
-    ("ast\\flags\\PARAM_MODIFIER_PROTECTED", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\PARAM_MODIFIER_PUBLIC", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\PARAM_REF", ConstRow { value: Some(ConstValue::Int(8)), since: None, until: None }), // ast
-    ("ast\\flags\\PARAM_VARIADIC", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // ast
-    ("ast\\flags\\PARENTHESIZED_CONDITIONAL", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\RETURNS_REF", ConstRow { value: Some(ConstValue::Int(4096)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_ARRAY", ConstRow { value: Some(ConstValue::Int(7)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_BOOL", ConstRow { value: Some(ConstValue::Int(18)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_CALLABLE", ConstRow { value: Some(ConstValue::Int(12)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_DOUBLE", ConstRow { value: Some(ConstValue::Int(5)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_FALSE", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_ITERABLE", ConstRow { value: Some(ConstValue::Int(13)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_LONG", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_MIXED", ConstRow { value: Some(ConstValue::Int(16)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_NEVER", ConstRow { value: Some(ConstValue::Int(17)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_NULL", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_OBJECT", ConstRow { value: Some(ConstValue::Int(8)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_STATIC", ConstRow { value: Some(ConstValue::Int(15)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_STRING", ConstRow { value: Some(ConstValue::Int(6)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_TRUE", ConstRow { value: Some(ConstValue::Int(3)), since: None, until: None }), // ast
-    ("ast\\flags\\TYPE_VOID", ConstRow { value: Some(ConstValue::Int(14)), since: None, until: None }), // ast
-    ("ast\\flags\\UNARY_BITWISE_NOT", ConstRow { value: Some(ConstValue::Int(13)), since: None, until: None }), // ast
-    ("ast\\flags\\UNARY_BOOL_NOT", ConstRow { value: Some(ConstValue::Int(14)), since: None, until: None }), // ast
-    ("ast\\flags\\UNARY_MINUS", ConstRow { value: Some(ConstValue::Int(262)), since: None, until: None }), // ast
-    ("ast\\flags\\UNARY_PLUS", ConstRow { value: Some(ConstValue::Int(261)), since: None, until: None }), // ast
-    ("ast\\flags\\UNARY_SILENCE", ConstRow { value: Some(ConstValue::Int(260)), since: None, until: None }), // ast
-    ("ast\\flags\\USE_CONST", ConstRow { value: Some(ConstValue::Int(4)), since: None, until: None }), // ast
-    ("ast\\flags\\USE_FUNCTION", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // ast
-    ("ast\\flags\\USE_NORMAL", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // ast
     ("dom\\HIERARCHY_REQUEST_ERR", ConstRow { value: Some(ConstValue::Int(3)), since: Some((8, 4)), until: None }), // dom
     ("dom\\HTML_NO_DEFAULT_NS", ConstRow { value: Some(ConstValue::Int(2147483648)), since: Some((8, 4)), until: None }), // dom
     ("dom\\INDEX_SIZE_ERR", ConstRow { value: Some(ConstValue::Int(1)), since: Some((8, 4)), until: None }), // dom
@@ -2664,7 +2454,4 @@ pub(crate) static ENGINE_CONSTANTS: &[(&str, ConstRow)] = &[
     ("dom\\SYNTAX_ERR", ConstRow { value: Some(ConstValue::Int(12)), since: Some((8, 4)), until: None }), // dom
     ("dom\\VALIDATION_ERR", ConstRow { value: Some(ConstValue::Int(16)), since: Some((8, 4)), until: None }), // dom
     ("dom\\WRONG_DOCUMENT_ERR", ConstRow { value: Some(ConstValue::Int(4)), since: Some((8, 4)), until: None }), // dom
-    ("pcov\\all", ConstRow { value: Some(ConstValue::Int(0)), since: None, until: None }), // pcov
-    ("pcov\\exclusive", ConstRow { value: Some(ConstValue::Int(2)), since: None, until: None }), // pcov
-    ("pcov\\inclusive", ConstRow { value: Some(ConstValue::Int(1)), since: None, until: None }), // pcov
 ];

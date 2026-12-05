@@ -30,12 +30,10 @@
 # docblock violation: `new \stdClass()` convicts, as it does under every other
 # analyzer on the conformance page.
 #
-# RETIREMENT IS THE DESIGN (ADR-0097 §2.8). A class enters when the engine
-# declares it where the base map still says `resource`, and leaves when the
-# resource era leaves the base map — when PHPStan drops the PHP that returned
-# the handle — at which point `@param resource` handed that class is rot the
-# docblock's own vocabulary has abandoned, and PHPStan reports it too. Nothing
-# here is hand-listed.
+# RETIREMENT IS THE DESIGN (ADR-0097 §2.8). A class enters while functionMap
+# lags the engine and leaves when the map catches up — at which point `@param
+# resource` handed that class is rot the docblock's own vocabulary has
+# abandoned, and PHPStan reports it too. Nothing here is hand-listed.
 #
 # LINEAGE (see the root NOTICE file):
 #   Steins <- phpstan-src `resources/functionMap.php`
@@ -46,7 +44,7 @@
 
 [meta]
 phpstan_src_commit = "dcde2be6ca3caae0e0d4bee6bfbc9fd39ea560e7"
-php = "8.5.10"
+php = "8.6.0"
 derived_from = "docs/research/phpstan-mining/declared_returns.toml"
 miner = "docs/research/phpstan-mining/mine_function_map.php"
 generator = "cargo xtask mine-function-map --migrated"
@@ -67,8 +65,8 @@ resource_rows = 368
 migrated_functions = 92
 classes = 27
 declined = 276
-declined_unloaded = 251
-declined_typeless = 22
+declined_unloaded = 252
+declined_typeless = 21
 declined_no_class = 3
 
 # One row per class: `name` in the engine's own casing, `from` the functions
@@ -397,7 +395,7 @@ from = ["xmlwriter_open_memory", "xmlwriter_open_uri"]
 "fopen" = "the engine declares no return type — still a resource, not a migration"
 "fsockopen" = "the engine declares no return type — still a resource, not a migration"
 "get_resources" = "the engine declares `array`, which names no class"
-"gnupg_init" = "the engine declares no return type — still a resource, not a migration"
+"gnupg_init" = "the engine does not have the function (an extension this build does not load)"
 "gupnp_context_new" = "the engine does not have the function (an extension this build does not load)"
 "gupnp_control_point_new" = "the engine does not have the function (an extension this build does not load)"
 "gupnp_device_info_get_service" = "the engine does not have the function (an extension this build does not load)"
