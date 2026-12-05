@@ -262,17 +262,24 @@ pub fn subsumes(a: &ContractTy, b: &ContractTy) -> Certainty {
 
         // `b` a single concrete value: ask the acceptance relation.
         ContractTy::Null => admits_val(a, &Val::Null),
-        ContractTy::LitInt(i) => admits_val(a, &Val::Int(*i)),
+        ContractTy::LitInt(i) => ints_under_float_ranges(a, b, admits_val(a, &Val::Int(*i))),
         ContractTy::LitFloat(f) => admits_val(a, &Val::Float(*f)),
         ContractTy::LitStr(s) => admits_val(a, &Val::Str(s.clone())),
         ContractTy::LitBool(x) => admits_val(a, &Val::Bool(*x)),
 
         // `b` an abstract scalar fact: ask the for-all acceptance.
-        ContractTy::Base(base) => admits_fact(a, &Fact::General { base: *base, nullable: false }),
+        ContractTy::Base(base) => {
+            let verdict = admits_fact(a, &Fact::General { base: *base, nullable: false });
+            if *base == Base::Int { ints_under_float_ranges(a, b, verdict) } else { verdict }
+        }
         ContractTy::StrWith(p) => {
             admits_fact(a, &Fact::refined(Base::String, Refinement::Str(*p), false))
         }
-        ContractTy::IntIn(r) => admits_fact(a, &Fact::refined(Base::Int, Refinement::Int(*r), false)),
+        ContractTy::IntIn(r) => ints_under_float_ranges(
+            a,
+            b,
+            admits_fact(a, &Fact::refined(Base::Int, Refinement::Int(*r), false)),
+        ),
         // A float interval holds no lattice fact. Against another interval the
         // ordinal form decides both ways: `Yes` on containment, `No` only when
         // the two share no float — the relation reserves `No` for disjoint arms
@@ -339,6 +346,50 @@ pub fn subsumes(a: &ContractTy, b: &ContractTy) -> Certainty {
             ContractTy::Mixed => Yes,
             _ => Maybe,
         },
+    }
+}
+
+/// An int arm `b` (a literal, an `int<…>` or `int`) under an `a` with a float
+/// interval in it. A float interval **accepts** an int by the float it widens
+/// to ([`admits_val`] / [`admits_fact`] answer `Yes` for `5` in `float<0, 10>`),
+/// but holds no int as a **subtype**: PHPStan's `FloatRangeType::isSuperTypeOf`
+/// is `No` for any int, so `exclude-from<int<0, 5>, float<0, 10>>` keeps
+/// `int<0, 5>` rather than reaching `never`.
+///
+/// So the acceptance `verdict` stands where it is not `Yes`, or where `a`'s
+/// other arms prove it alone; a `Yes` the intervals alone carry is `Maybe` — not
+/// `No`, because the value does pass a call boundary typed so, and
+/// `extract-from` drops an arm on `No`. Plain `float` is not an interval here
+/// and keeps its `Yes`.
+fn ints_under_float_ranges(a: &ContractTy, b: &ContractTy, verdict: Certainty) -> Certainty {
+    if !verdict.is_yes() || !holds_float_range(a) {
+        return verdict;
+    }
+    if subsumes(&without_float_ranges(a), b).is_yes() { Certainty::Yes } else { Certainty::Maybe }
+}
+
+/// Whether `t` is, or has among its top-level members, a float interval.
+fn holds_float_range(t: &ContractTy) -> bool {
+    match t {
+        ContractTy::FloatIn(_) => true,
+        ContractTy::Union(members) | ContractTy::Inter(members) => {
+            members.iter().any(holds_float_range)
+        }
+        _ => false,
+    }
+}
+
+/// `t` with each top-level float interval replaced by `never`.
+fn without_float_ranges(t: &ContractTy) -> ContractTy {
+    match t {
+        ContractTy::FloatIn(_) => ContractTy::Never,
+        ContractTy::Union(members) => {
+            ContractTy::Union(members.iter().map(without_float_ranges).collect())
+        }
+        ContractTy::Inter(members) => {
+            ContractTy::Inter(members.iter().map(without_float_ranges).collect())
+        }
+        other => other.clone(),
     }
 }
 

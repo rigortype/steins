@@ -3858,6 +3858,83 @@ mod float_range_tests {
         assert_eq!(absorbed(vec![f("float<0, 1>"), f("float<3, 4>")]).len(), 2);
     }
 
+    /// A float interval accepts an int by the float it widens to, but holds no
+    /// int as a subtype (PHPStan's `FloatRangeType::isSuperTypeOf` is `No` for
+    /// any int): every int-shaped arm against an interval is `Maybe` where the
+    /// widening fits, and stays an exact `No` where no int of it fits.
+    #[test]
+    fn an_interval_never_proves_an_int_arm_a_subtype() {
+        use Certainty::{Maybe, No, Yes};
+        let sub = |a: &str, b: &str| {
+            normalize::subsumes(&lower_str(a).expect("a"), &lower_str(b).expect("b"))
+        };
+        for (a, b, want) in [
+            ("float<0, 10>", "3", Maybe),
+            ("float<0, 10>", "20", No),
+            ("float<0, 10>", "int<0, 5>", Maybe),
+            ("float<0, 10>", "int<0, 50>", Maybe),
+            ("float<0, 10>", "int<20, 30>", No),
+            ("float<0, 10>", "int", Maybe),
+            ("float<0, 10>", "positive-int", Maybe),
+            ("float<0, 10>", "int<0, 5>|3", Maybe),
+            ("float<0, 10>", "int<0, 5>|float<0, 1>", Maybe),
+            ("float<min, max>", "int", Maybe),
+            ("float<min, max>", "3", Maybe),
+            ("positive-float", "int<1, 5>", Maybe),
+            ("positive-float", "0", No),
+            ("positive-float", "int<-5, 0>", No),
+            ("finite-float", "int", Maybe),
+            ("float<0, 10>|string", "int<0, 5>", Maybe),
+            ("?float<0, 10>", "3", Maybe),
+            ("list<float<0, 10>>", "list<int<0, 5>>", Maybe),
+            // Another arm proving the int keeps the `Yes`.
+            ("float<0, 10>|int", "int<0, 5>", Yes),
+            ("float<0, 10>|int<0, 5>", "3", Yes),
+            ("float<0, 1>|int<0, 5>", "int<0, 5>", Yes),
+            ("float<0, 10>|int<0, 1>", "int<0, 5>", Maybe),
+            // Plain `float` is outside this rule and keeps its `Yes`.
+            ("float", "int<0, 5>", Yes),
+            ("float", "3", Yes),
+        ] {
+            assert_eq!(sub(a, b), want, "{a} ⊇ {b}");
+        }
+        // Acceptance is untouched: the int still passes the boundary.
+        assert_eq!(admits("float<0, 10>", Val::Int(3)), Yes);
+        let ints = Fact::refined(Base::Int, Refinement::Int(IntRange::new(0, 5).unwrap()), false);
+        assert_eq!(admits_fact(&lower_str("float<0, 10>").expect("lowers"), &ints), Yes);
+    }
+
+    /// The two arm filters over every int-shaped subject against an interval:
+    /// `exclude-from` never removes an int arm an interval alone would cover
+    /// (no manufactured `never`), and `extract-from` keeps an int arm whose
+    /// widening may fit, dropping it only where none of it can.
+    #[test]
+    fn the_arm_filters_keep_int_arms_against_an_interval() {
+        let lowered = |src: &str| lower_str(src).unwrap_or_else(|| panic!("`{src}` lowers"));
+        for (src, want) in [
+            ("exclude-from<3, float<0, 10>>", "3"),
+            ("exclude-from<20, float<0, 10>>", "20"),
+            ("exclude-from<int<0, 5>, float<0, 10>>", "int<0, 5>"),
+            ("exclude-from<int<20, 30>, float<0, 10>>", "int<20, 30>"),
+            ("exclude-from<int, float<0, 10>>", "int"),
+            ("exclude-from<int, float<min, max>>", "int"),
+            ("exclude-from<int<0, 5>|float<0, 1>, float<0, 10>>", "int<0, 5>"),
+            ("exclude-from<int|float<0, 1>, float<min, max>>", "int"),
+            ("exclude-from<int<1, 5>|0, positive-float>", "int<1, 5>|0"),
+            ("exclude-from<int<0, 5>, float<0, 10>|int>", "never"),
+            ("extract-from<3, float<0, 10>>", "3"),
+            ("extract-from<20, float<0, 10>>", "never"),
+            ("extract-from<int<0, 5>, float<0, 10>>", "int<0, 5>"),
+            ("extract-from<int<0, 10>, float<0, 1>>", "int<0, 10>"),
+            ("extract-from<int<20, 30>, float<0, 10>>", "never"),
+            ("extract-from<int, float<0, 10>>", "int"),
+            ("extract-from<int<0, 5>|float<20, 30>, float<0, 10>>", "int<0, 5>"),
+            ("extract-from<int<1, 5>|0, positive-float>", "int<1, 5>"),
+        ] {
+            assert_eq!(lowered(src), lowered(want), "{src}");
+        }
+    }
+
     /// A float literal covers an interval only when the interval is that point.
     #[test]
     fn a_literal_and_its_point_range_are_mutually_subsumed() {
