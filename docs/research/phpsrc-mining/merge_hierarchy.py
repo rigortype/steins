@@ -18,9 +18,14 @@ The merge refuses to write, and says which row and which column, when:
   that demotes by `since` demotes the changed row too;
 * a row an older tag declares is absent at a newer one: the table has no `until`, and a
   removed class is a decision to make by hand, not a row to drop;
+* a row two tags share is declared by another extension at each (its `source` names
+  another `ext/<dir>`, or moves in or out of `Zend/`). The extension is what an engine
+  oracle reads to excuse a row its build lacks, from the pin's `source`, so a class that
+  moved would be excused by the wrong extension on the older minors. None has moved
+  inside php-8.4.26..php-8.6.0;
 * two inputs are of the same minor, or are not in ascending order.
 
-`final`, `abstract`, `guard` and `source` are evidence the generator does not emit, so a
+`final`, `abstract`, `guard` and the file and line of `source` are evidence the generator does not emit, so a
 difference there is not a refusal (`Directory` and `ReflectionConstant` became `final` in
 8.5, which no table carries).
 """
@@ -57,6 +62,12 @@ def read(path):
     }
 
 
+def extension(row):
+    """The extension a row's `source` belongs to: `ext/<dir>`, or `Zend`."""
+    parts = row['source'].split('/')
+    return '/'.join(parts[:2]) if parts[0] == 'ext' else parts[0]
+
+
 def emitted(row):
     return tuple(tuple(row.get(c, [])) if c in ('extends', 'implements', 'aliases')
                  else row[c] for c in EMITTED)
@@ -91,6 +102,10 @@ def main(paths):
                 problems.append(f"`{row['name']}` differs between {runs[equal_from - 1]['tag']} "
                                 f"and {runs[equal_from]['tag']} in {', '.join(cols)}; list it in "
                                 'CHANGED with the reason, or fix the miner')
+        for a, b in zip(runs[present_from:], runs[present_from + 1:]):
+            if extension(a['rows'][key]) != extension(b['rows'][key]):
+                problems.append(f"`{row['name']}` moved from {extension(a['rows'][key])} at "
+                                f"{a['tag']} to {extension(b['rows'][key])} at {b['tag']}")
         for older in runs[:present_from]:
             if key in older['rows']:
                 problems.append(f"`{row['name']}` is declared at {older['tag']}, absent at a "

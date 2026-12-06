@@ -203,7 +203,10 @@ fn checkout_label(root: &Path) -> Result<String, String> {
 }
 
 /// Where a lower window tag's scan and the pin's disagree on a function both declare: a
-/// row one has and the other lacks or names otherwise.
+/// row one has and the other lacks, names otherwise, or reads from another extension's
+/// stub. The extension is what the engine oracle reads off the pin's `stub` to excuse a
+/// row its build lacks, so a function that moved extension would be excused by the wrong
+/// one on the older minors; none has moved inside php-8.4.26..php-8.6.0.
 ///
 /// Declined positions are not compared: they are silence at every tag, and 8.6 added a
 /// `resource|null $context` to four stream functions (`stream_copy_to_stream`,
@@ -211,8 +214,12 @@ fn checkout_label(root: &Path) -> Result<String, String> {
 /// beside unchanged rows. A position that moves between a row and a declined one is a
 /// row difference, and is named.
 fn window_disagreements(lower_label: &str, lower: &Scan, pin_label: &str, pin: &Scan) -> Vec<String> {
-    let rows_of = |scan: &Scan, f: &str| -> Vec<(usize, String)> {
-        scan.rows.iter().filter(|((g, _), _)| g == f).map(|((_, i), r)| (*i, r.name.clone())).collect()
+    let rows_of = |scan: &Scan, f: &str| -> Vec<(usize, String, String)> {
+        scan.rows
+            .iter()
+            .filter(|((g, _), _)| g == f)
+            .map(|((_, i), r)| (*i, r.name.clone(), r.stub.split('/').take(2).collect::<Vec<_>>().join("/")))
+            .collect()
     };
     let mut out = Vec::new();
     for f in lower.functions.intersection(&pin.functions) {
@@ -860,12 +867,24 @@ mod tests {
         let found = window_disagreements("old", &moved, "pin", &pin);
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].starts_with("`b`: rows [] at old"), "{found:?}");
-        assert!(found[1].starts_with("`plain`: rows [(0, \"s\")] at old"), "{found:?}");
+        assert!(found[1].starts_with("`plain`: rows [(0, \"s\", \"ext/x\")] at old"), "{found:?}");
         let more_declined = scan(
             "<?php\n/**\n * @param resource $s\n * @param resource|null $c\n */\nfunction a($s, $c = null) {}\n\
              /** @param resource $s */\nfunction b($s) {}\nfunction plain(int $x) {}\n",
         );
         assert!(window_disagreements("pin", &pin, "new", &more_declined).is_empty(), "a new declined position");
+        // The same rows, read from another extension's stub at the older tag: a move.
+        let mut moved_ext = Scan::default();
+        scan_stub(
+            "ext/y/y.stub.php",
+            "<?php\n/** @param resource $s */\nfunction a($s) {}\n/** @param resource $s */\nfunction b($s) {}\n\
+             function plain(int $x) {}\n",
+            &mut moved_ext,
+        )
+        .expect("scans");
+        let found = window_disagreements("old", &moved_ext, "pin", &pin);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("\"ext/y\")] at old") && found[0].contains("\"ext/x\")] at pin"), "{found:?}");
     }
 
     #[test]
