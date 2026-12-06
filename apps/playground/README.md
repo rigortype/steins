@@ -53,10 +53,10 @@ half-converged envelope is a partial lie and is never shown.
 
 ### What lights up, and what does not
 
-The engine is PHP **8.5.13 built 32-bit** (`PHP_INT_SIZE = 4`: the builder
-targets wasm32, where a C `long` is 32 bits). That machine decides most of the
-boundary, and since the catalog pin moved to PHP 8.6 (issue #1153) the version
-is a skew as well. On it:
+The engine is PHP **8.6.0 built 32-bit** (`PHP_INT_SIZE = 4`: the builder
+targets wasm32, where a C `long` is 32 bits). 8.6 is the catalog's pinned minor
+(issue #1153), so the version costs nothing, and that machine alone decides the
+boundary. On it:
 
 | lane | state | why |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ is a skew as well. On it:
 | reflected return envelopes | live | a declared return type is platform-independent |
 | the absence family | live | existence is not arithmetic |
 | curated refinement rows | declined | a curated row is verified against the 64-bit engine at the pinned minor; `strlen()` is `int` here, not `int<0, max>`. The resource lanes sit behind the same gate, so an `fopen()` handle is not tracked here |
-| catalog-backed is-a verdicts | demoted | 8.5 is not the catalog's pinned minor (ADR-0052 A11), so a class-hierarchy fact read from the catalog deletes no arm: `$a->missing()` after `$a instanceof Named` is not reported here, as it is on an 8.6 engine. The *Precision boundary* panel does not show this row yet |
+| catalog-backed is-a verdicts | live | the engine is at the catalog's pinned minor (ADR-0052 A11), so `$a->missing()` after `$a instanceof Named` is reported here as it is natively |
 
 None of that is written into the frontend. Every replay envelope carries a
 `boot` object — the engine surface **as the shared fold policy sees it**,
@@ -172,7 +172,8 @@ The optional engine is built by
 (`vendor-licenses/emscripten-LICENSE`, and `musl-COPYRIGHT` for its libc).
 It links libxml2 (`libxml2-Copyright`), Oniguruma (`oniguruma-COPYING`), zlib
 (`zlib-LICENSE`) and SQLite, which is in the public domain. Shipping its
-`.wasm` redistributes PHP in binary form: this product includes PHP software, freely available from
-<https://www.php.net/software/> (`vendor-licenses/PHP-LICENSE-3.01`). The page
+`.wasm` redistributes PHP in binary form. From 8.6 php-src is under the
+three-clause BSD license, whose notice a binary redistribution reproduces
+(`vendor-licenses/php-src-LICENSE`, taken at the pinned version). The page
 carries the same attribution, and none of it belongs in
 `THIRD-PARTY-LICENSES.md`, which is generated from the cargo graph only.

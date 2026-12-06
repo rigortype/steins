@@ -25,7 +25,7 @@ ls -la apps/playground/steins_wasm.wasm
 BUILDER_REPO=https://github.com/lyrixx/php-wasm-builder.git
 BUILDER_COMMIT=59301bdddfd3d7387e8d7ae3b5e73ff633779a70 # v1.0.0
 # The builder knows this version's php-src commit and verifies it.
-PHP_VERSION=8.5.13
+PHP_VERSION=8.6.0
 # What the engine defines is what the absence family calls defined, so a
 # missing extension is a `call.undefined-function` on every call into it. The
 # set is every extension whose linked libraries are php-src's own or carry a

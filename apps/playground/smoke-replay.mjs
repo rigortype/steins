@@ -44,7 +44,7 @@ const runner = await readFile(join(here, "vendor/runner.php"), "utf8");
 const t0 = Date.now();
 const engine = await createEngine(await createPhp(), runner);
 console.log(`engine: PHP ${engine.version}, PHP_INT_SIZE=${engine.intSize}, boot ${Date.now() - t0} ms`);
-assert(engine.version.startsWith("8.5"), `the vendored build is PHP 8.5 (got ${engine.version})`);
+assert(engine.version.startsWith("8.6"), `the built engine is PHP 8.6, the catalog's pinned minor (got ${engine.version})`);
 assert(engine.intSize === 4 || engine.intSize === 8, "the boot probe reports an integer width");
 
 // The loop's two adapters. `asked` records every batch so the suite can pin
@@ -158,7 +158,7 @@ assert(
 
 // 4. The boot object (issue #64 S3): the engine surface as the analysis' own
 //    gates see it, which is what the page renders its boundary from. On the
-//    machine the browser actually gets — a 32-bit 8.5 — that is the
+//    machine the browser actually gets — a 32-bit 8.6 — that is the
 //    portable fold subset, no curated rows, absence family live.
 const boot = flagship.value.boot;
 console.log(`boot: ${JSON.stringify(boot)}`);
@@ -485,6 +485,27 @@ const undefinedLines = bundled.value.findings.filter((f) => f.id.endsWith(".unde
 assert(
   bundled.status === "converged" && JSON.stringify(undefinedLines) === "[5]",
   `only the made-up name is undefined (got lines ${JSON.stringify(undefinedLines)})`,
+);
+
+// 11. The engine is at the catalog's pinned minor (issue #1153), so the
+//     catalog-backed is-a verdict (ADR-0052 A11) is live: a method missing on
+//     every class that can pass the `instanceof` is reported, as it is natively.
+//     An engine one minor off the pin reports nothing here.
+const DESCENDANTS = `<?php
+interface Named { public function name(): string; }
+class Account { public function id(): int { return 1; } }
+final class NamedAccount extends Account implements Named {
+    public function name(): string { return 'n'; }
+}
+function f(Account $a): void {
+    if ($a instanceof Named) { echo $a->missing(); }
+}
+`;
+const descendants = await driveReplay({ analyze: analyzer(DESCENDANTS, "contracts"), answer, table });
+const descendantIds = descendants.value.findings.map((f) => f.id);
+assert(
+  descendants.status === "converged" && descendantIds.includes("call.undefined-method"),
+  `the pinned-minor engine reports the missing method (got: ${descendantIds.join(", ") || "nothing"})`,
 );
 
 process.exit(failures === 0 ? 0 : 1);
