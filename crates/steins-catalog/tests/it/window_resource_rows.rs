@@ -14,8 +14,9 @@
 //!   throws. Every row with a probe has a closed-handle transcript, so every
 //!   `accepts_closed` on record is asked.
 //!
-//! A row whose extension this engine does not load is skipped and counted, as is the
-//! transcript's "the same with declare(strict_types=1)", which is run again under it.
+//! A row whose extension this engine does not load, or whose function it does not
+//! declare, is skipped and counted. A transcript that records "the same with
+//! declare(strict_types=1)" is run again under it.
 //! Below the window this fails, and that is the measurement the floor rests on: PHP 8.3's
 //! `libxml_set_streams_context` accepts a closed handle.
 
@@ -172,7 +173,9 @@ fn every_recorded_resource_probe_holds_on_this_engine() {
             row["function"],
             row["index"]
         );
-        if !engine.loads(&row["stub"]) {
+        // A row whose extension is not loaded, or whose function this minor does not
+        // declare yet: the tripwire at the call site declines it on this engine too.
+        if !engine.loads(&row["stub"]) || !engine.declares(&row["function"]) {
             skipped += 1;
             continue;
         }
@@ -184,7 +187,7 @@ fn every_recorded_resource_probe_holds_on_this_engine() {
         }
     }
     eprintln!(
-        "window_resource_rows: PHP {}: {asked} probed rows asked, {skipped} skipped (extension not loaded), {} failures",
+        "window_resource_rows: PHP {}: {asked} probed rows asked, {skipped} skipped (extension not loaded or no such function), {} failures",
         engine.version,
         failures.len()
     );

@@ -16,13 +16,19 @@ pub(super) struct Engine {
     pub(super) minor: (u16, u16),
     pub(super) version: String,
     pub(super) extensions: Vec<String>,
+    /// The engine's internal functions, lowercased.
+    pub(super) functions: Vec<String>,
 }
 
 impl Engine {
     /// The live `php` on the PATH, or `None` (a skip off CI, a failure on CI).
     pub(super) fn on_path() -> Option<Self> {
         let Ok(out) = Command::new("php")
-            .args(["-r", r#"echo PHP_VERSION, "\n", implode("\n", get_loaded_extensions()), "\n";"#])
+            .args([
+                "-r",
+                r#"echo PHP_VERSION, "\n", implode(",", get_loaded_extensions()), "\n",
+                     implode(",", get_defined_functions()['internal']), "\n";"#,
+            ])
             .output()
         else {
             unavailable("php is not on PATH");
@@ -34,13 +40,23 @@ impl Engine {
         let version = lines.next().expect("PHP_VERSION").to_owned();
         let mut parts = version.split('.').map(|p| p.parse::<u16>().unwrap_or(0));
         let minor = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-        let extensions = lines.map(str::to_ascii_lowercase).collect();
-        Some(Self { minor, version, extensions })
+        let mut list = || -> Vec<String> {
+            lines.next().unwrap_or("").split(',').map(str::to_ascii_lowercase).collect()
+        };
+        let extensions = list();
+        let mut functions = list();
+        functions.sort();
+        Some(Self { minor, version, extensions, functions })
     }
 
     /// Whether the extension a stub path belongs to is loaded here.
     pub(super) fn loads(&self, stub: &str) -> bool {
         self.extensions.contains(&extension_of(stub))
+    }
+
+    /// Whether this engine declares the builtin function `name`.
+    pub(super) fn declares(&self, name: &str) -> bool {
+        self.functions.binary_search(&name.to_ascii_lowercase()).is_ok()
     }
 
     /// Whether this engine is a minor of the verified window. An engine outside it is
