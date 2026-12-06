@@ -1651,12 +1651,19 @@ and the property-hook stand-in test demoted a catalog-backed `No` only.
 
 **Decision.** One predicate, `Cx::deletion_verdict`: a walk's verdict is `Unknown` when
 the walk expanded a builtin catalog row (`SupertypeWalk::catalog`) and the run is skewed,
-and the walk's own verdict otherwise, `Yes` and `No` alike. Every consumer that rules
-something out on an is-a verdict reads it, through `Cx::deletion_is_a`:
+and the walk's own verdict otherwise, `Yes` and `No` alike. The five arm-deletion
+consumers A11 governs read it, through `Cx::deletion_is_a`. Other readers of the raw
+`Cx::is_a` (the `instanceof` condition fold in `cond.rs`, and the is-a reads in
+`contract.rs`'s acceptance and `value_tops.rs`) are as they were on the base, and are not
+widened here:
 
 1. **The descendant closure** (point 8, A4): a declared candidate's edge walks and an
    anonymous class's edges. A demoted verdict is an obstacle, as any `Unknown` is. The
-   blanket return is gone.
+   blanket return is gone. The closure has two readers, and both move: the
+   declared-receiver method lane (`call.undefined-method`, `phpdoc.undefined-method`) and
+   the declared-property lane (`property.undefined`, A20, through
+   `arm_property_presence`), so `$b->nope` on a project-only `Base` now reports off the
+   pin as well.
 2. **The guarded-arm exclusion** (#1095): the arm's conjuncts against each guard, and the
    candidates against the guards and the other conjuncts. Here an `Unknown` *admits*, so
    a demoted `No` would admit a candidate the pin's catalog rules out and could turn a
@@ -1688,13 +1695,31 @@ catalog row can never lead back to a project class, would recover those; it is n
 here, because a project class polyfilling a builtin name is exactly the case #1160 §3
 shows unsound.
 
+**Known and not fixed here.**
+
+- **#1167, which must land before slice 3.** An `instanceof` guard whose class is a
+  `class_alias` name is ignored by the guarded-arm reading, so the arm it should delete
+  reports inside a branch it cannot reach. It reproduces at the pin, on the base as on
+  this amendment. This amendment exposes it off the pin wherever every walk reads project
+  source alone, and slice 3's window widens that exposure further.
+- **A verdict can depend on the catalog without setting `SupertypeWalk::catalog`:**
+  `class_identity`'s alias row (`Dom\DOMException`), `held_method` reaching a builtin
+  `__toString` for a `Stringable` target, and `target_unseen`'s catalog lookup. The
+  predicate reads only the flag, so these verdicts are not demoted on a skew. No false
+  positive could be built from them inside 8.4 to 8.6 (review of #1165). A row that
+  changes between window minors would need the flag set on these paths too.
+
 **Witnesses** (PHP truth with `php -n` on 8.4.25, 8.5.10 and 8.6.0, identical on all
 three). Reported off the pin and true: `$b->tyop()` on a project `Base` with and without
 a clean `Sub`; `$x->qq()` under `instanceof T` over `Solo` with `SoloT extends Solo
-implements T`; the playground's `Named` snippet. Silent off the pin and reported at it:
+implements T`; the playground's `Named` snippet; `$b->nope` on a project-only `Base`
+and `Sub` (`Warning: Undefined property` on all three). Silent off the pin and reported
+at it:
 the `Base` arm beside `class Failure extends \RuntimeException` (true at the pin: `Error`
 on all three); `\ArrayObject|Guest` after a negative `instanceof \Traversable` (the
 deletion rides the catalog's `Yes`). Silent at both: `instanceof Fin` over
-`Solo implements \Countable`, where PHP never enters the branch. The predicate table
+`Solo implements \Countable`, and over `Solo` with `SoloC extends Solo implements
+\Countable`, where PHP never enters the branch. The predicate table
 (`a11_verdict_table`) crosses `Yes`/`No`/`Unknown`, walk read the catalog or not, and
-skewed or not with the five consumers, every cell written out.
+skewed or not with the five consumers, every cell written out; its `SoloC` case judges
+the guarded-arm site whole, and fails when `GuardReader`'s demotion leg is turned off.
