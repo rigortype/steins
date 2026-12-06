@@ -860,6 +860,25 @@ fn named_arguments_and_unpacking_decline_the_whole_call() {
     silent_in_both_modes("$a = ['x', 'y'];\nfwrite(...$a);\n");
 }
 
+#[test]
+fn a_return_guard_on_a_fresh_receivers_handle_property_holds_in_the_descent() {
+    // Issue #1159: `$c = new Cap; $c->verify();` descends with `$this->h` proven
+    // `false`; PHP returns at the guard, so the read after it is never reached. The
+    // same class with no guard is the true positive beside it.
+    let class = |guard: &str| {
+        format!(
+            "final class Cap {{\n    /** @var false|resource */\n    private mixed $h = false;\n\
+             \x20   public function verify(): void {{\n{guard}        fread($this->h, 1);\n    }}\n}}\n\
+             function neverStarted(): void {{ $c = new Cap; $c->verify(); }}\n"
+        )
+    };
+    silent_in_both_modes(&class("        if ($this->h === false) { return; }\n"));
+    one_in_both_modes(
+        &class(""),
+        "argument false (from $this->h) to fread() cannot become resource $stream — proven TypeError (must be of type resource, in either mode)",
+    );
+}
+
 impl Engine {
     /// A fresh engine with the same shape, for fixtures that run two sources.
     fn clone_for_test(&self) -> Self {

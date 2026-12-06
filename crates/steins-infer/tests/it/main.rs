@@ -166,6 +166,7 @@ mod preg_match_all_seed;
 mod printf_arity;
 mod printf_call_site;
 mod prop_fetch_subjects;
+mod prop_guard_descent;
 mod property_hook_bodies;
 mod property_maybe_undefined;
 mod pure_expr_stmt;
