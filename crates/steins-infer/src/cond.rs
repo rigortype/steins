@@ -207,9 +207,7 @@ pub(crate) fn eval_cond(
                     return verdict;
                 }
             }
-            match operand_values(op, env, poisoned)
-                .or_else(|| prop_operand_values(op, store, poisoned))
-                .or_else(|| remembered::candidates(w, op, store))
+            match operand_values(op, env, poisoned).or_else(|| remembered::candidates(w, op, store))
             {
                 Some(vs) => all_agree(vs.iter().map(php_truthy)),
                 None => Certainty::Maybe,
@@ -1545,7 +1543,7 @@ fn cmp_operand_values(
     if let Some(vs) = operand_values(op, env, poisoned) {
         return Some(vs);
     }
-    if let Some(vs) = prop_operand_values(op, store, poisoned) {
+    if let Some(vs) = prop_operand_values(w.cx, op, store, poisoned) {
         return Some(vs);
     }
     let CondOperand::Other { call: Some(call), .. } = op else { return None };
@@ -1601,13 +1599,24 @@ pub(crate) fn operand_values(
 /// decided on the value the read after it would report: a binding descent into
 /// `if ($this->h === false) { return; } f($this->h);` under a receiver whose `h`
 /// is proven `false` returns at the guard, as PHP does, instead of reading `false`
-/// past it. A prop the store holds no finite fact for answers `None` (`Maybe`).
-fn prop_operand_values(op: &CondOperand, store: &Store, poisoned: bool) -> Option<Vec<ArgValue>> {
+/// past it. A prop the store holds no finite fact for answers `None` (`Maybe`), and
+/// so does one the walk's class scope cannot see ([`Store::prop_fact`]).
+///
+/// Only a comparison ([`CondExpr::Cmp`]: `===`, `!==`, `==`, `!=` and the ordering
+/// operators) whose operand is a **direct** `$var->p` read is decided here. A bare
+/// truthiness test of a property, `isset`, `instanceof`, a chain `$a->b->c` and a
+/// nullsafe `$a?->p` are lowered to other shapes and stay undecided.
+fn prop_operand_values(
+    cx: &Cx,
+    op: &CondOperand,
+    store: &Store,
+    poisoned: bool,
+) -> Option<Vec<ArgValue>> {
     let CondOperand::Other { prop: Some((var, prop)), .. } = op else { return None };
     if poisoned || store.prop_stratum(var, prop) != Stratum::Verified {
         return None;
     }
-    let vals = store.prop_fact(var, prop)?.finite_members()?;
+    let vals = store.prop_fact(cx, var, prop)?.finite_members()?;
     Some(vals.iter().map(arg_of_val).collect())
 }
 

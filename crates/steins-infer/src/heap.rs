@@ -1028,7 +1028,7 @@ pub(crate) fn apply_prop_assign(
     };
     let prop_fact_val: Option<Fact> = proven_lit.as_ref().and_then(singleton_fact).or_else(|| {
         match value {
-            ArgValue::PropFetch { var: rv, prop: rp } => store.prop_fact(rv, rp).cloned(),
+            ArgValue::PropFetch { var: rv, prop: rp } => store.prop_fact(w.cx, rv, rp).cloned(),
             _ => arg_abstract_fact(value, env, false).cloned(),
         }
     });

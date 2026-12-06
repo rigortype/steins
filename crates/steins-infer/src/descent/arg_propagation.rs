@@ -138,7 +138,7 @@ pub(crate) fn propagated_arg_value(
         }
         // A property read `$o->p` (ADR-0036): a `Singleton` prop fact flows.
         ArgValue::PropFetch { var, prop } if !poisoned => {
-            store.prop_fact(var, prop).and_then(|f| match f {
+            store.prop_fact(cx, var, prop).and_then(|f| match f {
                 Fact::Singleton(v) => Some((
                     arg_of_val(v),
                     format!("from ${var}->{prop}"),

@@ -127,7 +127,7 @@ pub(crate) fn return_value_fact(
     }
     if let ArgValue::PropFetch { var, prop } = value
         && !poisoned
-        && let Some(fact) = store.prop_fact(var, prop).cloned()
+        && let Some(fact) = store.prop_fact(w.cx, var, prop).cloned()
     {
         return Some((fact, store.prop_stratum(var, prop)));
     }
