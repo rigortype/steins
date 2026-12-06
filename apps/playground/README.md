@@ -59,7 +59,7 @@ decides most of the boundary, and since the catalog pin moved to PHP 8.6
 | reflected return envelopes | live | a declared return type is platform-independent |
 | the absence family | live | existence is not arithmetic |
 | curated refinement rows | declined | a curated row is verified against the 64-bit engine at the pinned minor; `strlen()` is `int` here, not `int<0, max>`. The resource lanes sit behind the same gate, so an `fopen()` handle is not tracked here |
-| catalog-backed is-a verdicts | demoted | 8.5 is not the catalog's pinned minor (ADR-0052 A11), so a class-hierarchy fact read from the catalog deletes no arm: `$a->missing()` after `$a instanceof Named` is not reported here, as it is on an 8.6 engine. The *Precision boundary* panel does not show this row yet |
+| catalog-backed is-a verdicts | demoted | 8.5 is not the catalog's pinned minor (ADR-0049 A11), so an is-a verdict whose walk read the catalog deletes no arm. A verdict over project classes alone still does: `$a->missing()` after `$a instanceof Named` is reported here, as on an 8.6 engine, until a class of the snippet extends a builtin (`class Failure extends \RuntimeException {}`), which only the 8.6 engine reports past. The *Precision boundary* panel does not show this row yet |
 
 None of that is written into the frontend. Every replay envelope carries a
 `boot` object — the engine surface **as the shared fold policy sees it**,
