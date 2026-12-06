@@ -22,7 +22,11 @@
 
 use std::collections::BTreeMap;
 
-use super::window_engine::{Engine, php, rows};
+use super::window_engine::{Engine, floor, php, report, rows};
+
+/// The fewest probed rows any build of a window minor asks: the rows of the always
+/// compiled-in extensions (60 of standard, 2 of Zend, 1 of hash).
+const FLOORS: &[((u16, u16), usize)] = &[((8, 4), 63), ((8, 5), 63), ((8, 6), 63)];
 
 /// What a transcript establishes, from the words before its `php -r`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,12 +190,12 @@ fn every_recorded_resource_probe_holds_on_this_engine() {
             }
         }
     }
-    eprintln!(
+    report(&format!(
         "window_resource_rows: PHP {}: {asked} probed rows asked, {skipped} skipped (extension not loaded or no such function), {} failures",
         engine.version,
         failures.len()
-    );
-    assert!(asked > 0, "no probed row's extension is loaded");
+    ));
+    floor(&engine, "probed resource rows", asked, FLOORS);
     assert!(failures.is_empty(), "the resource rows are not PHP {}'s: {failures:#?}", engine.version);
 }
 
