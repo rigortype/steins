@@ -141,7 +141,7 @@ name = "bz"
 stub = "ext/bz2/bz2.stub.php"
 accepts_closed = false
 closes = true
-probe = "closes: php -r '$f=sys_get_temp_dir().\"/steins_probe.bz2\"; $h=bzopen($f,\"w\"); var_dump(gettype($h)); var_dump(bzclose($h)); var_dump(gettype($h));' → string(8) \"resource\", bool(true), string(17) \"resource (closed)\" (the stub says `@implementation-alias fclose`, and the probe agrees)"
+probe = "closes: php -r '$f=sys_get_temp_dir().\"/steins_probe.bz2\"; $h=bzopen($f,\"w\"); var_dump(gettype($h)); var_dump(bzclose($h)); var_dump(gettype($h));' → string(8) \"resource\", bool(false), string(17) \"resource (closed)\" on PHP 8.6.0, where 8.5.9 printed bool(true): the handle is closed either way (the stub says `@implementation-alias fclose`, and the probe agrees). closed handle: php -r '$f=tempnam(sys_get_temp_dir(),\"sp\"); $h=bzopen($f,\"w\"); bzclose($h); bzclose($h);' → TypeError: bzclose(): Argument #1 ($bz) must be an open stream resource"
 
 [[param]]
 function = "bzerrno"
@@ -439,7 +439,7 @@ name = "stream"
 stub = "ext/zlib/zlib.stub.php"
 accepts_closed = false
 closes = true
-probe = "closes: php -r '$f=sys_get_temp_dir().\"/steins_probe.gz\"; $h=gzopen($f,\"w\"); var_dump(gettype($h)); var_dump(gzclose($h)); var_dump(gettype($h));' → string(8) \"resource\", bool(true), string(17) \"resource (closed)\" (the stub says `@alias fclose`, and the probe agrees)"
+probe = "closes: php -r '$f=sys_get_temp_dir().\"/steins_probe.gz\"; $h=gzopen($f,\"w\"); var_dump(gettype($h)); var_dump(gzclose($h)); var_dump(gettype($h));' → string(8) \"resource\", bool(true), string(17) \"resource (closed)\" (the stub says `@alias fclose`, and the probe agrees). closed handle: php -r '$f=tempnam(sys_get_temp_dir(),\"sp\"); $h=gzopen($f,\"w\"); gzclose($h); gzclose($h);' → TypeError: gzclose(): Argument #1 ($stream) must be an open stream resource"
 
 [[param]]
 function = "gzeof"
@@ -556,7 +556,7 @@ name = "handle"
 stub = "ext/standard/basic_functions.stub.php"
 accepts_closed = false
 closes = true
-probe = "closes: php -r '$h=popen(\"true\",\"r\"); var_dump(gettype($h)); var_dump(pclose($h)); var_dump(gettype($h));' → string(8) \"resource\", int(0), string(17) \"resource (closed)\""
+probe = "closes: php -r '$h=popen(\"true\",\"r\"); var_dump(gettype($h)); var_dump(pclose($h)); var_dump(gettype($h));' → string(8) \"resource\", int(0), string(17) \"resource (closed)\". closed handle: php -r '$h=popen(\"true\",\"r\"); pclose($h); pclose($h);' → TypeError: pclose(): Argument #1 ($handle) must be an open stream resource"
 
 [[param]]
 function = "pg_socket_poll"
@@ -575,7 +575,7 @@ stub = "ext/standard/basic_functions.stub.php"
 accepts_closed = false
 closes = true
 kind = "process"
-probe = "closes: php -r '$p=proc_open(\"true\",[],$pipes); var_dump(gettype($p)); var_dump(proc_close($p)); var_dump(gettype($p));' → string(8) \"resource\", int(0), string(17) \"resource (closed)\". kind: php -r '$h=fopen(\"php://memory\",\"r\"); proc_close($h);' → TypeError: proc_close(): supplied resource is not a valid process resource"
+probe = "closes: php -r '$p=proc_open(\"true\",[],$pipes); var_dump(gettype($p)); var_dump(proc_close($p)); var_dump(gettype($p));' → string(8) \"resource\", int(0), string(17) \"resource (closed)\". kind: php -r '$h=fopen(\"php://memory\",\"r\"); proc_close($h);' → TypeError: proc_close(): supplied resource is not a valid process resource. closed handle: php -r '$p=proc_open(\"true\",[],$pipes); proc_close($p); proc_close($p);' → TypeError: proc_close(): supplied resource is not a valid process resource"
 
 [[param]]
 function = "proc_get_status"
@@ -585,7 +585,7 @@ stub = "ext/standard/basic_functions.stub.php"
 accepts_closed = false
 closes = false
 kind = "process"
-probe = "kind: php -r '$h=fopen(\"php://memory\",\"r\"); proc_get_status($h);' → TypeError: proc_get_status(): supplied resource is not a valid process resource"
+probe = "kind: php -r '$h=fopen(\"php://memory\",\"r\"); proc_get_status($h);' → TypeError: proc_get_status(): supplied resource is not a valid process resource. closed handle: php -r '$p=proc_open(\"true\",[],$pipes); proc_close($p); proc_get_status($p);' → TypeError: proc_get_status(): supplied resource is not a valid process resource"
 
 [[param]]
 function = "proc_terminate"
@@ -595,7 +595,7 @@ stub = "ext/standard/basic_functions.stub.php"
 accepts_closed = false
 closes = false
 kind = "process"
-probe = "kind: php -r '$h=fopen(\"php://memory\",\"r\"); proc_terminate($h);' → TypeError: proc_terminate(): supplied resource is not a valid process resource"
+probe = "kind: php -r '$h=fopen(\"php://memory\",\"r\"); proc_terminate($h);' → TypeError: proc_terminate(): supplied resource is not a valid process resource. closed handle: php -r '$p=proc_open(\"true\",[],$pipes); proc_close($p); proc_terminate($p);' → TypeError: proc_terminate(): supplied resource is not a valid process resource"
 
 [[param]]
 function = "rewind"
@@ -783,7 +783,7 @@ name = "stream_filter"
 stub = "ext/standard/basic_functions.stub.php"
 accepts_closed = false
 closes = true
-probe = "closes: php -r '$h=fopen(\"php://memory\",\"w\"); $f=stream_filter_append($h, \"string.toupper\"); var_dump(gettype($f)); var_dump(stream_filter_remove($f)); var_dump(gettype($f));' → string(8) \"resource\", bool(true), string(17) \"resource (closed)\" — a closer ADR-0097 §2.4's list does not name, found by measuring rather than recalled"
+probe = "closes: php -r '$h=fopen(\"php://memory\",\"w\"); $f=stream_filter_append($h, \"string.toupper\"); var_dump(gettype($f)); var_dump(stream_filter_remove($f)); var_dump(gettype($f));' → string(8) \"resource\", bool(true), string(17) \"resource (closed)\" — a closer ADR-0097 §2.4's list does not name, found by measuring rather than recalled. closed handle: php -r '$h=fopen(\"php://memory\",\"w\"); $f=stream_filter_append($h, \"string.toupper\"); stream_filter_remove($f); stream_filter_remove($f);' → TypeError: stream_filter_remove(): supplied resource is not a valid stream filter resource"
 
 [[param]]
 function = "stream_get_contents"
