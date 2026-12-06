@@ -78,6 +78,16 @@ emits (declared casing, `kind`, `extends`, `implements`, `aliases`) unless the r
 its `CHANGED` with the reason, and when a row an older tag declares is gone at a newer one, since
 the table has no `until`. `gen-catalog` refuses a header whose window tags are not one per minor
 from `WINDOW_FLOOR_PHP` to `PINNED_PHP`, so a bump that re-mines only the pin fails its `--check`.
+The merge also refuses a row whose `source` names another extension at two tags: the engine
+oracles excuse an absent row by the pin's extension, so a class that moved would be excused by
+the wrong one on the older minors (`mine-resource-params` refuses the same for a `stub`).
+
+What each engine can see of `since` is one-sided. A `since` set too **late** (`'8.6'` on a class
+8.5 declares) is visible only on the older-minor lanes, where the engine declares a row the
+table says it lacks; the pin's own lane sees nothing wrong. A `since` set too **early**, or
+missing, shows on the minor that lacks the class, as an absence with its extension loaded. The
+merge derives `since` from presence, so neither happens by mining; hand edits are what CI's
+8.4 and 8.5 jobs catch.
 
 The script refuses a checkout that is not exactly at a release tag, and writes the tag into the
 header. Reading `master` instead would list classes only php-src's development branch declares, and the
