@@ -1632,3 +1632,69 @@ class the sidecar cannot reflect, a builtin node stays `Unknown`. A builtin ance
 node's private methods do not count, and the fold answers only when the project's
 declared PHP target is the sidecar's minor or undeclared. See
 [ADR-0106](0106-a-condition-narrows-along-its-paths.md) §2.7.
+
+## Amendment (2026-12-06): A11 demotes a verdict, not a lane (issue #1161, slice 1 of the PHP version window #1160) — PENDING ratification
+
+Status: PENDING ratification (post-hoc-ratification mode, ADR-0077 precedent).
+Owner decision D4 of #1160. The code has cited A11 as "ADR-0052 amendment A11"; its
+text is A11 above, and the comments this amendment touches now cite ADR-0049.
+
+**What A11 said, and what the code did.** A11 demotes a catalog-backed is-a verdict
+consumed for arm deletion to `Unknown` when the analysis version is skewed against the
+catalog's pin, and called blanket demotion "v1". Five consumers read the verdict, and
+they did not agree. The descendant closure and the guarded-arm exclusion of the
+declared-receiver lane returned an obstacle on **any** skew, whatever the walks read, so
+a non-final arm whose hierarchy is project source alone was silent off the pin
+(`silent_under_a_php_minor_skew_for_a_nonfinal_arm` pinned it). The contract-arm
+subtraction (`ProjectIsa`) demoted a catalog-backed `Yes` and `No`. The operator sites
+and the property-hook stand-in test demoted a catalog-backed `No` only.
+
+**Decision.** One predicate, `Cx::deletion_verdict`: a walk's verdict is `Unknown` when
+the walk expanded a builtin catalog row (`SupertypeWalk::catalog`) and the run is skewed,
+and the walk's own verdict otherwise, `Yes` and `No` alike. Every consumer that rules
+something out on an is-a verdict reads it, through `Cx::deletion_is_a`:
+
+1. **The descendant closure** (point 8, A4): a declared candidate's edge walks and an
+   anonymous class's edges. A demoted verdict is an obstacle, as any `Unknown` is. The
+   blanket return is gone.
+2. **The guarded-arm exclusion** (#1095): the arm's conjuncts against each guard, and the
+   candidates against the guards and the other conjuncts. Here an `Unknown` *admits*, so
+   a demoted `No` would admit a candidate the pin's catalog rules out and could turn a
+   dead arm live: `if ($x instanceof Fin)` over a `Solo implements \Countable` is never
+   entered, and reading the arm without its guard would report inside it. So a guarded
+   reading that met a demoted verdict is `Unknown` as a whole (`GuardReader`), the
+   per-verdict form of the old blanket. A genuine `Unknown` (an unresolvable name) admits
+   as before, and the dam check stays.
+3. **The contract-arm subtraction** (`ProjectIsa`), unchanged in effect.
+4. **The operator sites** now demote a catalog-backed `Yes` too. Both decisive verdicts
+   rule something out there (a `No` that no method runs on an exact class, a `Yes` that
+   an operand is taken as it is or runs the `Iterator` methods and nothing else), and
+   `Unknown` is a coverage gap, so the change can only add a gap.
+5. **The property-hook stand-in test** (ADR-0099 §4.2): a stand-in is ruled out on `No`
+   only, so its reading is unchanged.
+
+At the pin the predicate is the identity and nothing changes. The skew input itself
+(`effective_php_view`, the "equals the pin" comparison) is not touched here: slice 3 of
+#1160 replaces it with the verified window.
+
+**What it changes.** Off the pin, an arm whose closure and guards read project source
+alone reports (`reports_under_a_php_minor_skew_for_a_project_only_arm`, inverting the
+test above; the playground's 8.5 engine reports `$a->missing()` after
+`$a instanceof Named` again). The reach is small: one class anywhere in the project that
+extends a builtin class makes the closure of every non-final project arm read the
+catalog (asking whether `Failure extends \RuntimeException` is-a `Base` walks
+`RuntimeException`), so the closure stays an obstacle off the pin. A finer test, that a
+catalog row can never lead back to a project class, would recover those; it is not taken
+here, because a project class polyfilling a builtin name is exactly the case #1160 §3
+shows unsound.
+
+**Witnesses** (PHP truth with `php -n` on 8.4.25, 8.5.10 and 8.6.0, identical on all
+three). Reported off the pin and true: `$b->tyop()` on a project `Base` with and without
+a clean `Sub`; `$x->qq()` under `instanceof T` over `Solo` with `SoloT extends Solo
+implements T`; the playground's `Named` snippet. Silent off the pin and reported at it:
+the `Base` arm beside `class Failure extends \RuntimeException` (true at the pin: `Error`
+on all three); `\ArrayObject|Guest` after a negative `instanceof \Traversable` (the
+deletion rides the catalog's `Yes`). Silent at both: `instanceof Fin` over
+`Solo implements \Countable`, where PHP never enters the branch. The predicate table
+(`a11_verdict_table`) crosses `Yes`/`No`/`Unknown`, walk read the catalog or not, and
+skewed or not with the five consumers, every cell written out.
