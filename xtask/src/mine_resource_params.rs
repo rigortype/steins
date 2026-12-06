@@ -35,15 +35,19 @@
 //! # Usage
 //!
 //! ```text
-//! cargo xtask mine-resource-params [--php-src DIR]
+//! cargo xtask mine-resource-params --php-src <php-8.4 tag> --php-src <php-8.5 tag> --php-src <php-8.6 tag>
 //! ```
 //!
-//! Default checkout: `~/repo/site/php/php-src`, read-only. Its `HEAD` becomes
-//! the pin recorded in `[meta]`. Output:
+//! One checkout per minor of the PHP version window, oldest first and the pin last
+//! (issue #1162): the pin's scan is the table, and the run refuses to write when an
+//! older tag's stubs disagree with it on a function both declare, so the table is
+//! every window minor's. `[meta] window` records each tag with its commit. With no
+//! `--php-src`, the default checkout `~/repo/site/php/php-src`, read-only, alone. The
+//! last checkout's `HEAD` becomes the pin recorded in `[meta]`. Output:
 //! `docs/research/phpsrc-mining/resource_params.toml` (source of record); `cargo
 //! xtask gen-catalog` turns it into `resource_params_generated.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -111,45 +115,113 @@ struct Scan {
     zend_test_skipped: usize,
     /// Docblocks naming `resource` that no function declaration follows.
     unpaired: usize,
+    /// Every free function the stubs declare, lowercased and namespaced as the rows
+    /// are, `ext/zend_test` excluded: the universe a lower window tag is compared on.
+    functions: BTreeSet<String>,
 }
 
 /// Entry point for `cargo xtask mine-resource-params`.
-pub fn run(php_src: Option<&str>) -> Result<(), String> {
-    let root = match php_src {
-        Some(p) => PathBuf::from(p),
-        None => default_checkout()?,
+///
+/// `php_srcs` are the checkouts given with `--php-src`, one per minor of the PHP
+/// version window, oldest first (issue #1162). The last is the pin, and its scan is the
+/// table; every earlier one is scanned too, and the run refuses to write when a
+/// function both declare has other rows or other declined positions at the two tags.
+/// A function only the newer tag declares is no disagreement. None given: the default
+/// checkout alone.
+pub fn run(php_srcs: &[&str]) -> Result<(), String> {
+    let roots: Vec<PathBuf> = if php_srcs.is_empty() {
+        vec![default_checkout()?]
+    } else {
+        php_srcs.iter().map(PathBuf::from).collect()
     };
+    let mut scans = Vec::new();
+    for root in &roots {
+        scans.push((checkout_label(root)?, scan_checkout(root)?));
+    }
+    let (pin_label, scan) = scans.pop().expect("at least one checkout");
+    let mut disagreements = Vec::new();
+    for (label, lower) in &scans {
+        disagreements.extend(window_disagreements(label, lower, &pin_label, &scan));
+    }
+    if !disagreements.is_empty() {
+        return Err(format!(
+            "the window's stubs disagree, so no one table is every window minor's:\n  {}",
+            disagreements.join("\n  ")
+        ));
+    }
+    let pin = git_head(roots.last().expect("at least one checkout"))?;
+    let window: Vec<String> = scans.iter().map(|(label, _)| label.clone()).chain([pin_label]).collect();
+
+    let dst = repo_root().join("docs/research/phpsrc-mining/resource_params.toml");
+    let (probe_php, curated) = read_committed(&dst, &scan)?;
+    let toml = render(&pin, &window, probe_php.as_deref(), &scan, &curated);
+    std::fs::write(&dst, &toml).map_err(|e| format!("write {}: {e}", dst.display()))?;
+    println!("mine-resource-params: wrote {}", dst.display());
+    println!("mine-resource-params: now run `cargo xtask gen-catalog`");
+    Ok(())
+}
+
+/// Scan every stub of one checkout.
+fn scan_checkout(root: &Path) -> Result<Scan, String> {
     if !root.join("Zend/zend_builtin_functions.stub.php").is_file() {
         return Err(format!("{} is not a php-src checkout", root.display()));
     }
-    let pin = git_head(&root)?;
-
     let mut files = Vec::new();
-    collect_stubs(&root, &mut files)?;
+    collect_stubs(root, &mut files)?;
     files.sort();
     let mut scan = Scan { stub_files: files.len(), ..Scan::default() };
     for file in &files {
-        let rel = file.strip_prefix(&root).unwrap_or(file).to_string_lossy().replace('\\', "/");
+        let rel = file.strip_prefix(root).unwrap_or(file).to_string_lossy().replace('\\', "/");
         let text = std::fs::read_to_string(file).map_err(|e| format!("read {}: {e}", file.display()))?;
         scan_stub(&rel, &text, &mut scan)?;
     }
     println!(
-        "mine-resource-params: {} stub files, {} rows, {} declined positions, {} method positions skipped, {} zend_test positions skipped, {} unpaired docblocks",
+        "mine-resource-params: {}: {} stub files, {} functions, {} rows, {} declined positions, {} method positions skipped, {} zend_test positions skipped, {} unpaired docblocks",
+        root.display(),
         scan.stub_files,
+        scan.functions.len(),
         scan.rows.len(),
         scan.declined.values().map(Vec::len).sum::<usize>(),
         scan.methods_skipped,
         scan.zend_test_skipped,
         scan.unpaired,
     );
+    Ok(scan)
+}
 
-    let dst = repo_root().join("docs/research/phpsrc-mining/resource_params.toml");
-    let (probe_php, curated) = read_committed(&dst, &scan)?;
-    let toml = render(&pin, probe_php.as_deref(), &scan, &curated);
-    std::fs::write(&dst, &toml).map_err(|e| format!("write {}: {e}", dst.display()))?;
-    println!("mine-resource-params: wrote {}", dst.display());
-    println!("mine-resource-params: now run `cargo xtask gen-catalog`");
-    Ok(())
+/// The release tag a checkout is at with its commit (`php-8.6.0 8aaada3f…`), or the
+/// commit alone when `HEAD` is no tag.
+fn checkout_label(root: &Path) -> Result<String, String> {
+    let commit = git_head(root)?;
+    let tag = std::process::Command::new("git")
+        .args(["-C", &root.display().to_string(), "describe", "--tags", "--exact-match", "HEAD"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+    Ok(tag.map_or_else(|| commit.clone(), |tag| format!("{tag} {commit}")))
+}
+
+/// Where a lower window tag's scan and the pin's disagree on a function both declare: a
+/// row one has and the other lacks or names otherwise.
+///
+/// Declined positions are not compared: they are silence at every tag, and 8.6 added a
+/// `resource|null $context` to four stream functions (`stream_copy_to_stream`,
+/// `stream_is_local`, `stream_select`, `stream_socket_pair`), a new declined position
+/// beside unchanged rows. A position that moves between a row and a declined one is a
+/// row difference, and is named.
+fn window_disagreements(lower_label: &str, lower: &Scan, pin_label: &str, pin: &Scan) -> Vec<String> {
+    let rows_of = |scan: &Scan, f: &str| -> Vec<(usize, String)> {
+        scan.rows.iter().filter(|((g, _), _)| g == f).map(|((_, i), r)| (*i, r.name.clone())).collect()
+    };
+    let mut out = Vec::new();
+    for f in lower.functions.intersection(&pin.functions) {
+        let (old, new) = (rows_of(lower, f), rows_of(pin, f));
+        if old != new {
+            out.push(format!("`{f}`: rows {old:?} at {lower_label}, {new:?} at {pin_label}"));
+        }
+    }
+    out
 }
 
 /// `~/repo/site/php/php-src`, the owner's read-only working checkout — the same
@@ -263,6 +335,12 @@ fn scan_stub(rel: &str, text: &str, scan: &mut Scan) -> Result<(), String> {
         if let Some(ns) = namespace_decl(line) {
             namespace = ns;
         }
+        if !zend_test
+            && line.starts_with("function")
+            && let Decl::Function { name, .. } = parse_decl(&lines[i..])
+        {
+            scan.functions.insert(qualified(&namespace, &name));
+        }
         if !line.starts_with("/**") {
             i += 1;
             continue;
@@ -301,11 +379,7 @@ fn scan_stub(rel: &str, text: &str, scan: &mut Scan) -> Result<(), String> {
             scan.zend_test_skipped += naming_resource.len();
             continue;
         }
-        let key_fn = if namespace.is_empty() {
-            fn_name.to_ascii_lowercase()
-        } else {
-            format!("{}\\{}", namespace.to_ascii_lowercase(), fn_name.to_ascii_lowercase())
-        };
+        let key_fn = qualified(&namespace, &fn_name);
         for dp in naming_resource {
             let Some(index) = sig.iter().position(|p| p.name == dp.name) else {
                 return Err(format!(
@@ -351,6 +425,15 @@ fn scan_stub(rel: &str, text: &str, scan: &mut Scan) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A free function's row key: lowercased, behind its namespace when it has one.
+fn qualified(namespace: &str, name: &str) -> String {
+    if namespace.is_empty() {
+        name.to_ascii_lowercase()
+    } else {
+        format!("{}\\{}", namespace.to_ascii_lowercase(), name.to_ascii_lowercase())
+    }
 }
 
 /// `namespace Foo;` / `namespace Foo {` → `Some("Foo")`; the global `namespace {`
@@ -544,7 +627,7 @@ fn toml_str(s: &str) -> String {
 }
 
 /// Render the committed source of record.
-fn render(pin: &str, probe_php: Option<&str>, scan: &Scan, curated: &CuratedRows) -> String {
+fn render(pin: &str, window: &[String], probe_php: Option<&str>, scan: &Scan, curated: &CuratedRows) -> String {
     let mut s = String::new();
     s.push_str(
         "# resource_params.toml — builtin POSITIONS that demand a legacy PHP RESOURCE\n\
@@ -553,7 +636,10 @@ fn render(pin: &str, probe_php: Option<&str>, scan: &Scan, curated: &CuratedRows
          # SOURCE OF RECORD. Generated by `cargo xtask mine-resource-params`, which scans\n\
          # every `*.stub.php` of a pinned php-src checkout for a docblock `@param` whose\n\
          # type is EXACTLY `resource` on a free function. Regenerate alongside a\n\
-         # `PINNED_PHP` bump, the way resource_returns.toml is re-read — never by hand.\n\
+         # `PINNED_PHP` bump, the way resource_returns.toml is re-read — never by hand —\n\
+         # with one `--php-src` per minor of the PHP version window, oldest first: the\n\
+         # pin's stubs are the table, and the run refuses when an older tag gives a\n\
+         # function both declare other rows (`[meta] window` names the tags read).\n\
          # `cargo xtask gen-catalog` emits crates/steins-catalog/src/resource_params_generated.rs.\n\
          #\n\
          # ─────────────────── Why a table, and why the stubs ───────────────────\n\
@@ -622,6 +708,8 @@ fn render(pin: &str, probe_php: Option<&str>, scan: &Scan, curated: &CuratedRows
     );
     let _ = writeln!(s, "[meta]");
     let _ = writeln!(s, "php_src_commit = {}", toml_str(pin));
+    let items: Vec<String> = window.iter().map(|w| toml_str(w)).collect();
+    let _ = writeln!(s, "window = [{}]", items.join(", "));
     if let Some(v) = probe_php {
         let _ = writeln!(s, "probe_php = {}", toml_str(v));
     }
@@ -748,6 +836,35 @@ mod tests {
             .expect("scans");
         assert!(z.rows.is_empty());
         assert_eq!(z.zend_test_skipped, 1);
+    }
+
+    /// A lower window tag is held to the pin's rows on the functions both declare, and a
+    /// function only the pin declares is no disagreement (issue #1162).
+    #[test]
+    fn a_lower_tag_disagreeing_on_a_shared_function_is_named() {
+        let pin = scan(
+            "<?php\n/** @param resource $s */\nfunction a($s) {}\n/** @param resource $s */\nfunction b($s) {}\n\
+             /** @param resource $s */\nfunction only_new($s) {}\nfunction plain(int $x) {}\n",
+        );
+        assert_eq!(pin.functions.len(), 4);
+        let same = scan(
+            "<?php\n/** @param resource $s */\nfunction a($s) {}\n/** @param resource $s */\nfunction b($s) {}\n\
+             function plain(int $x) {}\n",
+        );
+        assert!(window_disagreements("old", &same, "pin", &pin).is_empty());
+        let moved = scan(
+            "<?php\n/** @param resource $s */\nfunction a($s) {}\n/** @param resource|null $s */\nfunction b($s = null) {}\n\
+             /** @param resource $s */\nfunction plain($s) {}\n",
+        );
+        let found = window_disagreements("old", &moved, "pin", &pin);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].starts_with("`b`: rows [] at old"), "{found:?}");
+        assert!(found[1].starts_with("`plain`: rows [(0, \"s\")] at old"), "{found:?}");
+        let more_declined = scan(
+            "<?php\n/**\n * @param resource $s\n * @param resource|null $c\n */\nfunction a($s, $c = null) {}\n\
+             /** @param resource $s */\nfunction b($s) {}\nfunction plain(int $x) {}\n",
+        );
+        assert!(window_disagreements("pin", &pin, "new", &more_declined).is_empty(), "a new declined position");
     }
 
     #[test]
