@@ -1,7 +1,14 @@
 # return_facts.toml — curated builtin return-fact REFINEMENTS (ADR-0056)
-# php-src commit: 6bc7c26cf67a9480b5ef9d6191aebe87fa931183 (Thu Jul 9 2026)
-# Stub types read at that pin; behavioral probes run vs PHP 8.5.8 (cli),
-# /opt/homebrew/bin/php. Source of record for `cargo xtask gen-catalog`, which
+# php-src tag: php-8.6.0 (48a5ee8a311db69103a6fa25b330e5ff3847af3d)
+# php-src commit: 8aaada3f9605d81a38b8240f93c7389dfbc77ef9
+# Window (issue #1162): every row's stub reading holds at each tag of the PHP version
+# window, checked by `window_stub_check.py` over php-8.4.26 (c31ae58e), php-8.5.11
+# (67877897) and php-8.6.0 (8aaada3f): "every row holds at every tag".
+# The rows were first read at commit 6bc7c26c and probed on PHP 8.5.8, and the
+# transcripts below are that run's, verbatim. Each row's probe calls are re-run on every
+# window minor by steins-catalog's `window_return_facts` test, which also holds the
+# reflected return type to the row's `return_type`; it passed on PHP 8.6.0, 8.5.10 and
+# 8.4.25. Source of record for `cargo xtask gen-catalog`, which
 # emits crates/steins-catalog/src/return_facts_generated.rs.
 #
 # ─────────────────────────── What a row IS ───────────────────────────
@@ -193,8 +200,10 @@ probe = "uniqid()=6a63673e90616; uniqid(\"\")=6a63673e9061a — always >=13 hex 
 #   dirname rt=string tentative=NULL
 #   get_debug_type rt=string tentative=NULL
 #   spl_object_hash rt=string tentative=NULL
-# None is deprecated at the pin (ReflectionFunction::isDeprecated() === false for
-# all three), so no row rests on a function scheduled for removal.
+# None was deprecated at 8.5.8 (ReflectionFunction::isDeprecated() === false for
+# all three). PHP 8.6 deprecates `spl_object_hash` ("consider using spl_object_id()
+# instead"): a deprecation is no removal, and the row's claim holds on every window
+# minor, so it stays; the day the function goes, the reflected envelope goes with it.
 #
 # spl_object_hash probe (verbatim, /opt/homebrew/bin/php 8.5.8):
 #   spl_object_hash(new Foo)       = 00000000000000010000000000000000  len=32
