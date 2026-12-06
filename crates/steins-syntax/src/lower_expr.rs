@@ -1587,6 +1587,10 @@ fn lower_cond_operand_other(other: &Expression<'_>) -> CondOperand {
             _ => Vec::new(),
         },
         reads: cond_reads(other),
+        prop: match other {
+            Expression::Access(Access::Property(pa)) => prop_fetch_of(pa.object, &pa.property),
+            _ => None,
+        },
     }
 }
 
