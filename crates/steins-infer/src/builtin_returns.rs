@@ -747,7 +747,7 @@ pub(crate) fn shape_builtin_return_fact(
         }
         [ArgValue::PropFetch { var, prop }, ..] => {
             let store = store?;
-            (store.prop_fact(var, prop)?, store.prop_stratum(var, prop))
+            (store.prop_fact(cx, var, prop)?, store.prop_stratum(var, prop))
         }
         [ArgValue::Array(items), ..] => {
             seeded = cx

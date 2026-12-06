@@ -5,18 +5,20 @@
 mod call;
 mod coalesce;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use steins_domain::Fact;
 use steins_syntax::{ArgValue, CallExpr};
 
+use crate::cx::Cx;
 use crate::fold::Folder;
 use crate::annotate::{FactKind, LineFact};
 use crate::builtin_returns::escape_mentioned_resources;
 use crate::heap_alias::escape_stored_objects;
 use crate::cond::{eval_ternary_fact_strat, total_op_fact};
 use crate::env::{
-    ContractArm, HeapSummary, Known, ReturnSummary, Store, Stratum, render_val, singleton_fact,
+    ContractArm, HeapObj, HeapSummary, Known, ReturnSummary, Store, Stratum, render_val,
+    singleton_fact,
 };
 use crate::heap::{build_closure_val, build_new_object};
 use crate::offsets::shape_read_at;
@@ -226,6 +228,29 @@ pub(crate) fn apply_assign(
     }
 }
 
+/// Whether `clone` of `obj` may run a `__clone` (issue #1159): one its class
+/// declares, inherits or imports from a trait, or one a descendant declares when
+/// the class is only a lower bound. An ancestor the project does not declare, or a
+/// trait composition that declines, may hold one.
+fn clone_hook_may_run(cx: &Cx, obj: &HeapObj) -> bool {
+    if !obj.class_exact {
+        return true;
+    }
+    let mut cur = obj.class.clone();
+    let mut seen: HashSet<String> = HashSet::new();
+    while seen.insert(cur.to_ascii_lowercase()) {
+        let Some((cfile, cd)) = cx.find_class(&cur) else { return true };
+        if !matches!(cx.held_method(cfile, cd, "__clone"), Ok(None)) {
+            return true;
+        }
+        match &cd.parent {
+            None => return false,
+            Some(pref) => cur = cx.units[cfile].tree.resolve_class_fqn(pref),
+        }
+    }
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 fn bind_value(
     w: &WalkCx,
@@ -356,6 +381,13 @@ fn bind_value(
             if let Some(src_obj) = store.heap.get(&src_id) {
                 let mut copy = src_obj.clone();
                 copy.escaped = false; // a fresh, local clone has not escaped
+                // A `__clone` runs on the copy before the assignment and may write any
+                // slot, a readonly one included (issue #1159): the copied facts hold
+                // only where no `__clone` can run.
+                if clone_hook_may_run(w.cx, &copy) {
+                    copy.props.clear();
+                    copy.targs.clear();
+                }
                 let id = w.fresh_id();
                 store.heap.insert(id, copy);
                 store.refs.insert(var.to_owned(), id);
@@ -365,7 +397,7 @@ fn bind_value(
         // carrying the prop's stratum (derivation clause — heap reads).
         ArgValue::PropFetch { var: recv, prop } if !w.scope.poisoned => {
             lhs.clear(env, store);
-            if let Some(fact) = store.prop_fact(recv, prop).cloned() {
+            if let Some(fact) = store.prop_fact(w.cx, recv, prop).cloned() {
                 let strat = store.prop_stratum(recv, prop);
                 env.insert(var.to_owned(), Known::value_strat(fact, line, None, strat));
             }

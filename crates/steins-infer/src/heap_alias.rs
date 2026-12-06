@@ -207,7 +207,7 @@ pub(crate) fn may_carry_unnamed_object(
         }
         // A property's value: known and object-free only through a recorded fact.
         ArgValue::PropFetch { var, prop } => {
-            !store.prop_fact(var, prop).is_some_and(|f| !matches!(f, Fact::Shape { .. }))
+            !store.slot_fact(var, prop).is_some_and(|f| !matches!(f, Fact::Shape { .. }))
         }
         // An element of an array whose whole value is known holds no object.
         ArgValue::OffsetRead { base, .. } => match base.as_ref() {

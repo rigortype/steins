@@ -735,6 +735,14 @@ pub(crate) struct Store {
     /// of that code dead. Dropped for a name by [`Self::release`], emptied by
     /// [`Self::clear`], and kept at a join only where every path holds the same fact.
     pub(crate) suspect: HashMap<String, Known>,
+    /// The class scope the walk that owns this store **reads** properties from
+    /// (issue #1159): `analyze_scope` sets it to the walk's enclosing class, `None`
+    /// at global scope and wherever the class scope is not known (a closure, a trait
+    /// method). [`Self::prop_fact`] answers a `private`/`protected` property only to
+    /// a reader that can see it, because PHP routes any other read through `__get` or
+    /// throws, and neither reads the slot the fact describes. A constant of the walk:
+    /// a join keeps the first side's.
+    pub(crate) reader: Option<String>,
 }
 
 /// A condition a variable holds the result of (see [`Store::guard_vars`]).
@@ -1050,9 +1058,25 @@ impl Store {
         self.refs.contains_key(var)
     }
 
-    /// A property fact of the object `var` refers to (stratum-agnostic — used by
-    /// contract-layer consumers, which accept `Asserted`).
-    pub(crate) fn prop_fact(&self, var: &str, prop: &str) -> Option<&Fact> {
+    /// What a read `$var->prop` in this store's walk yields: the fact of the slot,
+    /// when the read reaches the slot (stratum-agnostic — used by contract-layer
+    /// consumers, which accept `Asserted`).
+    ///
+    /// A `private` or `protected` property the walk's [`Self::reader`] cannot see is
+    /// never read from its slot (issue #1159): PHP calls `__get` when the class has
+    /// one and throws otherwise. So such a read answers `None` — the slot's fact is
+    /// still the slot's, and [`Self::slot_fact`] still hands it to the code that
+    /// writes or copies the object.
+    pub(crate) fn prop_fact(&self, cx: &Cx, var: &str, prop: &str) -> Option<&Fact> {
+        let obj = self.obj_of(var)?;
+        let fact = obj.props.get(prop).map(|p| &p.fact)?;
+        crate::inaccessible::prop_slot_readable(cx, &obj.class, prop, self.reader.as_deref())
+            .then_some(fact)
+    }
+
+    /// The fact the object `var` refers to holds in its `prop` slot, whoever reads it:
+    /// for the object's own bookkeeping, never for a read expression's value.
+    pub(crate) fn slot_fact(&self, var: &str, prop: &str) -> Option<&Fact> {
         self.obj_of(var)?.props.get(prop).map(|p| &p.fact)
     }
 
@@ -2038,6 +2062,11 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
         withheld: first.withheld && rest.iter().all(|s| s.withheld),
         paths_capped: join_paths_capped(first, rest),
         suspect: join_suspect(first, rest),
+        // The goto landing's cleared side is a `Store::default()` with no reader;
+        // any other side carries the walk's.
+        reader: std::iter::once(first)
+            .chain(rest.iter().copied())
+            .find_map(|s| s.reader.clone()),
     }
 }
 

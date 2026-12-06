@@ -210,3 +210,86 @@ fn a_guard_on_a_local_objects_property_holds_and_its_negation_still_reports() {
         ],
     );
 }
+
+// ---------------------------------------------------------------------------
+// The PR #1164 review: a slot fact the guard must not decide on. Each pair is a
+// `tp` (PHP raises at `needArray(42)`, past a guard that does not return) and an
+// `fp` (PHP takes the `$x = []` arm), run on `php -n` 8.6.0 first. The full
+// predicate is `prop_slot_reads.rs`; these are the guard positions of its two
+// families.
+// ---------------------------------------------------------------------------
+
+/// `needArray(42)` past a guard on `$read` that returns when it is `false`.
+fn guarded_literal(classes: &str, setup: &str, read: &str) -> String {
+    format!(
+        "<?php\n\ndeclare(strict_types=1);\n\nfunction needArray(array $a): void\n{{\n}}\n\n\
+         {classes}\nfunction w(): void\n{{\n{setup}    if ({read} === false) {{\n        \
+         return;\n    }}\n    needArray(42);\n}}\n"
+    )
+}
+
+/// `needArray($x)` where `$x` becomes an array only when `$read` is not `false`.
+fn guarded_arm(classes: &str, setup: &str, read: &str) -> String {
+    format!(
+        "<?php\n\ndeclare(strict_types=1);\n\nfunction needArray(array $a): void\n{{\n}}\n\n\
+         {classes}\nfunction w(): void\n{{\n{setup}    $x = 1;\n    if ({read} !== false) {{\n\
+         \x20       $x = [];\n    }}\n    needArray($x);\n}}\n"
+    )
+}
+
+fn messages(src: &str) -> Vec<String> {
+    let tree = SourceTree::parse(src);
+    check_with(&tree, &[], "t.php", &mut steins_infer::NoFold)
+        .into_iter()
+        .filter(|d| d.id == ID)
+        .map(|d| d.message)
+        .collect()
+}
+
+const CLONE_OWN: &str = "class P\n{\n    public $h = false;\n\n    public function __clone()\n    \
+    {\n        $this->h = 'x';\n    }\n}\n";
+const CLONE_INHERITED: &str = "class B\n{\n    public $h = false;\n\n    public function \
+    __clone()\n    {\n        $this->h = 'x';\n    }\n}\n\nfinal class P extends B\n{\n}\n";
+const CLONE_SETUP: &str = "    $p = new P;\n    $q = clone $p;\n";
+const GET_PRIVATE: &str = "class P\n{\n    private $h = false;\n\n    public function __get($n)\n    \
+    {\n        return 'x';\n    }\n}\n";
+const GET_PROTECTED: &str = "class P\n{\n    protected $h = false;\n\n    public function \
+    __get($n)\n    {\n        return 'x';\n    }\n}\n";
+const NEW_SETUP: &str = "    $p = new P;\n";
+
+#[test]
+fn a_clone_whose_own_clone_hook_rewrites_the_slot_keeps_the_guard_undecided() {
+    let tp = guarded_literal(CLONE_OWN, CLONE_SETUP, "$q->h");
+    assert_eq!(messages(&tp).len(), 1, "PHP raises past the guard:\n{tp}");
+    let fp = guarded_arm(CLONE_OWN, CLONE_SETUP, "$q->h");
+    assert!(messages(&fp).is_empty(), "PHP takes the array arm:\n{fp}");
+}
+
+#[test]
+fn a_clone_whose_inherited_clone_hook_rewrites_the_slot_keeps_the_guard_undecided() {
+    let tp = guarded_literal(CLONE_INHERITED, CLONE_SETUP, "$q->h");
+    assert_eq!(messages(&tp).len(), 1, "PHP raises past the guard:\n{tp}");
+    let fp = guarded_arm(CLONE_INHERITED, CLONE_SETUP, "$q->h");
+    assert!(messages(&fp).is_empty(), "PHP takes the array arm:\n{fp}");
+}
+
+#[test]
+fn a_clone_with_no_clone_hook_still_decides_the_guard() {
+    // PHP returns at the guard: the copy's `h` is the original's `false`.
+    let class = "final class P\n{\n    public $h = false;\n}\n";
+    assert!(messages(&guarded_literal(class, CLONE_SETUP, "$q->h")).is_empty());
+}
+
+#[test]
+fn a_private_property_read_from_outside_goes_through_get_and_keeps_the_guard_undecided() {
+    let tp = guarded_literal(GET_PRIVATE, NEW_SETUP, "$p->h");
+    assert_eq!(messages(&tp).len(), 1, "PHP raises past the guard:\n{tp}");
+    let fp = guarded_arm(GET_PRIVATE, NEW_SETUP, "$p->h");
+    assert!(messages(&fp).is_empty(), "PHP takes the array arm:\n{fp}");
+}
+
+#[test]
+fn a_protected_property_read_from_outside_goes_through_get_and_keeps_the_guard_undecided() {
+    let tp = guarded_literal(GET_PROTECTED, NEW_SETUP, "$p->h");
+    assert_eq!(messages(&tp).len(), 1, "PHP raises past the guard:\n{tp}");
+}

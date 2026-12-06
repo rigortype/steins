@@ -124,6 +124,61 @@ fn protected_invisible(cx: &Cx, declaring_fqn: &str, scope: Option<&str>) -> boo
     }
 }
 
+/// Whether a read `$o->prop` from the class scope `reader` (`None`: global scope, or
+/// a scope the walk does not know) reaches the **slot** of an object whose class is,
+/// or descends from, `class` — so the slot's heap fact is what the read yields
+/// (issue #1159).
+///
+/// The opposite of the [`PROPERTY_INACCESSIBLE_ID`] question, and so the opposite
+/// burden: that id fires only on a proven violation, while a heap read trusts the
+/// slot only on a proven visibility. A `private` or `protected` property the reader
+/// cannot see is read through `__get` when the class has one, and is an `Error`
+/// otherwise (`php -n` 8.6.0, the table in `tests/it/prop_slot_reads.rs`); the
+/// slot is read by neither.
+///
+/// ```text
+/// nearest non-static declaration      the slot is read when
+/// ----------------------------------- ------------------------------------------
+/// public                              always
+/// private, declared by D              reader is D
+/// protected, declared by D            reader is-a D, or D is-a reader (proven)
+/// a trait the class imports may       reader is-a that class (proven)
+/// declare it
+/// none in the project chain (dynamic  always — the pre-#1159 reading, kept: no
+/// or vendor-declared)                 declaration says otherwise
+/// ```
+pub(crate) fn prop_slot_readable(cx: &Cx, class: &str, prop: &str, reader: Option<&str>) -> bool {
+    let related = |decl: &str| {
+        reader.is_some_and(|r| {
+            r.eq_ignore_ascii_case(decl)
+                || matches!(cx.is_a(r, decl), IsA::Yes)
+                || matches!(cx.is_a(decl, r), IsA::Yes)
+        })
+    };
+    let mut cur = class.to_owned();
+    let mut seen: HashSet<String> = HashSet::new();
+    while seen.insert(cur.to_ascii_lowercase()) {
+        let Some((cfile, cd)) = cx.find_class(&cur) else { return true };
+        if let Some(p) = cd.properties.iter().find(|p| !p.is_static && p.name == prop) {
+            return match p.visibility {
+                Visibility::Public => true,
+                Visibility::Private => !private_invisible(&cd.fqn, reader),
+                Visibility::Protected => related(&cd.fqn),
+            };
+        }
+        if cx.trait_hides(cfile, cd, prop) {
+            return reader.is_some_and(|r| {
+                r.eq_ignore_ascii_case(&cd.fqn) || matches!(cx.is_a(r, &cd.fqn), IsA::Yes)
+            });
+        }
+        match &cd.parent {
+            None => return true,
+            Some(pref) => cur = cx.units[cfile].tree.resolve_class_fqn(pref),
+        }
+    }
+    true
+}
+
 /// The declared visibility of a member, read as "is it invisible at a site whose
 /// class scope is `scope`?" — the shared verdict of all three ids. Returns the PHP
 /// keyword for the message, or `None` when the member is visible (which includes
