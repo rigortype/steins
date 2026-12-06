@@ -37,6 +37,8 @@ mod compile_fatal_returns;
 mod cond;
 mod conjunct_writes;
 mod contract;
+#[cfg(test)]
+mod a11_verdict_table;
 mod cx;
 pub mod dam;
 mod declared_property;

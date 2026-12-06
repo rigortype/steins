@@ -252,10 +252,7 @@ fn subclass_hooks_property(cx: &Cx, class: &str) -> bool {
     let is = |sub: &str| cx.is_a(sub, class) == IsA::Yes;
     // A class that itself hooks a property counts unless the walk shows it is not the
     // bound: a hook it declares is user code whatever its unreadable parent is.
-    let may_be = |sub: &str| {
-        let walk = cx.supertype_walk(sub, class);
-        walk.verdict != IsA::No || (walk.catalog && cx.a11_demote_catalog())
-    };
+    let may_be = |sub: &str| may_stand_in(cx, sub, class);
     cx.index.magic_property_classes().iter().any(|sub| match cx.find_class(sub) {
         // A class the index holds under more than one declaration cannot be asked whether it
         // hooks anything: it counts only when shown to be the bound.
@@ -264,6 +261,13 @@ fn subclass_hooks_property(cx: &Cx, class: &str) -> bool {
             (!cd.is_interface && hooks(cd, None) && may_be(sub)) || (cd.uses_traits && is(sub))
         }
     }) || cx.index.anonymous_subclass_parents().iter().any(|parent| is(parent))
+}
+
+/// Whether `sub` may stand in for `class`: anything but a `No` as arm deletion reads it
+/// ([`Cx::deletion_is_a`]), so a `No` that rests on the engine catalog does not rule a
+/// stand-in out when the run is skewed against the catalog's pin (ADR-0049 A11).
+pub(crate) fn may_stand_in(cx: &Cx, sub: &str, class: &str) -> bool {
+    cx.deletion_is_a(sub, class) != IsA::No
 }
 
 /// Whether a class in the universe other than `class`'s own chain, but extending

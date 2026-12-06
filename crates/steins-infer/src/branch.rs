@@ -1230,7 +1230,7 @@ fn refine_match_arm_enum_case(
     let CondOperand::Var(name) = subject else { return };
     let [CondOperand::ClassConst(sc, case)] = conditions else { return };
     let Some(enum_fqn) = w.cx.resolve_enum_case(sc, case, w.enclosing_class) else { return };
-    let oracle = ProjectIsa { cx: w.cx, demote_catalog: w.cx.a11_demote_catalog() };
+    let oracle = ProjectIsa { cx: w.cx };
     subtract_contract_lane(
         store,
         name,
@@ -1322,7 +1322,7 @@ fn subtract_no_match_path(
     store: &mut Store,
 ) -> bool {
     let CondOperand::Var(name) = subject else { return false };
-    let oracle = ProjectIsa { cx: w.cx, demote_catalog: w.cx.a11_demote_catalog() };
+    let oracle = ProjectIsa { cx: w.cx };
     // The mark an earlier guard on this path already set is this construct's to
     // keep, never to earn: only what happens below is judged.
     let was_narrowed = store.contract_narrowed(name);

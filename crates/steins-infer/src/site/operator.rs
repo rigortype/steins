@@ -24,6 +24,8 @@
 //! use: [`drops`] answers whether the value a frame releases may run a destructor.
 
 mod chain;
+#[cfg(test)]
+pub(crate) use chain::may_stand_in;
 mod coerce;
 mod drops;
 pub(crate) use drops::declarers;
@@ -271,14 +273,12 @@ impl<'a> Operator<'a, '_> {
         if bounds.is_empty() { Subject::NoObject } else { Subject::Classes(bounds) }
     }
 
-    /// The trinary is-a verdict of `fqn` against `target`, with the engine
-    /// catalog's `No` demoted when the project's PHP minor differs from the
-    /// catalog's pin (ADR-0052 A11).
+    /// The trinary is-a verdict of `fqn` against `target` as arm deletion reads it
+    /// ([`Cx::deletion_is_a`]): a verdict that rests on the engine catalog is
+    /// `Unknown` when the run is skewed against the catalog's pin (ADR-0049 A11).
+    /// Both decisive verdicts rule something out here (a `No` that no method runs, a
+    /// `Yes` that an operand is taken as it is), and `Unknown` is a gap.
     fn is_a(&self, fqn: &str, target: &str) -> IsA {
-        let walk = self.cx.supertype_walk(fqn, target);
-        if walk.verdict == IsA::No && walk.catalog && self.cx.a11_demote_catalog() {
-            return IsA::Unknown;
-        }
-        walk.verdict
+        self.cx.deletion_is_a(fqn, target)
     }
 }

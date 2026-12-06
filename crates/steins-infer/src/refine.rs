@@ -898,7 +898,7 @@ pub(crate) fn apply_class_narrowing(
     then: bool,
     store: &mut Store,
 ) {
-    let oracle = ProjectIsa { cx: w.cx, demote_catalog: w.cx.a11_demote_catalog() };
+    let oracle = ProjectIsa { cx: w.cx };
 
     let mut ins = Vec::new();
     collect_instanceof(cond, then, &mut ins);
@@ -1488,7 +1488,7 @@ mod n4_carrier_tests {
         ContractArm::new(ty, stratum)
     }
     fn oracle<'c, 'a>(cx: &'c Cx<'a>) -> ProjectIsa<'c, 'a> {
-        ProjectIsa { cx, demote_catalog: cx.a11_demote_catalog() }
+        ProjectIsa { cx }
     }
 
     /// The identity class resolver for the global-namespace seeding tests: the
