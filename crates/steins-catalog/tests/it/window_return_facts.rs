@@ -16,7 +16,10 @@ use super::window_engine::{Engine, php, rows};
 /// Each row's probe calls, from its transcript in `return_facts.toml`: the PHP
 /// expression, and the `var_export` of its value where the transcript records one that
 /// does not vary by run.
-const PROBES: &[(&str, &[(&str, Option<&str>)])] = &[
+/// One probe call: the PHP expression, and the recorded `var_export` of its value.
+type Call = (&'static str, Option<&'static str>);
+
+const PROBES: &[(&str, &[Call])] = &[
     ("count", &[
         ("count([])", Some("0")),
         ("count([1, 2, 3])", Some("3")),
