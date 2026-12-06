@@ -37,6 +37,36 @@
 /// are stable within a minor line.
 pub const PINNED_PHP: (u16, u16) = (8, 6);
 
+/// The oldest PHP minor the catalog is held against: the bottom of the **verified
+/// window** `[WINDOW_FLOOR_PHP, PINNED_PHP]` (issue #1160).
+///
+/// The hierarchy is mined at one release tag per window minor and merged: a row the
+/// older tags lack carries `since` ([`builtin_class_since`]), and the merge refuses a row
+/// whose edges differ between two tags. The curated resource and return-fact rows are
+/// checked at every window tag's stubs when they are mined, and CI's matrix runs the
+/// engine-held tests (`window_edges`, `window_resource_rows`, `window_return_facts`) on
+/// every window minor. Below this minor the tables are measurably wrong: PHP 8.3 lacks
+/// `SplObjectStorage`'s `SeekableIterator` edge, and its `libxml_set_streams_context`
+/// accepts a closed handle.
+pub const WINDOW_FLOOR_PHP: (u16, u16) = (8, 4);
+
+/// Whether a PHP version range lies inside the verified window
+/// `[WINDOW_FLOOR_PHP, PINNED_PHP]`.
+///
+/// `floor` is the lowest minor the analysis is about (a declared target's floor, or a
+/// runtime's minor); `ceiling` its highest, `None` when open. A ceiling above the pin is
+/// clamped to it (issue #1160, decision D1): no table exists for a PHP newer than the
+/// newest tag read, so `^8.5` is read as 8.5 to 8.6. What decides is then the floor,
+/// which has to be a window minor. A single runtime minor `m` is the range `(m, Some(m))`.
+///
+/// The one place the window's ends are compared; nothing calls it yet (slice 3 of #1160
+/// moves the pin-gated lanes onto it).
+#[must_use]
+pub fn in_verified_window(floor: (u16, u16), ceiling: Option<(u16, u16)>) -> bool {
+    let ceiling = ceiling.map_or(PINNED_PHP, |c| c.min(PINNED_PHP));
+    WINDOW_FLOOR_PHP <= floor && floor <= ceiling
+}
+
 /// Builtin class-hierarchy table, from `docs/research/phpsrc-mining/hierarchy.toml`
 /// via `cargo xtask gen-catalog`. Consulted only by [`builtin_class_supers`].
 mod hierarchy_generated;
@@ -50,6 +80,11 @@ mod display_names_generated;
 /// only by [`builtin_class_alias`], and through it by [`builtin_class_supers`]
 /// and [`builtin_class_display`].
 mod class_aliases_generated;
+
+/// Builtin class **`since`** table, from the same mining data merged across the window's
+/// tags — lowercased name → the first window minor whose stubs declare it. Consulted only
+/// by [`builtin_class_since`].
+mod class_since_generated;
 
 /// Builtin return-fact refinement table (ADR-0056), from
 /// `docs/research/phpsrc-mining/return_facts.toml`. Consulted only by
@@ -208,6 +243,7 @@ pub use builtins::{
     ResourceReturn,
     builtin_class_alias,
     builtin_class_display,
+    builtin_class_since,
     builtin_class_supers,
     builtin_throws,
     declared_method_return,
