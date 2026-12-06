@@ -14,7 +14,7 @@
 //! only from here.
 
 use crate::{
-    class_aliases_generated, declared_method_returns_generated, declared_returns_generated, display_names_generated,
+    class_aliases_generated, class_since_generated, declared_method_returns_generated, declared_returns_generated, display_names_generated,
     hierarchy_generated, migrated_resource_classes_generated, param_facts_generated,
     resource_params_generated, resource_returns_generated, return_facts_generated,
 };
@@ -24,8 +24,8 @@ use crate::{
 /// root returns empty), `None` for an *unknown* external (→ `Unknown`, never
 /// `No`; FP-safe).
 ///
-/// The **single source of truth** for the builtin hierarchy: 330 production
-/// classes + interfaces mined from the php-src stubs at tag `php-8.5.11`,
+/// The **single source of truth** for the builtin hierarchy: the production
+/// classes + interfaces mined from the php-src stubs at the pinned tag,
 /// generated into `hierarchy_generated::HIERARCHY`. Subsumes the
 /// SPL/engine `Throwable` tree, which the throw lane walks (ADR-0040), and the
 /// enum interface roots.
@@ -62,6 +62,24 @@ pub fn builtin_class_alias(name: &str) -> Option<&'static str> {
         .binary_search_by(|(n, _)| (*n).cmp(key.as_str()))
         .ok()
         .map(|i| class_aliases_generated::CLASS_ALIASES[i].1)
+}
+
+/// The first minor of the verified window (`WINDOW_FLOOR_PHP` to `PINNED_PHP`) whose
+/// php-src stubs declare a builtin class, interface or enum, or `None` when every window
+/// minor declares it, and when the name is no builtin at all.
+///
+/// `Some((8, 6))` for `Io\IoException`: an 8.5 engine has no such class, so a project
+/// may declare its own of that name, and a verdict that walked the catalog's row is a
+/// claim about 8.6 only (issue #1160). Mined per window tag and merged by
+/// `merge_hierarchy.py`. Matching is case-insensitive, backslash stripped, and a second
+/// name answers as its class does ([`builtin_class_alias`]).
+#[must_use]
+pub fn builtin_class_since(name: &str) -> Option<(u16, u16)> {
+    let key = canonical_key(name);
+    class_since_generated::CLASS_SINCE
+        .binary_search_by(|(n, _)| (*n).cmp(key.as_str()))
+        .ok()
+        .map(|i| class_since_generated::CLASS_SINCE[i].1)
 }
 
 /// The lowercase table key `name` is answered under: the declared class's when `name`
@@ -1520,6 +1538,45 @@ mod tests {
         assert_eq!(s("\\backedenum"), Some(vec!["UnitEnum"]));
         assert_eq!(s("MyCustomThing"), None);
         assert_eq!(s("App\\Suit"), None);
+    }
+
+    /// `since` is presence across the window's tags (issue #1162): a class 8.6 added,
+    /// one 8.5 added, an enum 8.5 added, and classes every window minor declares.
+    #[test]
+    fn builtin_class_since_names_the_first_window_minor_that_declares_a_class() {
+        use super::builtin_class_since as since;
+        assert_eq!(since("Io\\IoException"), Some((8, 6)));
+        assert_eq!(since("\\io\\poll\\pollexception"), Some((8, 6)));
+        assert_eq!(since("NoDiscard"), Some((8, 5)));
+        assert_eq!(since("Uri\\UriComparisonMode"), Some((8, 5)));
+        assert_eq!(since("Exception"), None);
+        assert_eq!(since("Dom\\HTMLDocument"), None, "8.4 added it, the window's floor");
+        assert_eq!(since("Dom\\DOMException"), None, "a second name answers as its class");
+        assert_eq!(since("MyCustomThing"), None);
+        let rows = super::class_since_generated::CLASS_SINCE;
+        assert!(rows.windows(2).all(|w| w[0].0 < w[1].0), "CLASS_SINCE must be strictly sorted");
+        for &(key, minor) in rows {
+            assert!(super::builtin_class_display(key).is_some(), "`{key}` is no hierarchy row");
+            assert!(crate::WINDOW_FLOOR_PHP < minor && minor <= crate::PINNED_PHP, "`{key}`: {minor:?}");
+        }
+    }
+
+    /// The window's one range test (issue #1160): the floor must be a window minor, a
+    /// ceiling above the pin is clamped to it (D1), and a runtime is a one-minor range.
+    #[test]
+    fn a_range_is_inside_the_window_when_its_floor_is_a_window_minor() {
+        use crate::in_verified_window as w;
+        assert!(w((8, 4), Some((8, 4))));
+        assert!(w((8, 5), Some((8, 5))));
+        assert!(w((8, 6), Some((8, 6))));
+        assert!(w((8, 5), Some((8, u16::MAX))), "`^8.5` reads as 8.5 to 8.6");
+        assert!(w((8, 4), None), "`>=8.4` reads as 8.4 to 8.6");
+        assert!(w((8, 4), Some((8, 5))));
+        assert!(!w((8, 3), Some((8, 3))), "below the floor");
+        assert!(!w((8, 1), Some((8, u16::MAX))), "`^8.1` stays skewed until a lower floor (D3)");
+        assert!(!w((8, 7), Some((8, 7))), "above the pin: no table read it");
+        assert!(!w((8, 7), None));
+        assert!(!w((9, 0), Some((9, 0))));
     }
 
     #[test]
