@@ -6,6 +6,12 @@
 //! it. CI runs the test job on each window minor, so these oracles are that claim held
 //! by the engines themselves. Off CI a missing `php` is a loud skip; under `CI` it fails,
 //! as the locale oracles do, because a green run that asked no engine means nothing.
+//!
+//! Two more ways a green run could mean nothing are closed here. CI names the matrix
+//! minor in `STEINS_WINDOW_MINOR` and the engine has to be that minor, so a drifted
+//! setup-php does not hold the catalog to the wrong PHP. And each oracle prints what it
+//! checked to the job log ([`report`]) and asserts a floor ([`floor`]), so a runner
+//! with few extensions cannot pass by checking few rows.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -40,6 +46,7 @@ impl Engine {
         let version = lines.next().expect("PHP_VERSION").to_owned();
         let mut parts = version.split('.').map(|p| p.parse::<u16>().unwrap_or(0));
         let minor = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+        expect_matrix_minor(minor, &version);
         let mut list = || -> Vec<String> {
             lines.next().unwrap_or("").split(',').map(str::to_ascii_lowercase).collect()
         };
@@ -66,13 +73,55 @@ impl Engine {
     }
 }
 
+/// The engine has to be the minor the CI matrix asked for (`STEINS_WINDOW_MINOR`, set by
+/// `.github/workflows/ci.yml`'s test step). Under `CI` the variable is required; off CI
+/// it is checked when set and otherwise noted.
+fn expect_matrix_minor(minor: (u16, u16), version: &str) {
+    match std::env::var("STEINS_WINDOW_MINOR") {
+        Ok(asked) => assert_eq!(
+            asked,
+            format!("{}.{}", minor.0, minor.1),
+            "STEINS_WINDOW_MINOR asks for PHP {asked}, and the `php` on PATH is {version}"
+        ),
+        Err(_) => {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "under CI the window oracles need STEINS_WINDOW_MINOR, the matrix minor the engine must be"
+            );
+            report(&format!("NOTE: STEINS_WINDOW_MINOR is unset; the engine on PATH is PHP {version}"));
+        }
+    }
+}
+
+/// One line to the job log, past the test harness's capture: a passing oracle's counts
+/// are the evidence of what it checked, and `eprintln!` would swallow them.
+pub(super) fn report(line: &str) {
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
+}
+
+/// Assert that an oracle checked at least `floors`' entry for this engine's minor (the
+/// lowest entry for a minor the table does not name). The floors are what any build of
+/// that minor checks, so falling under one is a runner that asked too little.
+pub(super) fn floor(engine: &Engine, what: &str, checked: usize, floors: &[((u16, u16), usize)]) {
+    let min = floors
+        .iter()
+        .find(|(m, _)| *m == engine.minor)
+        .or_else(|| floors.iter().min_by_key(|(_, n)| *n))
+        .map_or(0, |(_, n)| *n);
+    assert!(
+        checked >= min,
+        "PHP {} checked only {checked} {what}, under the floor of {min}: does this runner lack extensions?",
+        engine.version
+    );
+}
+
 /// Whether the oracle cannot run: a loud skip off CI, a failure on CI.
 pub(super) fn unavailable(reason: &str) {
     assert!(
         std::env::var_os("CI").is_none(),
         "the window oracle cannot run on CI: {reason}; the test job installs php for every window minor"
     );
-    eprintln!("SKIP: {reason}; window oracle not run");
+    report(&format!("SKIP: {reason}; window oracle not run"));
 }
 
 /// Run `php -d display_errors=stderr -r <script>` with `stdin`, and return its stdout.

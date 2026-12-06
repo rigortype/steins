@@ -11,7 +11,11 @@
 
 use std::collections::BTreeSet;
 
-use super::window_engine::{Engine, php, rows};
+use super::window_engine::{Engine, floor, php, report, rows};
+
+/// The fewest probe calls any build of a window minor answers: every row's but
+/// `mb_strlen`'s two, which need mbstring.
+const FLOORS: &[((u16, u16), usize)] = &[((8, 4), 35), ((8, 5), 35), ((8, 6), 35)];
 
 /// Each row's probe calls, from its transcript in `return_facts.toml`: the PHP
 /// expression, and the `var_export` of its value where the transcript records one that
@@ -127,13 +131,13 @@ fn every_return_fact_holds_on_this_engine() {
             failures.push(format!("`{name}`: `{expr}` = {value}, the transcript records {recorded}"));
         }
     }
-    eprintln!(
+    report(&format!(
         "window_return_facts: PHP {}: {} rows, {} calls, {skipped} skipped (no such function), {} failures",
         engine.version,
         rows.len(),
         calls.len(),
         failures.len()
-    );
-    assert!(skipped < calls.len(), "no return-fact function exists on this engine");
+    ));
+    floor(&engine, "return-fact calls", calls.len() - skipped, FLOORS);
     assert!(failures.is_empty(), "the return facts are not PHP {}'s: {failures:#?}", engine.version);
 }

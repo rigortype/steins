@@ -21,7 +21,13 @@
 
 use std::collections::BTreeSet;
 
-use super::window_engine::{Engine, php, rows};
+use super::window_engine::{Engine, floor, php, report, rows};
+
+/// The fewest rows any build of a window minor declares: those of the extensions PHP
+/// always compiles in (Zend, standard, SPL, Reflection, date, pcre, random, hash, json),
+/// with no preprocessor guard and a `since` at or below the minor. A runner under it is
+/// checking a thin build, not the catalog.
+const FLOORS: &[((u16, u16), usize)] = &[((8, 4), 154), ((8, 5), 156), ((8, 6), 176)];
 
 /// Rows declared in a stub that says it is no class (`PDO_PGSql_Ext`, `PDO_SQLite_Ext`).
 const STUB_ONLY: &[&str] = &["pdo_pgsql_ext", "pdo_sqlite_ext"];
@@ -94,13 +100,14 @@ fn the_catalog_edges_and_since_hold_on_this_engine() {
             differences.push(format!("`{name}`: the catalog adds {extra:?} and lacks {missing:?}"));
         }
     }
-    eprintln!(
+    report(&format!(
         "window_edges: PHP {} ({}in the window): {present} of {} rows declared, {} differences",
         engine.version,
         if engine.in_window() { "" } else { "NOT " },
         rows.len(),
         differences.len()
-    );
+    ));
+    floor(&engine, "hierarchy rows", present, FLOORS);
     assert!(
         differences.is_empty(),
         "the catalog's hierarchy is not PHP {}'s: {differences:#?}",
