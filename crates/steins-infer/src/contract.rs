@@ -1562,18 +1562,24 @@ impl<'a> Cx<'a> {
     /// types, so it cannot change the is-a relation — [`Self::ancestors_of`]
     /// ignores trait use.
     pub(crate) fn is_a(&self, sub_fqn: &str, super_fqn: &str) -> IsA {
-        self.is_a_tracked(sub_fqn, super_fqn).0
+        self.supertype_walk(sub_fqn, super_fqn).verdict
     }
 
-    /// [`Self::is_a`], additionally reporting whether the verdict was **catalog-
-    /// backed** — any ancestor edge resolved through the builtin catalog
-    /// ([`steins_catalog::builtin_class_supers`]) rather than in-project source.
-    /// ADR-0052 A11 reads this: a catalog-backed verdict used for arm deletion is
-    /// demoted to `Unknown` on a PHP-minor skew. A purely in-project verdict is
-    /// never catalog-backed, so a project's own `A|B` union narrows unaffected.
-    fn is_a_tracked(&self, sub_fqn: &str, super_fqn: &str) -> (IsA, bool) {
-        let walk = self.supertype_walk(sub_fqn, super_fqn);
-        (walk.verdict, walk.catalog)
+    /// [`Self::is_a`] as **arm deletion** may read it: [`Self::deletion_verdict`] of the
+    /// walk. Every consumer that deletes an arm, closes a descendant set or rules a
+    /// stand-in class out on an is-a verdict asks this, never [`Self::is_a`].
+    pub(crate) fn deletion_is_a(&self, sub_fqn: &str, super_fqn: &str) -> IsA {
+        self.deletion_verdict(self.supertype_walk(sub_fqn, super_fqn))
+    }
+
+    /// A walk's verdict as arm deletion may read it (ADR-0049 A11, amended 2026-12-06):
+    /// `Unknown` when the walk expanded a builtin catalog row
+    /// ([`SupertypeWalk::catalog`]) and the run is skewed against the catalog's pin
+    /// ([`Self::a11_demote_catalog`]), the walk's own verdict otherwise. A skew demotes the
+    /// verdict that rests on the catalog, `Yes` and `No` alike; a walk over project source
+    /// alone keeps its verdict on every minor.
+    pub(crate) fn deletion_verdict(&self, walk: SupertypeWalk) -> IsA {
+        if walk.catalog && self.a11_demote_catalog() { IsA::Unknown } else { walk.verdict }
     }
 
     /// One walk of `sub_fqn`'s supertype closure toward `super_fqn`: the parent
@@ -1743,26 +1749,22 @@ pub(crate) enum IsA {
 
 /// The **project** is-a oracle for contract-arm subtraction (ADR-0052 N4): the
 /// steins-infer implementor of steins-contract's [`normalize::IsaOracle`] seam.
-/// Wraps the real trinary hierarchy ([`Cx::is_a_tracked`]) and applies the A11
-/// version-skew demotion, keeping steins-contract free of any steins-infer/
-/// catalog dependency.
+/// Reads the real trinary hierarchy as arm deletion may ([`Cx::deletion_is_a`], so
+/// the A11 version-skew demotion applies), keeping steins-contract free of any
+/// steins-infer/catalog dependency.
 pub(crate) struct ProjectIsa<'c, 'a> {
     pub(crate) cx: &'c Cx<'a>,
-    /// Whether a catalog-backed verdict must demote to `Unknown` (A11 skew).
-    pub(crate) demote_catalog: bool,
 }
 
 impl normalize::IsaOracle for ProjectIsa<'_, '_> {
     fn is_a(&self, sub: &str, sup: &str) -> Certainty {
-        let (verdict, catalog) = self.cx.is_a_tracked(sub, sup);
-        let c = match verdict {
+        // A11: a decisive but catalog-backed verdict is `Unknown` on a minor skew, so the
+        // arm is kept in both polarities (FP-safe).
+        match self.cx.deletion_is_a(sub, sup) {
             IsA::Yes => Certainty::Yes,
             IsA::No => Certainty::No,
             IsA::Unknown => Certainty::Maybe,
-        };
-        // A11: a decisive but catalog-backed verdict falls to `Unknown` on a minor
-        // skew — the arm is kept in both polarities (FP-safe).
-        if self.demote_catalog && catalog && c != Certainty::Maybe { Certainty::Maybe } else { c }
+        }
     }
 
     fn is_final(&self, fqn: &str) -> bool {

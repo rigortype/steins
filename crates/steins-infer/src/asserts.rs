@@ -494,7 +494,7 @@ fn apply_assert_to_var(
             && b != Base::Float
             && store.contract.contains_key(var)
         {
-            let oracle = ProjectIsa { cx, demote_catalog: cx.a11_demote_catalog() };
+            let oracle = ProjectIsa { cx };
             // A docblock claim, so the arm it deletes is recorded as asserted-deleted
             // (issue #1107), as for a class spec.
             subtract_contract_lane_at(
@@ -562,7 +562,7 @@ fn assert_class_to_lane(
     }
     let (file, offset) = decl_at;
     let fqn = cx.resolve_pclass(file, offset, name).trim_start_matches('\\').to_ascii_lowercase();
-    let oracle = ProjectIsa { cx, demote_catalog: cx.a11_demote_catalog() };
+    let oracle = ProjectIsa { cx };
     // A docblock claim, so the guard it records is `Asserted`: a candidate only it
     // excludes leaves a finding resting on the assert (issue #1095).
     subtract_contract_lane_at(

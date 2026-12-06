@@ -80,7 +80,7 @@ pub(crate) struct Cx<'a> {
     /// [`effective_php_view`]: crate::fold_args::effective_php_view
     pub(crate) php_minor: Option<(u16, u16)>,
     /// Whether a catalog-backed is-a verdict used for **arm deletion** must be
-    /// demoted to `Unknown` (ADR-0052 A11): some version the analysis is about
+    /// demoted to `Unknown` (ADR-0049 A11): some version the analysis is about
     /// — any minor of the declared target range, else the runtime minor — is
     /// not the catalog pin. Computed once per run by [`effective_php_view`].
     ///
@@ -201,9 +201,10 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether a **catalog-backed** is-a verdict used for arm deletion must be
-    /// demoted to `Unknown` (ADR-0052 A11): the project PHP minor is known and
+    /// demoted to `Unknown` (ADR-0049 A11): the project PHP minor is known and
     /// differs from the catalog pin. When the minor is unknown or matches, catalog
-    /// verdicts stand.
+    /// verdicts stand. The run-wide input of [`Cx::deletion_verdict`], which every
+    /// deleting consumer reads instead.
     pub(crate) fn a11_demote_catalog(&self) -> bool {
         self.catalog_skew
     }

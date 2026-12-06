@@ -5,6 +5,8 @@
 use steins_contract::{ContractTy, normalize};
 use steins_syntax::{CallExpr, Callee, ClassDecl, Receiver};
 
+use std::cell::Cell;
+
 use crate::contract::{IsA, ProjectIsa};
 use crate::cx::Cx;
 use crate::early_binding::redammed;
@@ -33,8 +35,8 @@ use crate::absence::{ChainWalk, magic_obstacles_in_reach, walk_method_chain};
 // Disjointness from S2 is over sites (S2 owns `class_exact`, S6 requires
 // NOT-exact), so the two never double-report. The Asserted half accepts
 // Asserted premises (ADR-0052 §5, e.g. a `@param` refinement); both halves
-// respect `absence_family_available` and the A11 version-skew demotion of
-// descendant closure.
+// respect `absence_family_available` and the A11 version-skew demotion of the
+// is-a verdicts they delete on ([`GuardReader`]).
 // ---------------------------------------------------------------------------
 
 /// The `(receiver-var, method)` an S6 claim can rest on, or `None` when out
@@ -67,8 +69,8 @@ pub(crate) enum DescendantClosure<'a> {
     Enumerated(Vec<(usize, &'a ClassDecl)>),
     /// Tainted — Unknown ⇒ silence: an anonymous class could extend the
     /// member (invisible to the index), a candidate's is-a is Unknown
-    /// (incomplete hierarchy), the member is Ambiguous/absent, or a
-    /// catalog-backed verdict is demoted under a PHP-minor skew (A11).
+    /// (incomplete hierarchy, or a walk that read the catalog on a PHP-minor
+    /// skew, A11), or the member is Ambiguous/absent.
     Obstacle,
 }
 
@@ -77,8 +79,15 @@ pub(crate) enum DescendantClosure<'a> {
 /// the deduped index, so an Ambiguous declaration still counts (A4). A
 /// direct edge to the *same index site* as `target` counts as `Yes`, folding
 /// literal `class_alias` edges into parent matching. Deeper hops defer to
-/// the trinary [`Cx::is_a`] oracle, whose `Unknown` taints the enumeration.
-fn decl_is_a(cx: &Cx, file: usize, cd: &ClassDecl, target: &str) -> IsA {
+/// `is_a`, the trinary oracle as arm deletion reads it ([`Cx::deletion_is_a`],
+/// or a [`GuardReader`]), whose `Unknown` taints the enumeration.
+fn decl_is_a(
+    cx: &Cx,
+    file: usize,
+    cd: &ClassDecl,
+    target: &str,
+    is_a: &dyn Fn(&str, &str) -> IsA,
+) -> IsA {
     let tree = &cx.units[file].tree;
     let arm_site = match cx.index.resolve_class(target) {
         Res::Unique(s) => Some(s),
@@ -109,7 +118,7 @@ fn decl_is_a(cx: &Cx, file: usize, cd: &ClassDecl, target: &str) -> IsA {
         {
             return IsA::Yes;
         }
-        match cx.is_a(en, target) {
+        match is_a(en, target) {
             IsA::Yes => return IsA::Yes,
             IsA::Unknown => any_unknown = true,
             IsA::No => {}
@@ -131,11 +140,6 @@ pub(crate) fn descendant_closure<'a>(cx: &Cx<'a>, arm_fqn: &str) -> DescendantCl
     if arm_cd.is_final || arm_cd.is_enum {
         return DescendantClosure::Immune;
     }
-    // A11: a PHP-minor skew can fake a catalog-backed is-a edge, so descendant
-    // closure demotes to Unknown (blanket v1) — silence, never wrong narrowing.
-    if cx.a11_demote_catalog() {
-        return DescendantClosure::Obstacle;
-    }
     // A4: an anon class is invisible to the index, so any one whose
     // extends/implements edge could reach the member taints closure.
     for unit in cx.units {
@@ -148,7 +152,7 @@ pub(crate) fn descendant_closure<'a>(cx: &Cx<'a>, arm_fqn: &str) -> DescendantCl
                     return DescendantClosure::Obstacle;
                 }
                 // is-a-or-Unknown ⇒ a possible invisible descendant.
-                match cx.is_a(en, arm_fqn) {
+                match cx.deletion_is_a(en, arm_fqn) {
                     IsA::Yes | IsA::Unknown => return DescendantClosure::Obstacle,
                     IsA::No => {}
                 }
@@ -163,7 +167,7 @@ pub(crate) fn descendant_closure<'a>(cx: &Cx<'a>, arm_fqn: &str) -> DescendantCl
             if cd.fqn.eq_ignore_ascii_case(arm_fqn) {
                 continue; // the member itself (Unique — resolved above).
             }
-            match decl_is_a(cx, fi, cd, arm_fqn) {
+            match decl_is_a(cx, fi, cd, arm_fqn, &|sub, sup| cx.deletion_is_a(sub, sup)) {
                 IsA::Yes => descendants.push((fi, cd)),
                 IsA::Unknown => return DescendantClosure::Obstacle,
                 IsA::No => {}
@@ -344,7 +348,7 @@ pub(crate) fn declared_receiver_conjuncts<'s>(
     cx: &Cx,
     arms: &'s [ContractArm],
 ) -> Option<Vec<LaneArm<'s>>> {
-    let oracle = ProjectIsa { cx, demote_catalog: cx.a11_demote_catalog() };
+    let oracle = ProjectIsa { cx };
     let lane = arms.iter().map(|a| lane_arm(cx, &oracle, a)).collect::<Option<Vec<_>>>()?;
     (!lane.is_empty()).then_some(lane)
 }
@@ -428,15 +432,16 @@ fn conjunct_display(cx: &Cx, fqn: &str) -> String {
 
 /// Whether declaration `cd` (in `file`) is-a `target`, itself included: the name, its
 /// identity (a literal `class_alias`), the implicit `Stringable` a `__toString` gives,
-/// then its own edges ([`decl_is_a`]).
-fn candidate_is_a(cx: &Cx, file: usize, cd: &ClassDecl, target: &str) -> IsA {
+/// then its own edges ([`decl_is_a`]), each walk read through `read`.
+fn candidate_is_a(read: &GuardReader, file: usize, cd: &ClassDecl, target: &str) -> IsA {
+    let cx = read.cx;
     let target = target.trim_start_matches('\\');
     if cd.fqn.eq_ignore_ascii_case(target)
         || cx.class_identity(&cd.fqn).eq_ignore_ascii_case(&cx.class_identity(target))
     {
         return IsA::Yes;
     }
-    match decl_is_a(cx, file, cd, target) {
+    match decl_is_a(cx, file, cd, target, &|sub, sup| read.is_a(sub, sup)) {
         IsA::No if cx.class_identity(target) == "stringable" => {
             match cx.held_method(file, cd, "__toString") {
                 Ok(Some(_)) => IsA::Yes,
@@ -520,34 +525,76 @@ fn deleted_may_hold(cx: &Cx, ty: &ContractTy, ladder: &mut dyn MemberLadder) -> 
     }
 }
 
+/// The is-a reader of the guarded-arm reading (issue #1095): each verdict as arm deletion
+/// reads it ([`Cx::deletion_verdict`]), remembering whether A11 demoted one. The reading
+/// admits a candidate on an `Unknown`, so a demoted `No` admits a candidate the catalog
+/// rules out at the pin and can turn a dead arm live: a reading that met a demoted verdict
+/// proves nothing ([`judge_guarded_arm`]). A walk the demotion leaves alone (project
+/// source only, or `Unknown` already) is read as it is.
+pub(crate) struct GuardReader<'c, 'a> {
+    pub(crate) cx: &'c Cx<'a>,
+    demoted: Cell<bool>,
+}
+
+impl<'c, 'a> GuardReader<'c, 'a> {
+    pub(crate) fn new(cx: &'c Cx<'a>) -> Self {
+        Self { cx, demoted: Cell::new(false) }
+    }
+
+    /// `sub` is-a `sup` as arm deletion reads it, noting a demotion.
+    pub(crate) fn is_a(&self, sub: &str, sup: &str) -> IsA {
+        let walk = self.cx.supertype_walk(sub, sup);
+        let verdict = self.cx.deletion_verdict(walk);
+        if verdict != walk.verdict {
+            self.demoted.set(true);
+        }
+        verdict
+    }
+
+    /// Whether a verdict read so far was demoted (A11).
+    pub(crate) fn demoted(&self) -> bool {
+        self.demoted.get()
+    }
+}
+
 /// [`judge_arm`] for the guards alone: the exclusion and the ladder, before the record.
+/// A reading that met a verdict A11 demoted is `Unknown` ([`GuardReader`]).
 fn judge_guarded_arm(cx: &Cx, arm: &LaneArm, ladder: &mut dyn MemberLadder) -> ArmJudgement {
+    let read = GuardReader::new(cx);
+    let judged = read_guarded_arm(&read, arm, ladder);
+    if read.demoted() {
+        return ArmJudgement {
+            fate: ArmFate::Live(Held::Unknown),
+            display: judged.display,
+            rests_on_assert: false,
+        };
+    }
+    judged
+}
+
+/// [`judge_guarded_arm`] with its is-a walks read through `read`.
+fn read_guarded_arm(
+    read: &GuardReader,
+    arm: &LaneArm,
+    ladder: &mut dyn MemberLadder,
+) -> ArmJudgement {
+    let cx = read.cx;
     let display: Vec<String> = arm.conjuncts.iter().map(|c| conjunct_display(cx, c)).collect();
     let judged = |fate: ArmFate, rests_on_assert: bool| ArmJudgement {
         fate,
         display: display.join("&"),
         rests_on_assert,
     };
-    let declared_by = excluded_by(arm.guards, |g| {
-        let mut any_unknown = false;
-        for c in &arm.conjuncts {
-            match cx.is_a(c, g) {
-                IsA::Yes => return IsA::Yes,
-                IsA::Unknown => any_unknown = true,
-                IsA::No => {}
-            }
-        }
-        if any_unknown { IsA::Unknown } else { IsA::No }
-    });
+    let declared_by = excluded_by(arm.guards, |g| conjuncts_is_a(read, &arm.conjuncts, g));
     let Some(anchor_excluded_by) = declared_by else {
-        return judged(ArmFate::Live(unguarded_verdict(cx, arm, ladder)), false);
+        return judged(ArmFate::Live(unguarded_verdict(read, arm, ladder)), false);
     };
-    // A11: a PHP-minor skew can fake a catalog-backed is-a edge, so an exclusion
-    // proves nothing.
-    if cx.a11_demote_catalog() || !cx.dam.is_clear() {
+    // A minted class could be the guard class, so an exclusion proves nothing while the
+    // dam stands. A11's skew is judged per verdict, by `read`.
+    if !cx.dam.is_clear() {
         return judged(ArmFate::Live(Held::Unknown), false);
     }
-    let Some((anchor, descendants)) = guarded_candidates(cx, arm) else {
+    let Some((anchor, descendants)) = guarded_candidates(read, arm) else {
         return judged(ArmFate::Live(Held::Unknown), false);
     };
     if !ladder.anchor_clear(cx, anchor) {
@@ -556,7 +603,7 @@ fn judge_guarded_arm(cx: &Cx, arm: &LaneArm, ladder: &mut dyn MemberLadder) -> A
     let mut rests_on_assert = anchor_excluded_by == Stratum::Asserted;
     let mut admitted: Vec<(usize, &ClassDecl)> = Vec::new();
     for (file, cd) in descendants {
-        match excluded_by(arm.guards, |g| candidate_is_a(cx, file, cd, g)) {
+        match excluded_by(arm.guards, |g| candidate_is_a(read, file, cd, g)) {
             None => admitted.push((file, cd)),
             Some(Stratum::Asserted) => rests_on_assert = true,
             Some(Stratum::Verified) => {}
@@ -583,12 +630,28 @@ fn judge_guarded_arm(cx: &Cx, arm: &LaneArm, ladder: &mut dyn MemberLadder) -> A
     judged(ArmFate::Live(fold.unwrap_or(Held::Unknown)), rests_on_assert)
 }
 
+/// Whether an intersection of `conjuncts` is-a `guard` as the guarded-arm exclusion reads
+/// it: `Yes` when some conjunct is, `No` when every conjunct provably is not, each walk read
+/// through `read` (A11).
+pub(crate) fn conjuncts_is_a(read: &GuardReader, conjuncts: &[String], guard: &str) -> IsA {
+    let mut any_unknown = false;
+    for c in conjuncts {
+        match read.is_a(c, guard) {
+            IsA::Yes => return IsA::Yes,
+            IsA::Unknown => any_unknown = true,
+            IsA::No => {}
+        }
+    }
+    if any_unknown { IsA::Unknown } else { IsA::No }
+}
+
 /// The anchor of a guarded arm and its descendants that may be every other conjunct
 /// (an `Unknown` is-a admits), or `None` when no conjunct's descendant set closes.
 fn guarded_candidates<'a, 'n>(
-    cx: &Cx<'a>,
+    read: &GuardReader<'_, 'a>,
     arm: &'n LaneArm,
 ) -> Option<(&'n str, Vec<(usize, &'a ClassDecl)>)> {
+    let cx = read.cx;
     for (i, anchor) in arm.conjuncts.iter().enumerate() {
         let descendants = match descendant_closure(cx, anchor) {
             DescendantClosure::Obstacle => continue,
@@ -599,7 +662,7 @@ fn guarded_candidates<'a, 'n>(
         let inhabitants = descendants
             .into_iter()
             .filter(|(file, cd)| {
-                others().all(|(_, c)| candidate_is_a(cx, *file, cd, c) != IsA::No)
+                others().all(|(_, c)| candidate_is_a(read, *file, cd, c) != IsA::No)
             })
             .collect();
         return Some((anchor, inhabitants));
@@ -613,7 +676,8 @@ fn guarded_candidates<'a, 'n>(
 /// for absence. A conjunct no project file declares (a builtin interface) has no
 /// closure to read: it is passed over when the arm has a project inhabitant whose
 /// own chain speaks for it, and makes the arm `Unknown` otherwise.
-fn unguarded_verdict(cx: &Cx, arm: &LaneArm, ladder: &mut dyn MemberLadder) -> Held {
+fn unguarded_verdict(read: &GuardReader, arm: &LaneArm, ladder: &mut dyn MemberLadder) -> Held {
+    let cx = read.cx;
     let mut opaque = false;
     let mut declared = false;
     let mut magic = false;
@@ -632,7 +696,7 @@ fn unguarded_verdict(cx: &Cx, arm: &LaneArm, ladder: &mut dyn MemberLadder) -> H
     if declared {
         return Held::Declared;
     }
-    if opaque && !has_project_inhabitant(cx, arm) {
+    if opaque && !has_project_inhabitant(read, arm) {
         return Held::Unknown;
     }
     if magic { Held::Magic } else { Held::Absent }
@@ -640,9 +704,9 @@ fn unguarded_verdict(cx: &Cx, arm: &LaneArm, ladder: &mut dyn MemberLadder) -> H
 
 /// Whether some project declaration inhabits every conjunct of `arm` (an `Unknown`
 /// is-a counts), read off the first project conjunct's closed descendant set.
-fn has_project_inhabitant(cx: &Cx, arm: &LaneArm) -> bool {
+fn has_project_inhabitant(read: &GuardReader, arm: &LaneArm) -> bool {
     let unguarded = LaneArm { conjuncts: arm.conjuncts.clone(), guards: &[], deleted: &[] };
-    guarded_candidates(cx, &unguarded).is_some_and(|(_, inhabitants)| !inhabitants.is_empty())
+    guarded_candidates(read, &unguarded).is_some_and(|(_, inhabitants)| !inhabitants.is_empty())
 }
 
 /// The method questions of [`judge_arm`]: `method` under the `magic` fallback.
@@ -850,7 +914,7 @@ pub(crate) fn method_exists_dead_arms(
     method: &str,
     holds: bool,
 ) -> Vec<bool> {
-    let oracle = ProjectIsa { cx, demote_catalog: cx.a11_demote_catalog() };
+    let oracle = ProjectIsa { cx };
     let mut ladder = MethodLadder { folder, method, magic: None };
     arms.iter()
         .map(|a| {
