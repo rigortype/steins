@@ -19,7 +19,10 @@
 //! * **operator**: [`Cx::deletion_is_a`], which the operator site's `is_a` is;
 //! * **stand-in**: [`may_stand_in`], the property-hook stand-in test.
 //!
-//! The expected cells are written out, not computed through the predicate under test.
+//! The expected cells are written out, not computed through the predicate under test. The
+//! guard column reads the reader alone, so the guarded-arm site is also judged whole on a
+//! dead branch whose exclusion only a demoted verdict proved
+//! ([`a_demoted_guard_verdict_leaves_a_dead_branch_silent`]).
 
 use steins_contract::normalize::IsaOracle;
 use steins_domain::Certainty;
@@ -222,4 +225,62 @@ fn the_predicate_demotes_only_a_catalog_walk_off_the_pin() {
             });
         }
     }
+}
+
+/// A ready boot surface reporting `minor`: the absence family is open and no name is a
+/// resident homonym, so only the A11 skew can silence the guarded-arm rows below.
+struct Boot {
+    minor: (u16, u16),
+}
+
+impl crate::Folder for Boot {
+    fn fold(
+        &mut self,
+        _name: &str,
+        _args: &[steins_syntax::ArgValue],
+        _strict: bool,
+    ) -> Option<steins_syntax::ArgValue> {
+        None
+    }
+    fn absence_family_available(&mut self) -> bool {
+        true
+    }
+    fn boot_surface_class_like(&mut self, _fqn: &str) -> Option<bool> {
+        Some(false)
+    }
+    fn php_minor(&mut self) -> Option<(u16, u16)> {
+        Some(self.minor)
+    }
+}
+
+/// The `call.undefined-method` lines of `src` with the sidecar at `minor`.
+fn undefined_method_lines(src: &str, minor: (u16, u16)) -> Vec<u32> {
+    let tree = SourceTree::parse(src);
+    crate::check_with(&tree, &[], "t.php", &mut Boot { minor })
+        .into_iter()
+        .filter(|d| d.id == crate::CALL_UNDEFINED_METHOD_ID)
+        .map(|d| d.line)
+        .collect()
+}
+
+/// The guarded-arm site judged whole, not only its is-a reader: a candidate's catalog
+/// `No` against the guard (`SoloC implements \Countable` is not a `Fin`) excludes it at
+/// the pin, so the arm is dead. Off the pin that `No` is demoted, and only the
+/// [`GuardReader`]'s demotion leg keeps the dead branch silent: an `Unknown` would admit
+/// `SoloC` and report `qq()` inside a branch PHP never enters. The project-only twin
+/// reports on both minors.
+#[test]
+fn a_demoted_guard_verdict_leaves_a_dead_branch_silent() {
+    const SKEWED: (u16, u16) = (8, 3);
+    let pin = steins_catalog::PINNED_PHP;
+    let dead = "<?php\nfinal class Fin {}\nclass Solo {}\n\
+                class SoloC extends Solo implements \\Countable \
+                { public function count(): int { return 0; } }\n\
+                function c(Solo $x): int { if ($x instanceof Fin) { return $x->qq(); } return 0; }\n";
+    assert_eq!(undefined_method_lines(dead, pin), Vec::<u32>::new(), "PHP never enters");
+    assert_eq!(undefined_method_lines(dead, SKEWED), Vec::<u32>::new(), "nor off the pin");
+    let live = "<?php\ninterface T {}\nclass Solo {}\nclass SoloT extends Solo implements T {}\n\
+                function c(Solo $x): int { if ($x instanceof T) { return $x->qq(); } return 0; }\n";
+    assert_eq!(undefined_method_lines(live, pin), vec![5]);
+    assert_eq!(undefined_method_lines(live, SKEWED), vec![5]);
 }

@@ -302,6 +302,22 @@ fn reports_under_a_php_minor_skew_for_a_project_only_arm() {
 }
 
 #[test]
+fn the_property_lane_follows_the_same_closure_under_a_php_minor_skew() {
+    // The declared-property lane reads the same descendant closure: a project-only arm
+    // reports off the pin (PHP 8.4, 8.5 and 8.6 all warn `Undefined property: Sub::$nope`
+    // / `Base::$nope`), and one class over a builtin parent keeps it silent there.
+    let property = |src: &str, minor| -> Vec<Diagnostic> {
+        run_id(src, &mut Boot::with_minor(minor), steins_infer::PROPERTY_UNDEFINED_ID)
+    };
+    let project = "<?php\nclass Base {}\nclass Sub extends Base { public int $other = 1; }\nfunction f(Base $b): mixed { return $b->nope; }\n";
+    assert_eq!(property(project, steins_catalog::PINNED_PHP).len(), 1);
+    assert_eq!(property(project, SKEWED).len(), 1, "a project-only arm reports off the pin");
+    let over_a_builtin = "<?php\nclass Base {}\nclass Sub extends Base {}\nclass Fail extends \\RuntimeException {}\nfunction f(Base $b): mixed { return $b->nope; }\n";
+    assert_eq!(property(over_a_builtin, steins_catalog::PINNED_PHP).len(), 1);
+    assert!(property(over_a_builtin, SKEWED).is_empty());
+}
+
+#[test]
 fn silent_under_a_php_minor_skew_when_a_candidate_walk_reads_the_catalog() {
     // K5: asking whether `Failure` is-a `Base` walks `RuntimeException` through the catalog,
     // and that `No` is demoted on a skew: the closure is an obstacle there.
@@ -340,9 +356,10 @@ fn a_project_only_guard_exclusion_stands_under_a_php_minor_skew() {
 #[test]
 fn a_catalog_backed_guard_exclusion_proves_nothing_under_a_php_minor_skew() {
     // `Solo` is not a `Fin` by a walk that expands `Countable` from the catalog. At the pin
-    // the exclusion kills the arm (PHP never enters the branch); on a skew it does not
-    // exclude, and the arm read without the guard still proves nothing (`Countable` is a
-    // builtin node of its chain). Silent on both.
+    // the exclusion kills the arm (PHP never enters the branch). On a skew that `No` is
+    // demoted, and read as an `Unknown` it would admit the arm and report inside the dead
+    // branch; the `GuardReader` sees the demotion and makes the whole guarded reading
+    // `Unknown` instead. Silent on both.
     let (pin, skewed) = at_pin_and_skewed(
         "<?php\nfinal class Fin {}\nclass Solo implements \\Countable { public function count(): int { return 0; } }\nfunction c(Solo $x): int { if ($x instanceof Fin) { return $x->qq(); } return 0; }\n",
     );
