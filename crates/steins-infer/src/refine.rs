@@ -1047,13 +1047,19 @@ pub(crate) fn subtract_contract_lane_at(
     // Every positive class subtrahend comes through here (an `instanceof` that held,
     // a positive `@phpstan-assert`): record it on each arm it leaves, landed or not,
     // on the arm itself so every copy of the lane carries it (issues #908, #1095).
+    // A negative one (an `instanceof` that failed, a negative `@phpstan-assert`) is
+    // recorded the same way, on the arms it leaves, as an exclusion (issue #1167).
     let guard = match sub {
-        normalize::Subtrahend::Class { fqn, polarity: true } => Some(fqn.as_str()),
+        normalize::Subtrahend::Class { fqn, polarity } => Some((fqn.as_str(), *polarity)),
         _ => None,
     };
     if let Some(arms) = store.contract.get_mut(var) {
-        if let Some(fqn) = guard {
-            arms.iter_mut().for_each(|a| a.add_guard(fqn, guard_stratum));
+        match guard {
+            Some((fqn, true)) => arms.iter_mut().for_each(|a| a.add_guard(fqn, guard_stratum)),
+            Some((fqn, false)) => {
+                arms.iter_mut().for_each(|a| a.add_exclusion(fqn, guard_stratum));
+            }
+            None => {}
         }
         let mut changed = false;
         // Whether the lane, before this subtraction, was held on Verified premises
