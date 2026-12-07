@@ -5,10 +5,11 @@
 //! Every type-carrying tag parses them, so none reports `phpdoc.unparsable`; a
 //! spelling PHPStan's parser rejects still does. The meaning is the widest
 //! Steins can hold: the bound is the key, a mention of `K` in the value is
-//! opaque, and a declaration PHPStan resolves to an error type (a bound that is
-//! not an array key, a declaration in any other position, `class-string-map`)
-//! is opaque whole. So the key is still checked against the bound, and nothing
-//! about the value is ever read narrower than PHPStan reads it.
+//! opaque, and what PHPStan resolves to an error type (a bound that is not an
+//! array key, a declaration in any other position) is opaque whole, as is
+//! `class-string-map`, which Steins does not enforce. So the key is still
+//! checked against the bound, and nothing about the value is ever read
+//! narrower than PHPStan reads it.
 
 use steins_infer::{
     Diagnostic, PARAM_MISMATCH_ID, PHPDOC_PROP_MISMATCH_ID, PHPDOC_UNKNOWN_VOCABULARY_ID,
@@ -69,6 +70,7 @@ fn a_spelling_phpstan_rejects_still_does_not_parse() {
         "array{...<K of int>}",
         "Foo<covariant T of Bar>",
         "list{...<K of int, string>}",
+        "non-empty-array{a: int, ...<K of string, int>}",
     ] {
         let src = format!("<?php\n/** @param {ty} $p */\nfunction f($p): void {{}}\n");
         assert_eq!(reported(&src, PHPDOC_UNPARSABLE_ID).len(), 1, "{ty}");
@@ -116,10 +118,11 @@ fn a_class_named_like_the_template_is_not_read() {
     assert!(reported(&shape, PARAM_MISMATCH_ID).is_empty(), "{:?}", findings(&shape));
 }
 
-/// What PHPStan resolves to an error type, which accepts anything, Steins
+/// What PHPStan resolves to an error type, in whole or in one argument, Steins
 /// reads as opaque: a bound that is not an array key, a declaration anywhere
-/// but an array's key, and `class-string-map` (vocabulary Steins does not
-/// enforce, as it does not for `class-string-map<T, T>`).
+/// but an array's key. So is `class-string-map<T of Foo, T>`, which PHPStan
+/// reads as `array<class-string<T>, T>` but Steins does not enforce, as it
+/// does not enforce `class-string-map<T, T>`.
 #[test]
 fn an_error_type_upstream_is_opaque() {
     for ty in [
@@ -165,6 +168,18 @@ fn unknown_vocabulary_reads_through_the_declaration() {
     let named = "<?php\n/** @param array<k-ey of string, list<k-ey>> $m */\n\
                  function f(array $m): void {}\n";
     assert!(reported(named, PHPDOC_UNKNOWN_VOCABULARY_ID).is_empty());
+}
+
+/// A qualified declared name is the template wherever it is written the same
+/// way, not the class of that name (review witness for #1169).
+#[test]
+fn a_qualified_template_name_is_not_its_class() {
+    let src = "<?php\nnamespace App;\nfinal class K {}\n\
+               /** @param array<\\App\\K of string, \\App\\K> $p */\n\
+               function f(array $p): void {}\nf(['a' => 'a']);\n\
+               /** @param array<App\\K of string, App\\K> $p */\n\
+               function g(array $p): void {}\ng(['a' => 'a']);\n";
+    assert!(reported(src, PARAM_MISMATCH_ID).is_empty(), "{:?}", findings(src));
 }
 
 /// A `@phpstan-type` body and a `@template` bound are read the same way as a

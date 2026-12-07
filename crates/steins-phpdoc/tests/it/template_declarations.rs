@@ -78,4 +78,7 @@ fn malformed_declarations_still_do_not_parse() {
     assert!(parse_type("array{...<K of int>}").is_err());
     // A list shape's tail has no key, so it declares nothing.
     assert!(parse_type("list{...<K of int, string>}").is_err());
+    // Upstream reads the keyed tail grammar for `array{…}` only; a
+    // `non-empty-array{…}` tail declares nothing.
+    assert!(parse_type("non-empty-array{a: int, ...<K of string, int>}").is_err());
 }
