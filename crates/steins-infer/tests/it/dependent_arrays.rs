@@ -166,3 +166,22 @@ fn unknown_vocabulary_reads_through_the_declaration() {
                  function f(array $m): void {}\n";
     assert!(reported(named, PHPDOC_UNKNOWN_VOCABULARY_ID).is_empty());
 }
+
+/// A `@phpstan-type` body and a `@template` bound are read the same way as a
+/// `@param`: the key is the bound, the mention opaque.
+#[test]
+fn an_alias_body_and_a_template_bound_read_the_same_way() {
+    let alias = "<?php\n/** @phpstan-type Row array<K of string, list<K>> */\nfinal class A {\n\
+                 /** @param Row $p */\npublic function f(array $p): void {}\n\
+                 public function g(): void {\n\
+                 $this->f([1 => ['x']]);\n$this->f(['a' => [1]]);\n}\n}\n";
+    let messages = reported(alias, PARAM_MISMATCH_ID);
+    assert_eq!(messages.len(), 1, "{:?}", findings(alias));
+    assert!(messages[0].contains("[1 => ['x']]"), "{messages:?}");
+
+    let bound = "<?php\n/**\n * @template T of array<K of 'a'|'b', int>\n * @param T $p\n */\n\
+                 function f(array $p): void {}\nf(['c' => 1]);\nf(['a' => 1]);\n";
+    let messages = reported(bound, PARAM_MISMATCH_ID);
+    assert_eq!(messages.len(), 1, "{:?}", findings(bound));
+    assert!(messages[0].contains("['c' => 1]"), "{messages:?}");
+}
