@@ -1316,8 +1316,9 @@ impl<'a> Cx<'a> {
     pub(crate) fn is_unminted_alias(&self, fqn: &str) -> bool {
         let fqn = fqn.trim_start_matches('\\');
         matches!(self.index.resolve_class(fqn), Res::Absent)
-            // A catalog name cannot be minted, so it keeps its identity (ADR-0043).
-            && steins_catalog::builtin_class_supers(&fqn.to_ascii_lowercase()).is_none()
+            // A catalog name cannot be minted, so it keeps its identity (ADR-0043), unless
+            // its row is newer than the analysis floor: on that PHP the name is free.
+            && !self.catalog_class_holds(&fqn.to_ascii_lowercase())
             && self.units.iter().any(|u| {
                 u.tree.class_alias_edges().iter().any(|e| {
                     e.alias_fqn.trim_start_matches('\\').eq_ignore_ascii_case(fqn)
@@ -1574,12 +1575,20 @@ impl<'a> Cx<'a> {
 
     /// A walk's verdict as arm deletion may read it (ADR-0049 A11, amended 2026-12-06):
     /// `Unknown` when the walk expanded a builtin catalog row
-    /// ([`SupertypeWalk::catalog`]) and the run is skewed against the catalog's pin
-    /// ([`Self::a11_demote_catalog`]), the walk's own verdict otherwise. A skew demotes the
-    /// verdict that rests on the catalog, `Yes` and `No` alike; a walk over project source
-    /// alone keeps its verdict on every minor.
+    /// ([`SupertypeWalk::catalog`]) and either the run is skewed against the catalog's
+    /// verified window ([`Self::a11_demote_catalog`]) or one of the rows it expanded is
+    /// newer than the analysis floor ([`SupertypeWalk::since`],
+    /// [`Self::row_newer_than_floor`]); the walk's own verdict otherwise. Either demotes
+    /// the verdict that rests on the catalog, `Yes` and `No` alike; a walk over project
+    /// source alone keeps its verdict on every minor.
+    ///
+    /// The second leg is R-row of issue #1160: an 8.6-only row read on an 8.5 floor
+    /// answers for a class that PHP lacks, and a project that polyfills it in two
+    /// places (so [`Self::find_class`] declines the name) gets the 8.6 edges where the
+    /// class that runs is its own.
     pub(crate) fn deletion_verdict(&self, walk: SupertypeWalk) -> IsA {
-        if walk.catalog && self.a11_demote_catalog() { IsA::Unknown } else { walk.verdict }
+        let demote = self.a11_demote_catalog() || self.row_newer_than_floor(walk.since);
+        if walk.catalog && demote { IsA::Unknown } else { walk.verdict }
     }
 
     /// One walk of `sub_fqn`'s supertype closure toward `super_fqn`: the parent
@@ -1605,7 +1614,8 @@ impl<'a> Cx<'a> {
         let mut queue: Vec<(String, bool)> =
             vec![(sub_fqn.trim_start_matches('\\').to_owned(), false)];
         let mut seen: HashSet<String> = HashSet::new();
-        let mut walk = SupertypeWalk { verdict: IsA::No, catalog: false, chain_closed: true };
+        let mut walk =
+            SupertypeWalk { verdict: IsA::No, catalog: false, since: None, chain_closed: true };
         // Whether a visited class may implicitly gain `Stringable` via a trait.
         let mut maybe_stringable = false;
         while let Some((cur, interface)) = queue.pop() {
@@ -1638,6 +1648,7 @@ impl<'a> Cx<'a> {
                 // marks the whole verdict catalog-backed. The catalog records no
                 // kinds, so only an interface's own supertypes are known interfaces.
                 walk.catalog = true;
+                walk.since = walk.since.max(steins_catalog::builtin_class_since(&cur));
                 queue.extend(supers.into_iter().map(|s| (s.to_owned(), interface)));
             } else {
                 // One unresolvable node leaves the closure open. An interface can
@@ -1678,9 +1689,11 @@ impl<'a> Cx<'a> {
     /// ambiguous ones included, nor a catalog one) **and** the universe can still mint
     /// one: a dam stands.
     fn target_unseen(&self, target: &str) -> bool {
-        !self.dam.is_clear()
-            && self.class_absent(target)
-            && steins_catalog::builtin_class_display(target).is_none()
+        // A catalog row newer than the analysis floor names a class some PHP the
+        // analysis is about lacks, so the universe may mint it there (issue #1160).
+        let catalog = steins_catalog::builtin_class_display(target).is_some()
+            && !self.row_newer_than_floor(steins_catalog::builtin_class_since(target));
+        !self.dam.is_clear() && self.class_absent(target) && !catalog
     }
 
     /// The **direct** supertypes (parent + `implements`, plus an enum's implicit
@@ -1729,6 +1742,10 @@ pub(crate) struct SupertypeWalk {
     pub(crate) verdict: IsA,
     /// Whether any traversed ancestor edge came from the builtin catalog (A11).
     pub(crate) catalog: bool,
+    /// The newest `since` among the catalog rows the walk expanded
+    /// ([`steins_catalog::builtin_class_since`]), `None` when every one is declared on
+    /// every window minor (issue #1160, R-row). Read by [`Cx::deletion_verdict`].
+    pub(crate) since: Option<(u16, u16)>,
     /// Whether every name the walk could not resolve was provably an interface,
     /// so the class chain itself is enumerated. An interface's supertypes are
     /// interfaces, so such a name can never lead to a class.

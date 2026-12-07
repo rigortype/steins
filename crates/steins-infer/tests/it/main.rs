@@ -243,6 +243,7 @@ mod value_side_instanceof;
 mod variable_maybe_undefined;
 mod variable_undefined;
 mod version_guard;
+mod version_window;
 mod warm_generation;
 mod witnessed_family_wave2;
 mod witnessed_projections;

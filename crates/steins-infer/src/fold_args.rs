@@ -23,7 +23,7 @@ use steins_syntax::{ArgValue, ArrayKey, php_canonical_int_string};
 /// - The **analysis floor** is the lowest minor the analysis is about: the declared
 ///   target's floor, else the runtime minor. A catalog row newer than it
 ///   ([`steins_catalog::builtin_class_since`]) is a claim about a PHP the floor may
-///   lack.
+///   lack (`Cx::row_newer_than_floor`).
 /// - The **version-id interval** feeds the issue-#29 `PHP_VERSION_ID` guard
 ///   fold — see [`PhpView::version_id`].
 ///

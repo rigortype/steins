@@ -80,8 +80,7 @@ fn constructs_engine_class(cx: &Cx, folder: &mut dyn Folder, r: &NameRef) -> boo
     let fqn = cx.class_fqn(r);
     let key = fqn.trim_start_matches('\\').to_ascii_lowercase();
     cx.class_absent(&key)
-        && (steins_catalog::builtin_class_supers(&key).is_some()
-            || folder.boot_surface_class_like(&key) == Some(true))
+        && (cx.catalog_class_holds(&key) || folder.boot_surface_class_like(&key) == Some(true))
 }
 
 /// Whether one statically named call may run a userland body.

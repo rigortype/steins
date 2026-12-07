@@ -153,14 +153,13 @@ fn hooks(cd: &ClassDecl, member: Option<&str>) -> bool {
 }
 
 /// Whether `name` is an engine class a chain may end at: one no project file
-/// declares, the catalog's hierarchy states, and that runs no project code on a
-/// property access. `ArrayObject` and `ArrayIterator` (and what extends them)
-/// do: with `ARRAY_AS_PROPS` a property fetch is an offset access, which is the
-/// user `offset*` of a subclass.
+/// declares, the catalog's hierarchy states for every minor the analysis is about
+/// ([`Cx::catalog_class_holds`]), and that runs no project code on a property
+/// access. `ArrayObject` and `ArrayIterator` (and what extends them) do: with
+/// `ARRAY_AS_PROPS` a property fetch is an offset access, which is the user
+/// `offset*` of a subclass.
 fn is_engine_class(cx: &Cx, name: &str) -> bool {
-    cx.class_absent(name)
-        && steins_catalog::builtin_class_supers(name).is_some()
-        && !routes_properties_to_offsets(name)
+    cx.class_absent(name) && cx.catalog_class_holds(name) && !routes_properties_to_offsets(name)
 }
 
 /// Whether the engine class `name` is, or extends, `ArrayObject` or `ArrayIterator`.
