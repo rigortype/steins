@@ -902,7 +902,7 @@ fn dump_prop_fact(arg: &DumpArg, _: &mut dyn Folder) -> Option<DumpRendering> {
     if arg.w.scope.poisoned {
         return None;
     }
-    let fact = arg.store.prop_fact(var, prop)?;
+    let fact = arg.store.prop_fact(arg.w.cx, var, prop)?;
     Some(DumpRendering::of_fact(fact, arg.store.prop_stratum(var, prop)))
 }
 

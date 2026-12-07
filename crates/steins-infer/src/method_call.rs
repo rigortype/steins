@@ -417,7 +417,7 @@ fn check_method_args(
                 }
                 // A property read `$o->p` (ADR-0036): a `Singleton` prop fact flows.
                 ArgValue::PropFetch { var, prop } if !poisoned => {
-                    store.prop_fact(var, prop).and_then(|f| match f {
+                    store.prop_fact(cx, var, prop).and_then(|f| match f {
                         Fact::Singleton(v) => Some((
                             arg_of_val(v),
                             Some(format!("from ${var}->{prop}")),

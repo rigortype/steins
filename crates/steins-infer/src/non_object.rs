@@ -31,7 +31,7 @@ pub(crate) fn check_call_on_null(
     let Callee::Method { receiver, method, nullsafe: false } = &call.receiver else {
         return;
     };
-    let Some((fact, stratum, display)) = call_receiver_fact(receiver, env, store) else {
+    let Some((fact, stratum, display)) = call_receiver_fact(w.cx, receiver, env, store) else {
         return;
     };
     if !matches!(fact, Fact::Singleton(Val::Null)) {
@@ -71,6 +71,7 @@ pub(crate) fn check_call_on_null(
 /// construction: every rvalue arm of `apply_assign` pairs `env.remove(var)` with
 /// `store.unbind(var)`.
 fn call_receiver_fact<'a>(
+    cx: &Cx,
     receiver: &Receiver,
     env: &'a HashMap<String, Known>,
     store: &'a Store,
@@ -81,7 +82,7 @@ fn call_receiver_fact<'a>(
             Some((k.fact.as_ref()?, k.stratum, format!("${v}")))
         }
         Receiver::Prop { var, prop } => Some((
-            store.prop_fact(var, prop)?,
+            store.prop_fact(cx, var, prop)?,
             store.prop_stratum(var, prop),
             format!("${var}->{prop}"),
         )),
@@ -173,7 +174,7 @@ pub(crate) fn check_call_on_non_object(
     let Callee::Method { receiver, method, .. } = &call.receiver else {
         return;
     };
-    let Some((fact, stratum, display)) = call_receiver_fact(receiver, env, store) else {
+    let Some((fact, stratum, display)) = call_receiver_fact(w.cx, receiver, env, store) else {
         return;
     };
     let Some(ty) = definite_non_object_type(fact) else {

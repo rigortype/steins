@@ -1,8 +1,14 @@
 # resource_returns.toml — builtins whose return is a legacy PHP RESOURCE
 # (ADR-0056 §8, the engine-inexpressible-type clause).
-# php-src commit: 2c7c630e2873cbe4abc70d538c47521611cbd83f (Mon Jul 13 2026, PHP-8.5)
-# Stub types read at that pin; behavioral probes run vs PHP 8.5.9 (cli),
-# /opt/homebrew/bin/php. Source of record for `cargo xtask gen-catalog`, which
+# php-src tag: php-8.6.0 (48a5ee8a311db69103a6fa25b330e5ff3847af3d)
+# php-src commit: 8aaada3f9605d81a38b8240f93c7389dfbc77ef9
+# Window (issue #1162): every row's stub reading holds at each tag of the PHP version
+# window, checked by `window_stub_check.py` over php-8.4.26 (c31ae58e), php-8.5.11
+# (67877897) and php-8.6.0 (8aaada3f): "every row holds at every tag".
+# The rows were first read at PHP-8.5 commit 2c7c630e and probed on PHP 8.5.9; every
+# `get_debug_type()` probe below was re-run on PHP 8.6.0, 8.5.10 and 8.4.25 and gave the
+# recorded answer on each (`bzopen` on 8.6.0 only, the one build here with ext-bz2), and
+# no engine declares a return type for any row's name. Source of record for `cargo xtask gen-catalog`, which
 # emits crates/steins-catalog/src/resource_returns_generated.rs.
 #
 # ─────────────────── Why this table exists at all ───────────────────
@@ -49,7 +55,7 @@
 # (ADR-0035/0038). The `false` arm is subtracted by the ordinary `=== false`
 # guard machinery, which is what makes the post-check variable a bare `resource`.
 #
-# `probe` is a verbatim `get_debug_type()` transcript at 8.5.9 — the behavioral
+# `probe` is a verbatim `get_debug_type()` transcript at 8.6.0 — the behavioral
 # witness that the stub is telling the truth on THIS engine. Nothing is recalled
 # from memory. One row (`pg_socket`) cannot be probed without a live PostgreSQL
 # connection and says so; it carries stub + reflection evidence only, and its
@@ -76,9 +82,10 @@
 #   rather than carried as an unreachable row.
 
 [meta]
-php_src_commit = "2c7c630e2873cbe4abc70d538c47521611cbd83f"
-php_src_branch = "PHP-8.5"
-probe_php = "8.5.9"
+php_src_commit = "8aaada3f9605d81a38b8240f93c7389dfbc77ef9"
+php_src_tag = "php-8.6.0"
+window = ["php-8.4.26 c31ae58ecbedc7a85dac0eee5a6a88da73543e70", "php-8.5.11 678778973bb4d4185c06ef1320de50f1a975d3c8", "php-8.6.0 8aaada3f9605d81a38b8240f93c7389dfbc77ef9"]
+probe_php = "8.6.0"
 stub_scan = "docblock `@return` naming `resource`, on a global function with no native return type"
 functionmap_crosscheck = "phpstan-src resources/functionMap.php: 110 resource-returning names known to this engine, 89 of which the engine now declares as objects — all 89 absent from this table"
 
@@ -232,4 +239,4 @@ arms = "resource|false"
 kind = "stream"
 stub = "ext/pgsql/pgsql.stub.php"
 confidence = "stub-and-reflection"
-probe = "NOT behaviorally probed: needs a live PostgreSQL connection. Evidence is the stub `@return resource|false` at the pin plus ReflectionFunction('pg_socket')->getReturnType() === null on 8.5.9 with ext-pgsql loaded. Its sibling pg_connect DID migrate (PgSql\\Connection), so this row is exactly the case condition 2 exists to keep honest — and condition 2 passes it."
+probe = "NOT behaviorally probed: needs a live PostgreSQL connection. Evidence is the stub `@return resource|false` at the pin plus ReflectionFunction('pg_socket')->getReturnType() === null on 8.6.0, 8.5.10 and 8.4.25 with ext-pgsql loaded. Its sibling pg_connect DID migrate (PgSql\\Connection), so this row is exactly the case condition 2 exists to keep honest — and condition 2 passes it."

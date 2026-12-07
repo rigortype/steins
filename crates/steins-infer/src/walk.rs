@@ -129,6 +129,10 @@ pub(crate) fn analyze_scope(
     out: &mut Vec<Diagnostic>,
 ) {
     let enclosing_class = scope_class(scope);
+    // The class scope this walk's property reads see through (issue #1159): a
+    // descent's store arrives with its caller's reader, and reads here are the
+    // callee's.
+    store.reader = enclosing_class.map(str::to_owned);
 
     // The owning function/method's native return type, resolved once. Checking runs
     // only in the plain per-scope pass (`descent.is_none()`): a descent rebinds the

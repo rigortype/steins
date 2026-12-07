@@ -14,7 +14,7 @@ can voice.
 | `phpstan-mining/declared_method_returns.toml` | `mine-function-map --methods` | the same |
 | `phpstan-mining/migrated_resource_classes.toml` | `mine-function-map --migrated` | nothing — the top engine alone answers, and the pin is `declared_returns.toml`'s rather than the checkout's, so regenerate it alongside that table (ADR-0097 §2.6) |
 | `phpsrc-mining/param_facts.toml` | `mine-param-facts` | a platform's own builtins, and a by-ref disagreement refused rather than merged (issue #703) |
-| `phpsrc-mining/resource_params.toml` | `mine-resource-params [--php-src DIR]` | no engine: the stubs at the pinned php-src checkout are the only record of a `@param resource` position (ADR-0097 §2.5); the engine's part is the tripwire at the call site. The curated columns (`accepts_closed`, `closes`, `kind`, `probe`) are carried forward from the committed file by `(function, index)`, never invented, and a run refuses to write when one is orphaned |
+| `phpsrc-mining/resource_params.toml` | `mine-resource-params --php-src DIR…` | no engine: the stubs are the only record of a `@param resource` position (ADR-0097 §2.5), so one checkout per window tag is given, oldest first, and the run refuses when an older tag gives a function both declare other rows; the engine's part is the tripwire at the call site. The curated columns (`accepts_closed`, `closes`, `kind`, `probe`) are carried forward from the committed file by `(function, index)`, never invented, and a run refuses to write when one is orphaned |
 
 A row the pinned phpstan map states wrongly is corrected at the source, in
 `SOURCE_CORRECTIONS` of `xtask/src/mine_function_map.rs` (the function, what the map says, what it
@@ -26,31 +26,75 @@ Run `cargo xtask gen-catalog` after any of them, and commit the TOML and the
 generated `.rs` together — `gen-catalog --check` is a CI gate and the two are one
 artefact.
 
+## The PHP version window
+
+The catalog is mined at the pin and claimed for every minor of the **window**,
+`steins_catalog::WINDOW_FLOOR_PHP` (8.4) to `PINNED_PHP` (8.6) (#1160). The claim is
+held twice: at mining time against the stubs of one release tag per window minor (the
+latest patch of each: `php-8.4.26`, `php-8.5.11`, `php-8.6.0` today), and in CI by three
+engine-held tests in steins-catalog (`window_edges`, `window_resource_rows`,
+`window_return_facts`) that the test job runs on every window minor and that fail
+rather than skip there when `php` is missing.
+
+So **a pin bump mines every window tag**: the hierarchy at each and merged, the
+resource parameters with one `--php-src` per tag, `window_stub_check.py` over the same
+checkouts for the hand-curated `resource_returns.toml` and `return_facts.toml`, and their
+headers re-pointed at the new tags. Raising the floor drops the oldest tag; lowering it
+adds one, an engine of that minor to CI's matrix, and the rows that differ there (at 8.3:
+`SplObjectStorage`'s `SeekableIterator` edge and `libxml_set_streams_context`'s
+`accepts_closed`).
+
+```sh
+for t in php-8.4.26 php-8.5.11 php-8.6.0; do
+  git -C <php-src> worktree add --detach <scratch>/$t $t
+done
+```
+
 ## The class hierarchy
 
 `phpsrc-mining/hierarchy.toml` is the odd one out: no xtask and no engine. It is the output of
-`extract_hierarchy.py` over the stubs of a php-src checkout **at the pinned release tag**, and
-`cargo xtask gen-catalog` turns it into `hierarchy_generated.rs`, `display_names_generated.rs` and
-`class_aliases_generated.rs` (a class-level `/** @alias X */` becomes `aliases = [...]` on the
-declared class's row; `Dom\DOMException` on `DOMException` is the only one at the pin, and a re-mine
-that finds another has found a second name for a class, so read it before committing).
-The pin is `php-8.6.0` (`steins_catalog::PINNED_PHP` is its minor):
+`extract_hierarchy.py` over the stubs of a php-src checkout **at each window tag**, merged by
+`merge_hierarchy.py`, and `cargo xtask gen-catalog` turns it into `hierarchy_generated.rs`,
+`display_names_generated.rs`, `class_aliases_generated.rs` and `class_since_generated.rs` (a
+class-level `/** @alias X */` becomes `aliases = [...]` on the declared class's row;
+`Dom\DOMException` on `DOMException` is the only one at the pin, and a re-mine that finds another
+has found a second name for a class, so read it before committing). The pin is `php-8.6.0`
+(`steins_catalog::PINNED_PHP` is its minor):
 
 ```sh
-git -C <php-src> fetch origin tag php-8.6.0
-git -C <php-src> worktree add --detach <scratch>/php-src-8.6.0 php-8.6.0
-PHP_SRC_ROOT=<scratch>/php-src-8.6.0 python3 docs/research/phpsrc-mining/extract_hierarchy.py \
+for t in php-8.4.26 php-8.5.11 php-8.6.0; do
+  PHP_SRC_ROOT=<scratch>/$t python3 docs/research/phpsrc-mining/extract_hierarchy.py > <scratch>/hier-$t.toml
+done
+python3 docs/research/phpsrc-mining/merge_hierarchy.py \
+  <scratch>/hier-php-8.4.26.toml <scratch>/hier-php-8.5.11.toml <scratch>/hier-php-8.6.0.toml \
   > docs/research/phpsrc-mining/hierarchy.toml
 cargo xtask gen-catalog
-git -C <php-src> worktree remove <scratch>/php-src-8.6.0
 ```
+
+The merge keeps the pin's rows, writes `since = '8.5'` or `'8.6'` on a row the older tags lack,
+and records every tag with its object id in the header (15 rows since 8.5 and 43 since 8.6 at
+`php-8.6.0`). It **refuses to write** when a row two tags share differs in a column the generator
+emits (declared casing, `kind`, `extends`, `implements`, `aliases`) unless the row is listed in
+its `CHANGED` with the reason, and when a row an older tag declares is gone at a newer one, since
+the table has no `until`. `gen-catalog` refuses a header whose window tags are not one per minor
+from `WINDOW_FLOOR_PHP` to `PINNED_PHP`, so a bump that re-mines only the pin fails its `--check`.
+The merge also refuses a row whose `source` names another extension at two tags: the engine
+oracles excuse an absent row by the pin's extension, so a class that moved would be excused by
+the wrong one on the older minors (`mine-resource-params` refuses the same for a `stub`).
+
+What each engine can see of `since` is one-sided. A `since` set too **late** (`'8.6'` on a class
+8.5 declares) is visible only on the older-minor lanes, where the engine declares a row the
+table says it lacks; the pin's own lane sees nothing wrong. A `since` set too **early**, or
+missing, shows on the minor that lacks the class, as an absence with its extension loaded. The
+merge derives `since` from presence, so neither happens by mining; hand edits are what CI's
+8.4 and 8.5 jobs catch.
 
 The script refuses a checkout that is not exactly at a release tag, and writes the tag into the
 header. Reading `master` instead would list classes only php-src's development branch declares, and the
 lanes would answer for classes the pinned PHP does not have; that was the first mining (#871). A
-bump of the pin is a new tag, a re-mine of every table above at it, the throwless audit
-(`audit_throwless.py`, its `TAG` and `PINNED`) re-run and its new hits read, and a `PINNED_PHP`
-change, together (#1153 moved 8.5 to 8.6).
+bump of the pin is a new tag, a re-mine of every table above at it and of the window's tables at
+every window tag, the throwless audit (`audit_throwless.py`, its `TAG` and `PINNED`) re-run and its
+new hits read, and a `PINNED_PHP` change, together (#1153 moved 8.5 to 8.6).
 
 Every key is the class's FQN: the script reads a `namespace` statement across lines and resolves a
 parent the way PHP does (a leading backslash is fully qualified, anything else is relative to the

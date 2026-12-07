@@ -65,7 +65,7 @@ boundary. On it:
 | reflected return envelopes | live | a declared return type is platform-independent |
 | the absence family | live | existence is not arithmetic |
 | curated refinement rows | declined | a curated row is verified against the 64-bit engine at the pinned minor; `strlen()` is `int` here, not `int<0, max>`. The resource lanes sit behind the same gate, so an `fopen()` handle is not tracked here |
-| catalog-backed is-a verdicts | live | the engine is at the catalog's pinned minor (ADR-0052 A11), so `$a->missing()` after `$a instanceof Named` is reported here as it is natively |
+| catalog-backed is-a verdicts | live | the engine is at the catalog's pinned minor (ADR-0049 A11), so an is-a verdict whose walk read the catalog deletes arms here as it does natively: `$a->missing()` after `$a instanceof Named` is reported even when a class of the snippet extends a builtin (`class Failure extends \RuntimeException {}`), which an 8.5 engine would not report past |
 
 None of that is written into the frontend. Every replay envelope carries a
 `boot` object — the engine surface **as the shared fold policy sees it**,

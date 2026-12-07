@@ -1543,6 +1543,9 @@ fn cmp_operand_values(
     if let Some(vs) = operand_values(op, env, poisoned) {
         return Some(vs);
     }
+    if let Some(vs) = prop_operand_values(w.cx, op, store, poisoned) {
+        return Some(vs);
+    }
     let CondOperand::Other { call: Some(call), .. } = op else { return None };
     if !call.positional_only || call.has_spread {
         return None;
@@ -1586,6 +1589,35 @@ pub(crate) fn operand_values(
         }),
         _ => None,
     }
+}
+
+/// The candidate values of a property-read operand `$var->p` (issue #1159): the
+/// finite members of the prop fact the store holds for the object `$var` refers to,
+/// under the same `Verified` gate [`operand_values`] keeps for a variable.
+///
+/// The same fact is what a call argument `$var->p` reads, so a guard over it is
+/// decided on the value the read after it would report: a binding descent into
+/// `if ($this->h === false) { return; } f($this->h);` under a receiver whose `h`
+/// is proven `false` returns at the guard, as PHP does, instead of reading `false`
+/// past it. A prop the store holds no finite fact for answers `None` (`Maybe`), and
+/// so does one the walk's class scope cannot see ([`Store::prop_fact`]).
+///
+/// Only a comparison ([`CondExpr::Cmp`]: `===`, `!==`, `==`, `!=` and the ordering
+/// operators) whose operand is a **direct** `$var->p` read is decided here. A bare
+/// truthiness test of a property, `isset`, `instanceof`, a chain `$a->b->c` and a
+/// nullsafe `$a?->p` are lowered to other shapes and stay undecided.
+fn prop_operand_values(
+    cx: &Cx,
+    op: &CondOperand,
+    store: &Store,
+    poisoned: bool,
+) -> Option<Vec<ArgValue>> {
+    let CondOperand::Other { prop: Some((var, prop)), .. } = op else { return None };
+    if poisoned || store.prop_stratum(var, prop) != Stratum::Verified {
+        return None;
+    }
+    let vals = store.prop_fact(cx, var, prop)?.finite_members()?;
+    Some(vals.iter().map(arg_of_val).collect())
 }
 
 /// Evaluate a comparison over two candidate value sets (ADR-0031 OneOf rule: all

@@ -195,7 +195,12 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # The window oracles (steins-catalog's `window_*` tests, issue #1162) assert
+      # that the engine they ask is this matrix minor, so a drifted setup-php
+      # fails rather than holding the catalog to the wrong PHP.
       - name: Test
+        env:
+          STEINS_WINDOW_MINOR: ${{ matrix.php }}
         run: cargo test --workspace --locked
 
       # Builds with the shipping `[profile.release]` (thin LTO, codegen-units=1,

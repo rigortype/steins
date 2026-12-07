@@ -8,3 +8,7 @@ mod setting_env_oracle;
 mod setting_ini_oracle;
 mod setting_precision_oracle;
 mod setting_timezone_oracle;
+mod window_edges;
+mod window_engine;
+mod window_resource_rows;
+mod window_return_facts;

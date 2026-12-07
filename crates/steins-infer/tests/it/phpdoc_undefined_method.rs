@@ -270,14 +270,101 @@ fn silent_without_a_sidecar() {
     assert!(d.is_empty(), "{d:?}");
 }
 
+// ADR-0049 A11 as amended 2026-12-06 (#1161): a PHP-minor skew demotes the verdict of a walk
+// that expanded a catalog row, not the whole lane. Each fixture below is asserted at the pin
+// and at a skewed minor; the expected count is the same at both unless a catalog row decides.
+
+/// A minor that is not the catalog's pin, before and after the version window of #1160
+/// (whose floor is 8.4): the skewed leg of every A11 fixture.
+const SKEWED: (u16, u16) = (8, 3);
+
+/// The declared-receiver findings of `src` at the pin and at [`SKEWED`], in that order.
+fn at_pin_and_skewed(src: &str) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    (
+        family_with(src, &mut Boot::with_minor(steins_catalog::PINNED_PHP)),
+        family_with(src, &mut Boot::with_minor(SKEWED)),
+    )
+}
+
 #[test]
-fn silent_under_a_php_minor_skew_for_a_nonfinal_arm() {
-    // A11: a PHP-minor skew from the catalog pin demotes closure to Unknown. Silence.
-    let d = family_with(
+fn reports_under_a_php_minor_skew_for_a_project_only_arm() {
+    // K1: no walk of this closure leaves the project, so the skew has nothing to demote.
+    // PHP 8.4, 8.5 and 8.6 all throw `Call to undefined method Base::tyop()`.
+    for src in [
         "<?php\nclass Base {}\nfunction f(Base $b): void { $b->tyop(); }\n",
-        &mut Boot::with_minor((4, 0)),
+        "<?php\nclass Base {}\nclass Sub extends Base { public function other(): void {} }\nfunction f(Base $b): void { $b->tyop(); }\n",
+    ] {
+        let (pin, skewed) = at_pin_and_skewed(src);
+        assert_eq!(pin.len(), 1, "{pin:?}");
+        assert_eq!(skewed.len(), 1, "a skew no longer silences a project-only arm: {skewed:?}");
+        assert_eq!(skewed[0].id, CALL_UNDEFINED_METHOD_ID, "{skewed:?}");
+    }
+}
+
+#[test]
+fn the_property_lane_follows_the_same_closure_under_a_php_minor_skew() {
+    // The declared-property lane reads the same descendant closure: a project-only arm
+    // reports off the pin (PHP 8.4, 8.5 and 8.6 all warn `Undefined property: Sub::$nope`
+    // / `Base::$nope`), and one class over a builtin parent keeps it silent there.
+    let property = |src: &str, minor| -> Vec<Diagnostic> {
+        run_id(src, &mut Boot::with_minor(minor), steins_infer::PROPERTY_UNDEFINED_ID)
+    };
+    let project = "<?php\nclass Base {}\nclass Sub extends Base { public int $other = 1; }\nfunction f(Base $b): mixed { return $b->nope; }\n";
+    assert_eq!(property(project, steins_catalog::PINNED_PHP).len(), 1);
+    assert_eq!(property(project, SKEWED).len(), 1, "a project-only arm reports off the pin");
+    let over_a_builtin = "<?php\nclass Base {}\nclass Sub extends Base {}\nclass Fail extends \\RuntimeException {}\nfunction f(Base $b): mixed { return $b->nope; }\n";
+    assert_eq!(property(over_a_builtin, steins_catalog::PINNED_PHP).len(), 1);
+    assert!(property(over_a_builtin, SKEWED).is_empty());
+}
+
+#[test]
+fn silent_under_a_php_minor_skew_when_a_candidate_walk_reads_the_catalog() {
+    // K5: asking whether `Failure` is-a `Base` walks `RuntimeException` through the catalog,
+    // and that `No` is demoted on a skew: the closure is an obstacle there.
+    let (pin, skewed) = at_pin_and_skewed(
+        "<?php\nclass Base {}\nclass Failure extends \\RuntimeException {}\nfunction f(Base $b): void { $b->tyop(); }\n",
     );
-    assert!(d.is_empty(), "{d:?}");
+    assert_eq!(pin.len(), 1, "{pin:?}");
+    assert!(skewed.is_empty(), "{skewed:?}");
+}
+
+#[test]
+fn silent_under_a_php_minor_skew_when_a_deletion_is_catalog_backed() {
+    // K4: the negative `instanceof \Traversable` deletes the `ArrayObject` arm on the
+    // catalog's `Yes`. On a skew that `Yes` is demoted, the builtin arm is kept, and a
+    // builtin arm proves nothing about `tyop()`.
+    let (pin, skewed) = at_pin_and_skewed(
+        "<?php\nfinal class Guest {}\nfunction f(\\ArrayObject|Guest $v): void { if ($v instanceof \\Traversable) { return; } $v->tyop(); }\n",
+    );
+    assert_eq!(pin.len(), 1, "{pin:?}");
+    assert!(pin[0].message.contains("Guest::tyop()"), "{}", pin[0].message);
+    assert!(skewed.is_empty(), "{skewed:?}");
+}
+
+#[test]
+fn a_project_only_guard_exclusion_stands_under_a_php_minor_skew() {
+    // The guarded-arm exclusion (#1095) is judged per verdict too: `Solo` is not a `T` on
+    // project edges alone, so the guard admits only `SoloT`, which lacks `qq()`. PHP 8.4,
+    // 8.5 and 8.6 all throw `Call to undefined method SoloT::qq()`.
+    let (pin, skewed) = at_pin_and_skewed(
+        "<?php\ninterface T {}\nclass Solo {}\nclass SoloT extends Solo implements T {}\nfunction c(Solo $x): int { if ($x instanceof T) { return $x->qq(); } return 0; }\n",
+    );
+    assert_eq!(pin.len(), 1, "{pin:?}");
+    assert_eq!(skewed.len(), 1, "{skewed:?}");
+}
+
+#[test]
+fn a_catalog_backed_guard_exclusion_proves_nothing_under_a_php_minor_skew() {
+    // `Solo` is not a `Fin` by a walk that expands `Countable` from the catalog. At the pin
+    // the exclusion kills the arm (PHP never enters the branch). On a skew that `No` is
+    // demoted, and read as an `Unknown` it would admit the arm and report inside the dead
+    // branch; the `GuardReader` sees the demotion and makes the whole guarded reading
+    // `Unknown` instead. Silent on both.
+    let (pin, skewed) = at_pin_and_skewed(
+        "<?php\nfinal class Fin {}\nclass Solo implements \\Countable { public function count(): int { return 0; } }\nfunction c(Solo $x): int { if ($x instanceof Fin) { return $x->qq(); } return 0; }\n",
+    );
+    assert!(pin.is_empty(), "{pin:?}");
+    assert!(skewed.is_empty(), "{skewed:?}");
 }
 
 #[test]

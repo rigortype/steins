@@ -487,10 +487,11 @@ assert(
   `only the made-up name is undefined (got lines ${JSON.stringify(undefinedLines)})`,
 );
 
-// 11. The engine is at the catalog's pinned minor (issue #1153), so the
-//     catalog-backed is-a verdict (ADR-0052 A11) is live: a method missing on
-//     every class that can pass the `instanceof` is reported, as it is natively.
-//     An engine one minor off the pin reports nothing here.
+// 11. The engine is at the catalog's pinned minor (issue #1153), so an is-a
+//     verdict whose walk reads the builtin catalog (ADR-0049 A11) is live: a
+//     method missing on every class that can pass the `instanceof` is reported
+//     even beside a class over a builtin parent, as it is natively. An engine
+//     one minor off the pin demotes that walk and reports nothing here.
 const DESCENDANTS = `<?php
 interface Named { public function name(): string; }
 class Account { public function id(): int { return 1; } }
@@ -500,12 +501,13 @@ final class NamedAccount extends Account implements Named {
 function f(Account $a): void {
     if ($a instanceof Named) { echo $a->missing(); }
 }
+class Failure extends \\RuntimeException {}
 `;
 const descendants = await driveReplay({ analyze: analyzer(DESCENDANTS, "contracts"), answer, table });
 const descendantIds = descendants.value.findings.map((f) => f.id);
 assert(
   descendants.status === "converged" && descendantIds.includes("call.undefined-method"),
-  `the pinned-minor engine reports the missing method (got: ${descendantIds.join(", ") || "nothing"})`,
+  `the pinned-minor engine reports the missing method past a catalog walk (got: ${descendantIds.join(", ") || "nothing"})`,
 );
 
 process.exit(failures === 0 ? 0 : 1);

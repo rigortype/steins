@@ -1,6 +1,14 @@
 # hierarchy.toml — builtin class/interface/enum hierarchy mined from php-src stubs
 # php-src tag: php-8.6.0 (48a5ee8a311db69103a6fa25b330e5ff3847af3d)
 # php-src commit: 8aaada3f9605d81a38b8240f93c7389dfbc77ef9
+# Window: the stubs at every tag below were read, oldest first, and merged by
+# merge_hierarchy.py. A row absent at an older tag carries `since`, the first
+# minor whose stubs declare it; a row without one is declared at every tag.
+# window tag: php-8.4.26 (e857632a369b1c390720d4358fe029afe7af4408) commit c31ae58ecbedc7a85dac0eee5a6a88da73543e70
+# window tag: php-8.5.11 (597eb0b4e32cc8802e112fe13cc92fb5636a1781) commit 678778973bb4d4185c06ef1320de50f1a975d3c8
+# window tag: php-8.6.0 (48a5ee8a311db69103a6fa25b330e5ff3847af3d) commit 8aaada3f9605d81a38b8240f93c7389dfbc77ef9
+# Rows whose generated columns change inside the window: none
+# Rows newer than php-8.4.26: 15 since 8.5, 43 since 8.6
 # Names preserve declared casing; Steins lowercases at its seam.
 # Namespaced names are fully-qualified (no leading backslash).
 # Test-only extensions (ext/zend_test, ext/skeleton, ext/dl_test, sapi/*) are EXCLUDED.
@@ -68,6 +76,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.5'
 source = 'Zend/zend_attributes.stub.php:94'
 
 [[class]]
@@ -76,6 +85,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.5'
 source = 'Zend/zend_attributes.stub.php:105'
 
 [[class]]
@@ -386,6 +396,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.5'
 source = 'ext/curl/curl.stub.php:3770'
 
 [[class]]
@@ -512,6 +523,7 @@ name = 'Time\TimeException'
 kind = 'class'
 extends = ['Exception']
 implements = []
+since = '8.6'
 source = 'ext/date/time.stub.php:7'
 
 [[class]]
@@ -520,6 +532,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.6'
 source = 'ext/date/time.stub.php:12'
 
 [[class]]
@@ -957,6 +970,7 @@ name = 'Filter\FilterException'
 kind = 'class'
 extends = ['Exception']
 implements = []
+since = '8.5'
 source = 'ext/filter/filter.stub.php:327'
 
 [[class]]
@@ -964,6 +978,7 @@ name = 'Filter\FilterFailedException'
 kind = 'class'
 extends = ['Filter\FilterException']
 implements = []
+since = '8.5'
 source = 'ext/filter/filter.stub.php:329'
 
 [[class]]
@@ -1096,6 +1111,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.5'
 source = 'ext/intl/listformatter/listformatter.stub.php:9'
 
 [[class]]
@@ -1132,6 +1148,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.6'
 source = 'ext/intl/rangeformatter/rangeformatter.stub.php:9'
 
 [[class]]
@@ -1278,6 +1295,7 @@ name = 'Openssl\OpensslException'
 kind = 'class'
 extends = ['Exception']
 implements = []
+since = '8.6'
 source = 'ext/openssl/openssl.stub.php:7'
 
 [[class]]
@@ -1286,6 +1304,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.6'
 source = 'ext/openssl/openssl.stub.php:14'
 
 [[class]]
@@ -1294,6 +1313,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.6'
 source = 'ext/openssl/openssl.stub.php:35'
 
 [[class]]
@@ -1802,6 +1822,7 @@ name = 'Snmp\Mib'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/snmp/snmp.stub.php:284'
 
 [[class]]
@@ -1809,6 +1830,7 @@ name = 'Snmp\OidOutput'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/snmp/snmp.stub.php:291'
 
 [[class]]
@@ -1816,6 +1838,7 @@ name = 'Snmp\Output'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/snmp/snmp.stub.php:301'
 
 [[class]]
@@ -1823,6 +1846,7 @@ name = 'Snmp\StringOutput'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/snmp/snmp.stub.php:313'
 
 [[class]]
@@ -1906,6 +1930,7 @@ extends = []
 implements = []
 final = true
 guard = 'defined(crypto_xof_shake128_STATEBYTES)'
+since = '8.6'
 source = 'ext/sodium/libsodium.stub.php:949'
 
 [[class]]
@@ -1915,6 +1940,7 @@ extends = []
 implements = []
 final = true
 guard = 'defined(crypto_xof_shake128_STATEBYTES)'
+since = '8.6'
 source = 'ext/sodium/libsodium.stub.php:965'
 
 [[class]]
@@ -1924,6 +1950,7 @@ extends = []
 implements = []
 final = true
 guard = 'defined(crypto_xof_shake128_STATEBYTES)'
+since = '8.6'
 source = 'ext/sodium/libsodium.stub.php:981'
 
 [[class]]
@@ -1933,6 +1960,7 @@ extends = []
 implements = []
 final = true
 guard = 'defined(crypto_xof_shake128_STATEBYTES)'
+since = '8.6'
 source = 'ext/sodium/libsodium.stub.php:997'
 
 [[class]]
@@ -2363,6 +2391,7 @@ name = 'SortDirection'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/standard/basic_functions.stub.php:94'
 
 [[class]]
@@ -2400,6 +2429,7 @@ name = 'Io\IoException'
 kind = 'class'
 extends = ['Exception']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:9'
 
 [[class]]
@@ -2407,6 +2437,7 @@ name = 'Io\Poll\Backend'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:15'
 
 [[class]]
@@ -2414,6 +2445,7 @@ name = 'Io\Poll\Event'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:33'
 
 [[class]]
@@ -2421,6 +2453,7 @@ name = 'Io\Poll\Handle'
 kind = 'interface'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:43'
 
 [[class]]
@@ -2429,6 +2462,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:51'
 
 [[class]]
@@ -2437,6 +2471,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:82'
 
 [[class]]
@@ -2444,6 +2479,7 @@ name = 'Io\Poll\PollException'
 kind = 'class'
 extends = ['Io\IoException']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:94'
 
 [[class]]
@@ -2452,6 +2488,7 @@ kind = 'class'
 extends = ['Io\Poll\PollException']
 implements = []
 abstract = true
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:96'
 
 [[class]]
@@ -2459,6 +2496,7 @@ name = 'Io\Poll\FailedContextInitializationException'
 kind = 'class'
 extends = ['Io\Poll\FailedPollOperationException']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:135'
 
 [[class]]
@@ -2466,6 +2504,7 @@ name = 'Io\Poll\FailedHandleAddException'
 kind = 'class'
 extends = ['Io\Poll\FailedPollOperationException']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:137'
 
 [[class]]
@@ -2473,6 +2512,7 @@ name = 'Io\Poll\FailedWatcherModificationException'
 kind = 'class'
 extends = ['Io\Poll\FailedPollOperationException']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:139'
 
 [[class]]
@@ -2480,6 +2520,7 @@ name = 'Io\Poll\FailedPollWaitException'
 kind = 'class'
 extends = ['Io\Poll\FailedPollOperationException']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:141'
 
 [[class]]
@@ -2487,6 +2528,7 @@ name = 'Io\Poll\BackendUnavailableException'
 kind = 'class'
 extends = ['Io\Poll\PollException']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:143'
 
 [[class]]
@@ -2494,6 +2536,7 @@ name = 'Io\Poll\InactiveWatcherException'
 kind = 'class'
 extends = ['Io\Poll\PollException']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:145'
 
 [[class]]
@@ -2501,6 +2544,7 @@ name = 'Io\Poll\HandleAlreadyWatchedException'
 kind = 'class'
 extends = ['Io\Poll\PollException']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:147'
 
 [[class]]
@@ -2508,6 +2552,7 @@ name = 'Io\Poll\InvalidHandleException'
 kind = 'class'
 extends = ['Io\Poll\PollException']
 implements = []
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:149'
 
 [[class]]
@@ -2516,6 +2561,7 @@ kind = 'class'
 extends = []
 implements = ['Io\Poll\Handle']
 final = true
+since = '8.6'
 source = 'ext/standard/io_poll.stub.php:157'
 
 [[class]]
@@ -2584,6 +2630,7 @@ name = 'Uri\UriException'
 kind = 'class'
 extends = ['Exception']
 implements = []
+since = '8.5'
 source = 'ext/uri/php_uri.stub.php:10'
 
 [[class]]
@@ -2591,6 +2638,7 @@ name = 'Uri\UriError'
 kind = 'class'
 extends = ['Error']
 implements = []
+since = '8.5'
 source = 'ext/uri/php_uri.stub.php:15'
 
 [[class]]
@@ -2598,6 +2646,7 @@ name = 'Uri\InvalidUriException'
 kind = 'class'
 extends = ['Uri\UriException']
 implements = []
+since = '8.5'
 source = 'ext/uri/php_uri.stub.php:20'
 
 [[class]]
@@ -2605,6 +2654,7 @@ name = 'Uri\UriComparisonMode'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.5'
 source = 'ext/uri/php_uri.stub.php:24'
 
 [[class]]
@@ -2612,6 +2662,7 @@ name = 'Uri\Rfc3986\UriType'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/uri/php_uri.stub.php:32'
 
 [[class]]
@@ -2619,6 +2670,7 @@ name = 'Uri\Rfc3986\UriHostType'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/uri/php_uri.stub.php:40'
 
 [[class]]
@@ -2627,6 +2679,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.6'
 source = 'ext/uri/php_uri.stub.php:49'
 
 [[class]]
@@ -2635,6 +2688,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.5'
 source = 'ext/uri/php_uri.stub.php:79'
 
 [[class]]
@@ -2642,6 +2696,7 @@ name = 'Uri\WhatWg\InvalidUrlException'
 kind = 'class'
 extends = ['Uri\InvalidUriException']
 implements = []
+since = '8.5'
 source = 'ext/uri/php_uri.stub.php:155'
 
 [[class]]
@@ -2649,6 +2704,7 @@ name = 'Uri\WhatWg\UrlValidationErrorType'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.5'
 source = 'ext/uri/php_uri.stub.php:162'
 
 [[class]]
@@ -2657,6 +2713,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.5'
 source = 'ext/uri/php_uri.stub.php:196'
 
 [[class]]
@@ -2664,6 +2721,7 @@ name = 'Uri\WhatWg\UrlHostType'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/uri/php_uri.stub.php:205'
 
 [[class]]
@@ -2672,6 +2730,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.6'
 source = 'ext/uri/php_uri.stub.php:214'
 
 [[class]]
@@ -2680,6 +2739,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.5'
 source = 'ext/uri/php_uri.stub.php:248'
 
 [[class]]
@@ -2687,6 +2747,7 @@ name = 'Uri\WhatWg\UrlPercentEncodingMode'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'ext/uri/php_uri.stub.php:321'
 
 [[class]]
@@ -2746,6 +2807,7 @@ name = 'StreamErrorCode'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'main/streams/stream_errors.stub.php:9'
 
 [[class]]
@@ -2753,6 +2815,7 @@ name = 'StreamErrorMode'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'main/streams/stream_errors.stub.php:112'
 
 [[class]]
@@ -2760,6 +2823,7 @@ name = 'StreamErrorStore'
 kind = 'enum'
 extends = []
 implements = []
+since = '8.6'
 source = 'main/streams/stream_errors.stub.php:119'
 
 [[class]]
@@ -2768,6 +2832,7 @@ kind = 'class'
 extends = []
 implements = []
 final = true
+since = '8.6'
 source = 'main/streams/stream_errors.stub.php:128'
 
 [[class]]
@@ -2775,5 +2840,6 @@ name = 'StreamException'
 kind = 'class'
 extends = ['Exception']
 implements = []
+since = '8.6'
 source = 'main/streams/stream_errors.stub.php:137'
 

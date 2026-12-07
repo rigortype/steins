@@ -1019,13 +1019,15 @@ mod replay {
         findings.iter().map(|f| f["id"].as_str().expect("id").to_owned()).collect()
     }
 
-    /// What the playground's PHP 8.5 loses beyond the curated rows, which its
-    /// 32-bit width already turned off: the catalog-backed is-a verdict (ADR-0052
-    /// A11) is demoted at a minor other than the pin, so a method missing on every
-    /// class that can pass an `instanceof` against an interface is no longer
-    /// reported. The same 32-bit machine at the pinned minor reports it.
+    /// What the playground's PHP 8.5 keeps and loses of the declared-receiver lane
+    /// beyond the curated rows, which its 32-bit width already turned off. A minor
+    /// other than the pin demotes an is-a verdict whose walk read the builtin catalog
+    /// (ADR-0049 A11, amended 2026-12-06), not the lane: a method missing on every
+    /// class that can pass an `instanceof` against a project interface is reported on
+    /// 8.5 as on the pin, and the same snippet beside one class over a builtin parent
+    /// is reported on the pin only.
     #[test]
-    fn the_playground_engine_off_the_pinned_minor_loses_the_descendant_closure() {
+    fn the_playground_engine_off_the_pinned_minor_demotes_only_a_catalog_walk() {
         const SRC: &str = "<?php
 interface Named { public function name(): string; }
 class Account { public function id(): int { return 1; } }
@@ -1036,10 +1038,18 @@ function f(Account $a): void {
     if ($a instanceof Named) { echo $a->missing(); }
 }
 ";
-        assert_eq!(contract_ids_at(SRC, php_wasm_env()), Vec::<String>::new(), "8.5 is skewed");
+        let over_a_builtin = format!("{SRC}class Failure extends \\RuntimeException {{}}\n");
         let mut pinned = php_wasm_env();
         pinned["php_version"] = serde_json::json!("8.6.0");
-        assert_eq!(contract_ids_at(SRC, pinned), vec!["call.undefined-method"], "the pin reports it");
+        let reported = vec!["call.undefined-method"];
+        assert_eq!(contract_ids_at(SRC, php_wasm_env()), reported, "project edges only");
+        assert_eq!(contract_ids_at(SRC, pinned.clone()), reported, "the pin reports it");
+        assert_eq!(
+            contract_ids_at(&over_a_builtin, php_wasm_env()),
+            Vec::<String>::new(),
+            "8.5 is skewed, and the walk from `Failure` reads the catalog"
+        );
+        assert_eq!(contract_ids_at(&over_a_builtin, pinned), reported, "the pin reports it");
     }
 
     /// A run that could not reach the engine describes nothing, and SAYS so:

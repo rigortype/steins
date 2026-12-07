@@ -22,7 +22,7 @@
 //!                            derive the ADR-0097 §2.6 migrated-class table at declared_returns.toml's pin
 //!   mine-param-facts [--php PATH]… [--merge TOML]…
 //!                            union the engines' own arginfo into the parameter-facts TOML
-//!   mine-resource-params [--php-src DIR]
+//!   mine-resource-params [--php-src DIR]…
 //!                            scan php-src's stubs for `@param resource` positions into the resource-params TOML
 //!   nsrt [DIR]               assertType harness (oracle idea B) over phpstan-src nsrt
 //!   perf <DIR>… [--runs N] [--bless] [--no-php] [--warm] [--paranoid] [--edits] [--check-rss] [--baseline PATH]
@@ -186,16 +186,19 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "mine-resource-params",
-        usage: "[--php-src DIR]",
+        usage: "[--php-src DIR]…",
         run: |args| {
-            // `--php-src DIR`: the pinned php-src checkout whose stubs are scanned
-            // (ADR-0097 §2.5); the default is the checkout `resource_returns.toml`
-            // was read from.
-            let php_src = args
+            // `--php-src DIR`, repeatable: a php-src checkout per minor of the PHP
+            // version window, oldest first and the pin last (ADR-0097 §2.5, issue
+            // #1162). The pin's stubs are the table, and the run refuses when an older
+            // tag disagrees on a function both declare; the default is the checkout
+            // `resource_returns.toml` was read from.
+            let php_srcs: Vec<&str> = args
                 .windows(2)
-                .find(|w| w[0] == "--php-src")
-                .map(|w| w[1].as_str());
-            outcome(mine_resource_params::run(php_src))
+                .filter(|w| w[0] == "--php-src")
+                .map(|w| w[1].as_str())
+                .collect();
+            outcome(mine_resource_params::run(&php_srcs))
         },
     },
     Command {

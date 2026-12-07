@@ -2954,6 +2954,12 @@ pub enum CondOperand {
         /// `$x?->p`) — what a test of it is a test of, so a branch the walk cannot
         /// decide over a proven `$x` forgets `$x` (ADR-0043's 2026-10-11 amendment).
         reads: Vec<String>,
+        /// The property this operand **is**, `(var, name)`, when it is a read
+        /// `$var->name` that [`ArgValue::PropFetch`] represents (issue #1159), so a
+        /// guard over a property the walk holds a proven value for is decided as a
+        /// guard over a variable is. `None` for every other operand. A read, not a
+        /// writer: the invalidation fields above stay empty for it.
+        prop: Option<(String, String)>,
     },
 }
 

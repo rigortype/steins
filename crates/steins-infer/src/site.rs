@@ -24,6 +24,8 @@ mod contract;
 pub(crate) mod engine;
 pub(crate) mod method;
 mod operator;
+#[cfg(test)]
+pub(crate) use operator::may_stand_in;
 pub(crate) use operator::declarers;
 mod printf;
 pub(crate) mod reach;
