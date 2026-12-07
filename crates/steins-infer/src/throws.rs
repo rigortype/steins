@@ -263,13 +263,16 @@ fn escape_through_guards(cx: &Cx, sub: &str, guards: &[Vec<ResolvedCatch>]) -> C
 /// futures (issue #489 / ADR-0092 §5): the rows become the persisted
 /// per-declaration summaries, while propagation re-runs from complete rows at
 /// every generation.
+///
+/// `floor` is the run's analysis floor ([`Cx::new`]).
 pub(crate) fn compute_throws(
     units: &[FileUnit],
     index: &Index,
     facts: &[FileFacts],
+    floor: Option<(u16, u16)>,
 ) -> HashMap<Sym, ThrowSet> {
-    let (syms, files, rows) = throw_own_rows(units, index, facts);
-    propagate_throws(units, index, &syms, &files, &rows)
+    let (syms, files, rows) = throw_own_rows(units, index, facts, floor);
+    propagate_throws(units, index, &syms, &files, &rows, floor)
 }
 
 /// Classify every unit's own throw contribution into one [`ThrowOwnRow`] per
@@ -280,6 +283,7 @@ fn throw_own_rows(
     units: &[FileUnit],
     index: &Index,
     facts: &[FileFacts],
+    floor: Option<(u16, u16)>,
 ) -> (Vec<Sym>, HashMap<Sym, usize>, HashMap<Sym, ThrowOwnRow>) {
     struct Unit<'a> {
         sym: Sym,
@@ -342,7 +346,7 @@ fn throw_own_rows(
     }
 
     for unit in &ulist {
-        let cx = Cx::new(units, index, unit.file);
+        let cx = Cx::new(units, index, unit.file, floor);
         sym_file.insert(unit.sym.clone(), unit.file);
         let row = rows.entry(unit.sym.clone()).or_insert_with(ThrowOwnRow::new);
         let frame = Frame::new(unit.class_fqn.as_deref(), unit.params, unit.sites);
@@ -372,6 +376,7 @@ fn propagate_throws(
     syms: &[Sym],
     files: &HashMap<Sym, usize>,
     rows: &HashMap<Sym, ThrowOwnRow>,
+    floor: Option<(u16, u16)>,
 ) -> HashMap<Sym, ThrowSet> {
     let mut facts: HashMap<Sym, HashMap<ThrowFact, Certainty>> =
         rows.iter().map(|(s, r)| (s.clone(), r.facts.clone())).collect();
@@ -381,7 +386,7 @@ fn propagate_throws(
         let mut changed = false;
         for sym in syms {
             let file = files[sym];
-            let cx = Cx::new(units, index, file);
+            let cx = Cx::new(units, index, file, floor);
             let Some(row) = rows.get(sym) else { continue };
             for (callee, guards) in &row.edges {
                 let incoming = gaps.get(callee).copied().unwrap_or_default();
@@ -592,7 +597,7 @@ pub(crate) fn throw_diagnostics(
         if !fx.spells(fi, Gate::Throws) {
             continue;
         }
-        let cx = Cx::new(units, index, fi);
+        let cx = Cx::new(units, index, fi, fx.php_floor());
         for f in cx.tree().functions() {
             let declared = declared_throws(&cx, f.span.start, f.docblock.as_deref());
             if declared.is_empty() {
@@ -693,7 +698,7 @@ fn emit_undeclared(
         if covered {
             continue; // Yes (covered) or Maybe (unproven) → silent
         }
-        let ocx = Cx::new(units, index, ofile);
+        let ocx = Cx::new(units, index, ofile, cx.analysis_floor);
         let pos = ocx.tree().position(fact.offset);
         let simple = last_segment(&fact.class);
         let msg = format!(
@@ -772,7 +777,7 @@ fn collect_abstraction_throws(cx: &Cx, class: &ClassDecl, method: &str) -> Vec<(
         out.push(p);
     }
     for (display, file, im) in interface_abstraction_methods(cx, class, method) {
-        let icx = Cx::new(cx.units, cx.index, file);
+        let icx = Cx::new(cx.units, cx.index, file, cx.analysis_floor);
         let declared = declared_throws(&icx, im.span.start, im.docblock.as_deref());
         if !declared.is_empty() {
             out.push((display, declared));
@@ -801,7 +806,7 @@ fn nearest_parent_throws(cx: &Cx, class: &ClassDecl, method: &str) -> Option<(St
         // a composition that declines leaves the nearest one unknown.
         if let Some(held) = cx.held_method(file, cd, method).ok()? {
             let (file, pm) = (held.file, held.decl);
-            let pcx = Cx::new(cx.units, cx.index, file);
+            let pcx = Cx::new(cx.units, cx.index, file, cx.analysis_floor);
             let declared = declared_throws(&pcx, pm.span.start, pm.docblock.as_deref());
             if !declared.is_empty() {
                 return Some((cd.name.clone(), declared));
@@ -860,7 +865,7 @@ mod subtype_tests {
         let tree = LazyTree::ready(SourceTree::parse(src));
         let units = [FileUnit { path: "t.php", tree: &tree }];
         let index = Index::from_units(&units);
-        f(&Cx::new(&units, &index, 0))
+        f(&Cx::new(&units, &index, 0, Some(steins_catalog::PINNED_PHP)))
     }
 
     fn sub(src: &str, sub: &str, sup: &str) -> Certainty {

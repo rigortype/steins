@@ -196,7 +196,9 @@ pub fn effect_summaries_file(db: &dyn Db, file: SourceFile) -> Vec<EffectSummary
     let lazy = LazyTree::borrowed(parse(db, file));
     let units = [FileUnit { path: file.path(db), tree: &lazy }];
     let index = Index::from_units(&units);
-    effect_summary_units(&units, &index, 0, &PluginFacts::none(), &EffectsPolicy::none())
+    // One file and no layout: no floor is known.
+    let (plugins, policy) = (PluginFacts::none(), EffectsPolicy::none());
+    effect_summary_units(&units, &index, 0, &plugins, &policy, None)
 }
 
 /// Project-aware effect summaries (issue #65): the same cross-file resolution
@@ -238,7 +240,10 @@ pub fn effect_summaries_project_files(
     let pos: HashMap<SourceFile, usize> =
         handles.iter().enumerate().map(|(i, &f)| (f, i)).collect();
     let index = Index::from_db(db_index, &pos, &units);
-    let fixpoints = Fixpoints::new(&units, &index, project.plugins(db), project.effects(db), &[]);
+    // No engine on this query: the floor is the declaration's alone.
+    let floor = crate::fold_args::analysis_floor_of(None, project.layout(db));
+    let fixpoints =
+        Fixpoints::new(&units, &index, project.plugins(db), project.effects(db), &[], floor);
     targets
         .iter()
         .map(|t| pos.get(t).map_or_else(Vec::new, |&at| summarize_unit(&fixpoints, at)))
@@ -258,9 +263,10 @@ fn annotate_units(
     policy: &EffectsPolicy,
 ) -> Vec<LineFact> {
     let mut facts: Vec<LineFact> = Vec::new();
+    let floor = crate::fold_args::analysis_floor_of(folder.php_minor(), layout);
 
     // 1. Effects (and throws) on each declaration line in the target file.
-    for s in effect_summary_units(units, index, target, plugins, policy) {
+    for s in effect_summary_units(units, index, target, plugins, policy, floor) {
         let throws_present = !s.throws.is_empty() || !s.throws_exhaustive;
         facts.push(LineFact {
             line: s.line,
@@ -285,7 +291,7 @@ fn annotate_units(
     // 2. Value / exact-class facts from the propagation walk of the target file,
     // under the postures step 3 checks with: an `os` pin narrows `PHP_EOL` here
     // exactly as it does in the findings.
-    let cx = Cx { postures, ..Cx::new(units, index, target) };
+    let cx = Cx { postures, ..Cx::new(units, index, target, floor) };
     let mut sink: Vec<Diagnostic> = Vec::new();
     for scope in cx.tree().scopes() {
         analyze_scope(

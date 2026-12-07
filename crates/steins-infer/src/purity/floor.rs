@@ -61,10 +61,11 @@ pub(super) fn enveloped_syms(
     index: &Index,
     registry: &steins_catalog::LabelRegistry,
     policy: &EffectsPolicy,
+    floor: Option<(u16, u16)>,
 ) -> HashMap<Sym, Enveloped> {
     let mut out = HashMap::new();
     for fi in 0..units.len() {
-        let cx = Cx::new(units, index, fi);
+        let cx = Cx::new(units, index, fi, floor);
         for f in cx.tree().functions() {
             let interop = f
                 .effect_envelope

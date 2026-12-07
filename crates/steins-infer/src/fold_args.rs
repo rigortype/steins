@@ -92,6 +92,18 @@ pub(crate) fn effective_php_view(
     view
 }
 
+/// The analysis floor ([`PhpView::analysis_floor`]) of a run over `layout` whose
+/// engine is at `runtime` (`None` with no engine): what every [`crate::cx::Cx`] of the
+/// run carries, the auxiliary passes' included, so a supertype walk reads the same
+/// floor wherever it is asked.
+pub(crate) fn analysis_floor_of(
+    runtime: Option<(u16, u16)>,
+    layout: &steins_db::ProjectLayout,
+) -> Option<(u16, u16)> {
+    effective_php_view(runtime, layout.php_target(), layout.php_target_unreadable())
+        .analysis_floor
+}
+
 /// The project's PHP declaration (issue #28) as [`catalog_window`] reads it. The
 /// manifest has two places for one (`config.platform.php`, `require.php`), so it can
 /// declare none, declare only what the parser reads, or declare a string the parser
@@ -566,7 +578,8 @@ mod php_view_tests {
                 assert_eq!(got, want, "{name}, runtime {runtime:?}");
                 let v = effective_php_view(runtime, t.as_ref(), unreadable);
                 assert_eq!(v.catalog_skew, want == O, "{name}, runtime {runtime:?}");
-                let floor = t.as_ref().map(|t| t.floor).or(runtime).filter(|_| !unreadable);
+                let read = declared != DeclaredPhp::Unreadable;
+                let floor = t.as_ref().map(|t| t.floor).or(runtime).filter(|_| read);
                 assert_eq!(v.analysis_floor, floor, "{name}, runtime {runtime:?}");
             }
         }

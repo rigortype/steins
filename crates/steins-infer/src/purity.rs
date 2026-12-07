@@ -197,8 +197,9 @@ pub(crate) fn compute_effects(
     plugins: &PluginFacts,
     policy: &EffectsPolicy,
     facts: &[FileFacts],
+    floor: Option<(u16, u16)>,
 ) -> HashMap<Sym, EffectSet> {
-    let (syms, rows) = effect_own_rows(units, index, plugins, policy, facts);
+    let (syms, rows) = effect_own_rows(units, index, plugins, policy, facts, floor);
     propagate_effects(&syms, &rows, policy)
 }
 
@@ -211,6 +212,7 @@ fn effect_own_rows(
     plugins: &PluginFacts,
     policy: &EffectsPolicy,
     facts: &[FileFacts],
+    floor: Option<(u16, u16)>,
 ) -> (Vec<Sym>, HashMap<Sym, EffectOwnRow>) {
     // Each effect unit with the file it lives in and its enclosing class FQN.
     struct Unit<'a> {
@@ -274,7 +276,7 @@ fn effect_own_rows(
     }
 
     for unit in &ulist {
-        let cx = Cx::new(units, index, unit.file);
+        let cx = Cx::new(units, index, unit.file, floor);
         let row = rows.entry(unit.sym.clone()).or_insert_with(EffectOwnRow::new);
         let frame = Frame::new(unit.class_fqn.as_deref(), unit.params, unit.sites);
         classify_effect_sites(&cx, &frame, unit.sites, plugins, policy, row);
@@ -557,7 +559,9 @@ pub fn effect_summary(
     let lazy = LazyTree::borrowed(tree);
     let units = [FileUnit { path: "", tree: &lazy }];
     let index = Index::from_units(&units);
-    effect_summary_units(&units, &index, 0, &PluginFacts::none(), &EffectsPolicy::none())
+    // One file and no layout: no floor is known.
+    let (plugins, policy) = (PluginFacts::none(), EffectsPolicy::none());
+    effect_summary_units(&units, &index, 0, &plugins, &policy, None)
 }
 
 /// The proven effect set of every concrete function/method in the `target` file.
@@ -568,8 +572,9 @@ pub(crate) fn effect_summary_units(
     target: usize,
     plugins: &PluginFacts,
     policy: &EffectsPolicy,
+    floor: Option<(u16, u16)>,
 ) -> Vec<EffectSummary> {
-    let fixpoints = Fixpoints::new(units, index, plugins, policy, &[]);
+    let fixpoints = Fixpoints::new(units, index, plugins, policy, &[], floor);
     summarize_unit(&fixpoints, target)
 }
 
@@ -794,8 +799,10 @@ pub fn region_purity_project(
         handles.iter().enumerate().map(|(i, &f)| (f, i)).collect();
     let index = Index::from_db(db_index, &pos, &units);
     let plugins = project.plugins(db);
-    let effects = compute_effects(&units, &index, plugins, project.effects(db), &[]);
-    let throws = compute_throws(&units, &index, &[]);
+    // No engine on this query: the floor is the declaration's alone.
+    let floor = crate::fold_args::analysis_floor_of(None, project.layout(db));
+    let effects = compute_effects(&units, &index, plugins, project.effects(db), &[], floor);
+    let throws = compute_throws(&units, &index, &[], floor);
 
     regions
         .iter()
@@ -812,6 +819,7 @@ pub fn region_purity_project(
                 (*start, *end),
                 &effects,
                 &throws,
+                floor,
             )
         })
         .collect()
@@ -829,9 +837,10 @@ fn region_purity_in(
     region: (u32, u32),
     effects: &HashMap<Sym, EffectSet>,
     throws: &HashMap<Sym, ThrowSet>,
+    floor: Option<(u16, u16)>,
 ) -> RegionPurity {
     let inside = |s: steins_syntax::Span| s.start >= region.0 && s.end <= region.1;
-    let cx = Cx::new(units, index, file);
+    let cx = Cx::new(units, index, file, floor);
     let tree = units[file].tree;
 
     // Every site of this file that falls inside the region, kept with the frame
@@ -1052,14 +1061,14 @@ pub(crate) fn effect_diagnostics(fx: &Fixpoints<'_>) -> Vec<Diagnostic> {
     // The declarations a caller's inherited gap is owed to (the strict floor's
     // discharge 4, ADR-0100 §4): read before the loop, because a callee may live in
     // a file the loop has not reached.
-    let enveloped = floor::enveloped_syms(units, index, registry, policy);
+    let enveloped = floor::enveloped_syms(units, index, registry, policy, fx.php_floor());
     // The `h` and `H` conversions exist from PHP 8.0; only a known floor that reaches it offers
     // them (the locale fix-it), so a floor below it, or one neither declared nor answered by the
     // runtime, offers none.
     let h_ok = fx.php_floor().is_some_and(|floor| floor >= (8, 0));
     let mut out = Vec::new();
     for fi in 0..units.len() {
-        let cx = Cx::new(units, index, fi);
+        let cx = Cx::new(units, index, fi, fx.php_floor());
         for f in cx.tree().functions() {
             // The docblock is read only when no attribute is written — the other
             // half of ADR-0082 §1's shadowing, and the half `operative_bound`

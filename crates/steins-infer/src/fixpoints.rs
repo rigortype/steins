@@ -78,9 +78,11 @@ pub(crate) struct Fixpoints<'a> {
     /// goes, and "analyze" was one undifferentiated number). Zero for a
     /// fixpoint no consumer's gate ever forced.
     spent: std::cell::Cell<(f64, f64)>,
-    /// The lowest PHP `(major, minor)` the run is about: the declared target's floor, else
-    /// the runtime's minor, `None` when neither is known. Read only by the locale fix-it,
-    /// which offers the `h` and `H` conversions (PHP 8.0) only where the floor reaches them.
+    /// The run's analysis floor ([`crate::fold_args::analysis_floor_of`]): the lowest PHP
+    /// `(major, minor)` the run is about. The effect and throw fixpoints build their
+    /// contexts with it, so a supertype walk there reads the floor the main walk reads;
+    /// the locale fix-it offers the `h` and `H` conversions (PHP 8.0) only where it
+    /// reaches them.
     php_floor: Option<(u16, u16)>,
 }
 
@@ -91,6 +93,7 @@ impl<'a> Fixpoints<'a> {
         plugins: &'a PluginFacts,
         policy: &'a EffectsPolicy,
         facts: &'a [facts::FileFacts],
+        php_floor: Option<(u16, u16)>,
     ) -> Self {
         Self {
             units,
@@ -101,14 +104,8 @@ impl<'a> Fixpoints<'a> {
             effects: std::cell::OnceCell::new(),
             throws: std::cell::OnceCell::new(),
             spent: std::cell::Cell::new((0.0, 0.0)),
-            php_floor: None,
+            php_floor,
         }
-    }
-
-    /// This holder with the run's PHP floor ([`Self::php_floor`]).
-    pub(crate) fn with_php_floor(mut self, floor: Option<(u16, u16)>) -> Self {
-        self.php_floor = floor;
-        self
     }
 
     /// The lowest PHP minor the run is about, where one is known.
@@ -187,6 +184,7 @@ impl<'a> Fixpoints<'a> {
                 self.plugins,
                 self.policy,
                 self.facts,
+                self.php_floor,
             );
             let (_, throws) = self.spent.get();
             self.spent.set((ms(t), throws));
@@ -198,7 +196,7 @@ impl<'a> Fixpoints<'a> {
     pub(crate) fn throws(&self) -> &HashMap<Sym, throws::ThrowSet> {
         self.throws.get_or_init(|| {
             let t = clock();
-            let out = throws::compute_throws(self.units, self.index, self.facts);
+            let out = throws::compute_throws(self.units, self.index, self.facts, self.php_floor);
             let (effects, _) = self.spent.get();
             self.spent.set((effects, ms(t)));
             out

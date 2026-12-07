@@ -538,7 +538,7 @@ mod tests {
         let units = [FileUnit { path: "t.php", tree: &tree }];
         let index = Index::from_units(&units);
         let mut facts = vec![FileFacts::from_tree("t.php", units[0].tree)];
-        fill_rows(&mut facts, &units, &index, &PluginFacts::none(), &EffectsPolicy::none());
+        fill_rows(&mut facts, &units, &index, &PluginFacts::none(), &EffectsPolicy::none(), None);
         facts.remove(0)
     }
 

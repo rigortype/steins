@@ -700,7 +700,11 @@ fn analyze(
         loaded.facts[*slot].rows = None;
         loaded.copyable[*slot] = false;
     }
-    fill_rows(&mut loaded.facts, &units, &index, p.plugins, p.effects);
+    // The rows are persisted and resolution-dependent, so they carry the floor the
+    // pipeline's walk reads (`read_universe`): the generation identity holds both of
+    // its inputs, the layout and the engine's version.
+    let floor = crate::fold_args::analysis_floor_of(crate::Folder::php_minor(folder), p.layout);
+    fill_rows(&mut loaded.facts, &units, &index, p.plugins, p.effects, floor);
     let mut universe: Option<Fingerprint> = None;
     let mut planner = |verdict: &UniverseVerdict<'_>| -> Vec<FilePlan> {
         let digest = universe_digest(verdict);

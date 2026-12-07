@@ -894,10 +894,10 @@ fn an_unreadable_declaration_judges_nothing_on_any_runtime() {
         let caret85 = PhpTarget {
             floor: (8, 5),
             ceiling: Some((8, u16::MAX)),
-            source: PhpTargetSource::Platform,
-            raw: "8.5.0".to_owned(),
+            source: PhpTargetSource::Require,
+            raw: "^8.5".to_owned(),
         };
-        assert_eq!(judged_unreadable(Some(caret85), runtime), 0, "beside `8.5.0`, on {runtime}");
+        assert_eq!(judged_unreadable(Some(caret85), runtime), 0, "`^8.5` read, on {runtime}");
     }
     // The same folder with the flag dropped judges again: the memo follows the flag.
     let mut folder = EngineFolder::with_engine(Engine::pinned().on_php("8.6.0"));

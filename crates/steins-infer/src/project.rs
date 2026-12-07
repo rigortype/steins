@@ -626,7 +626,9 @@ pub fn magic_obstacles_reaching(units: &[FileUnit<'_>], class_fqn: &str) -> Vec<
         return Vec::new();
     }
     let index = Index::from_units(units);
-    magic_obstacles_in_reach(&Cx::new(units, &index, 0), class_fqn)
+    // No layout and no engine: no floor is known. The reach reads project edges and
+    // magic tags, never a catalog row's verdict.
+    magic_obstacles_in_reach(&Cx::new(units, &index, 0, None), class_fqn)
 }
 
 /// Whether a function-call reference resolves to a **user** function defined in

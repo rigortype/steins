@@ -131,7 +131,19 @@ pub(crate) struct Cx<'a> {
 const INDEX_CARRYING_FOLD: &str = "array_unique";
 
 impl<'a> Cx<'a> {
-    pub(crate) fn new(units: &'a [FileUnit<'a>], index: &'a Index, cur: usize) -> Self {
+    /// An auxiliary pass's context: no dam, default postures, no fold config. The
+    /// analysis floor is the one run-wide input it must still carry, because every
+    /// supertype walk reads it ([`Self::row_newer_than_floor`]): the run's floor
+    /// ([`crate::fixpoints::Fixpoints::php_floor`], the outer context's
+    /// `analysis_floor`, or [`crate::fold_args::analysis_floor_of`] where only a
+    /// layout is at hand). `None` is "no floor known", which reads every row a window
+    /// minor lacks as newer; pass it only where that is the run's own answer.
+    pub(crate) fn new(
+        units: &'a [FileUnit<'a>],
+        index: &'a Index,
+        cur: usize,
+        analysis_floor: Option<(u16, u16)>,
+    ) -> Self {
         Self {
             units,
             index,
@@ -140,7 +152,7 @@ impl<'a> Cx<'a> {
             postures: RuntimePostures::default(),
             php_minor: None,
             catalog_skew: false,
-            analysis_floor: None,
+            analysis_floor,
             version_id: None,
             purity: None,
             php_target: None,

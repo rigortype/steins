@@ -101,10 +101,12 @@ pub fn sweep_escapes(db: &dyn Db, project: Project) -> EscapeSweep {
         handles.iter().enumerate().map(|(i, &f)| (f, i)).collect();
     let index = Index::from_db(db_index, &pos, &units);
 
-    let throws = compute_throws(&units, &index, &[]);
+    // No engine on this query: the floor is the declaration's alone.
+    let floor = crate::fold_args::analysis_floor_of(None, project.layout(db));
+    let throws = compute_throws(&units, &index, &[], floor);
     let mut out = EscapeSweep::default();
     for fi in 0..units.len() {
-        let cx = Cx::new(&units, &index, fi);
+        let cx = Cx::new(&units, &index, fi, floor);
         for f in cx.tree().functions() {
             let sym = Sym::Func(f.fqn.clone());
             if let Some(d) = decl_escapes(&cx, &throws, &sym, f.span.start, f.docblock.as_deref()) {

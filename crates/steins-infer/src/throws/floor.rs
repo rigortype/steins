@@ -49,7 +49,7 @@ pub(super) fn enveloped_syms(fx: &Fixpoints<'_>) -> HashSet<Sym> {
         if !fx.spells(fi, Gate::Throws) {
             continue;
         }
-        let cx = Cx::new(units, index, fi);
+        let cx = Cx::new(units, index, fi, fx.php_floor());
         for f in cx.tree().functions() {
             if bounds_something(&declared_throws(&cx, f.span.start, f.docblock.as_deref())) {
                 out.insert(Sym::Func(f.fqn.clone()));

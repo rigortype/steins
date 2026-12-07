@@ -90,9 +90,11 @@ pub fn sweep_free_functions(db: &dyn Db, project: Project) -> FreeFnSweep {
         handles.iter().enumerate().map(|(i, &f)| (f, i)).collect();
     let index = Index::from_db(db_index, &pos, &units);
 
+    // No engine on this query: the floor is the declaration's alone.
+    let floor = crate::fold_args::analysis_floor_of(None, project.layout(db));
     let mut out = FreeFnSweep::default();
     for fi in 0..units.len() {
-        let cx = Cx::new(&units, &index, fi);
+        let cx = Cx::new(&units, &index, fi, floor);
         let tree = cx.tree();
         let path = cx.path();
         for call in tree.calls() {
@@ -300,9 +302,11 @@ pub fn sweep_methods(db: &dyn Db, project: Project) -> MethodSweep {
 
     let mut out = MethodSweep::default();
     let empty_store = Store::default();
+    // No engine on this query: the floor is the declaration's alone.
+    let floor = crate::fold_args::analysis_floor_of(None, project.layout(db));
 
     for fi in 0..units.len() {
-        let cx = Cx::new(&units, &index, fi);
+        let cx = Cx::new(&units, &index, fi, floor);
         let tree = cx.tree();
         let path = cx.path();
 
