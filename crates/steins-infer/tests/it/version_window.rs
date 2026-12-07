@@ -69,13 +69,25 @@ fn run(
     declared: Option<PhpTarget>,
     id: &str,
 ) -> Vec<Diagnostic> {
+    run_declared(files, minor, (declared, false), id)
+}
+
+/// [`run`] with the declaration whole: the readable target, and whether a declared
+/// string was unreadable (issue #1112).
+fn run_declared(
+    files: &[(&str, &str)],
+    minor: (u16, u16),
+    (declared, unreadable): (Option<PhpTarget>, bool),
+    id: &str,
+) -> Vec<Diagnostic> {
     let root = GoverningRoot::new(
         PathBuf::from("/proj/composer.json"),
         PathBuf::from("/proj"),
         vec![PathBuf::from("/proj/vendor")],
         vec![],
     )
-    .with_php_target(declared.clone());
+    .with_php_target(declared.clone())
+    .with_php_target_unreadable(unreadable);
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![root]);
     let db = SteinsDatabase::default();
     let handles: Vec<SourceFile> = files
@@ -270,5 +282,25 @@ fn s2_an_edge_php_8_4_added_is_read_only_inside_the_window() {
     for (rt, declared) in below_window_cells() {
         let got = lines(&[("s2.php", S2)], rt, declared.clone(), CALL_UNDEFINED_METHOD_ID);
         assert!(got.is_empty(), "runtime {rt:?}, target {declared:?}: {got:?}");
+    }
+}
+
+#[test]
+fn an_unreadable_declaration_is_outside_the_window_on_every_runtime() {
+    // `"php": ">= 8.1"` (issue #1112) on an 8.4 to 8.6 engine: the declaration may
+    // reach 8.1, where K4's deletion rides rows nothing verified, so the walk is
+    // demoted as `^8.1`'s is. K1 rides project edges only and still reports.
+    let k4 = [("k4.php", K4)];
+    let k1 = [("intersection.php", K1)];
+    for rt in [(8, 4), (8, 5), (8, 6)] {
+        for declared in [None, Some(caret(5))] {
+            let shape = (declared.clone(), true);
+            let got = run_declared(&k4, rt, shape.clone(), CALL_UNDEFINED_METHOD_ID);
+            assert!(got.is_empty(), "K4, runtime {rt:?}, beside {declared:?}: {got:?}");
+            if declared.as_ref().is_none_or(|t| t.contains(rt)) {
+                let got = run_declared(&k1, rt, shape, CALL_UNDEFINED_METHOD_ID);
+                assert_eq!(got.len(), 1, "K1, runtime {rt:?}, beside {declared:?}");
+            }
+        }
     }
 }

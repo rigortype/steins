@@ -386,7 +386,10 @@ pub(crate) fn analyze_check(req: &CheckRequest<'_>) -> Result<CheckOutcome, Setu
             let loaded =
                 load_project(req.files, req.paths, plugin_allow.as_deref(), effects_policy);
             // Target PHP range (issue #28) gates the folder's absence family and curated facts.
-            folder.set_php_target(loaded.layout.php_target().cloned());
+            folder.set_php_declaration(
+                loaded.layout.php_target().cloned(),
+                loaded.layout.php_target_unreadable(),
+            );
             for w in said {
                 errln!("steins: {w}");
             }

@@ -149,7 +149,7 @@ use project::Index;
 pub use progress::{InFlightFile, Progress, ProgressSnapshot};
 pub use walk_fleet::WALK_WORKERS_ENV;
 pub use walk_plan::Divergence;
-pub use fold_args::{CatalogWindow, catalog_window};
+pub use fold_args::{CatalogWindow, DeclaredPhp, catalog_window};
 
 pub(crate) use fact_util::{
     arg_abstract_fact, contract_touches_class, describe_fact, fact_admitting_null, fact_is_int,

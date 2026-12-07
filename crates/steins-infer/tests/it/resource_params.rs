@@ -877,6 +877,37 @@ fn a_declared_target_outside_the_window_judges_nothing() {
     assert_eq!(caret, 0, "runtime below the range");
 }
 
+/// `fwrite('x', 'y')` under a declaration the parser could not read (issue #1112):
+/// `target` is the readable string beside it, if any.
+fn judged_unreadable(target: Option<PhpTarget>, runtime: &str) -> usize {
+    let mut folder = EngineFolder::with_engine(Engine::pinned().on_php(runtime));
+    folder.set_php_declaration(target, true);
+    findings_with(&strict("fwrite('x', 'y');\n"), &mut folder).iter().filter(|d| d.id == ID).count()
+}
+
+#[test]
+fn an_unreadable_declaration_judges_nothing_on_any_runtime() {
+    // `"php": ">= 8.1"` is declared but unread: it may reach below the window, so the
+    // window is not confirmed by the runtime alone (issue #1160 B1).
+    for runtime in ["8.4.12", "8.5.10", "8.6.0"] {
+        assert_eq!(judged_unreadable(None, runtime), 0, "unreadable alone, on {runtime}");
+        let caret85 = PhpTarget {
+            floor: (8, 5),
+            ceiling: Some((8, u16::MAX)),
+            source: PhpTargetSource::Platform,
+            raw: "8.5.0".to_owned(),
+        };
+        assert_eq!(judged_unreadable(Some(caret85), runtime), 0, "beside `8.5.0`, on {runtime}");
+    }
+    // The same folder with the flag dropped judges again: the memo follows the flag.
+    let mut folder = EngineFolder::with_engine(Engine::pinned().on_php("8.6.0"));
+    folder.set_php_declaration(None, true);
+    let src = strict("fwrite('x', 'y');\n");
+    assert_eq!(findings_with(&src, &mut folder).iter().filter(|d| d.id == ID).count(), 0);
+    folder.set_php_declaration(None, false);
+    assert_eq!(findings_with(&src, &mut folder).iter().filter(|d| d.id == ID).count(), 1);
+}
+
 #[test]
 fn the_sound_subset_judges_nothing() {
     // `--no-php`: no engine, no tripwire, no row.

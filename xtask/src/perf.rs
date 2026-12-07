@@ -682,7 +682,7 @@ fn cold_run(dir: &Path, posture: Posture) -> Result<ColdRun, String> {
         let _ = parse(&db, input).parse_errors();
     }
     let layout = composer::discover(&[dir.to_path_buf()], dir);
-    let php_target = layout.php_target().cloned();
+    let (php_target, unreadable) = (layout.php_target().cloned(), layout.php_target_unreadable());
     let plugins = steins_db::PluginFacts::discover(&layout, None);
     let project = Project::new(&db, inputs, layout, plugins);
     let load_ms = ms(t_load.elapsed());
@@ -695,7 +695,7 @@ fn cold_run(dir: &Path, posture: Posture) -> Result<ColdRun, String> {
         Posture::Php => SidecarFolder::enabled(),
         Posture::NoPhp => SidecarFolder::new(true),
     };
-    folder.set_php_target(php_target);
+    folder.set_php_declaration(php_target, unreadable);
     let diags = check_project(&db, project, &mut folder);
     let analyze_ms = ms(t_analyze.elapsed());
 
