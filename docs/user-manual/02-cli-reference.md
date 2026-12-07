@@ -1143,9 +1143,9 @@ Baseline
   none (no baseline file; `check --set-baseline` writes one)
 
 Catalog
-  builtin catalog pinned to php-src PHP 8.5
-  analysis target: PHP 8.3 (8.x) — SKEWED against the pin
-  A11 consequence: catalog-backed is-a demoted to Unknown for arm deletion and descendant closure (ADR-0052 amendment A11)
+  builtin catalog read at php-src PHP 8.6, verified for PHP 8.4 to 8.6
+  analysis target: PHP 8.3 (8.x); runtime PHP 8.5 — OUTSIDE the verified window
+  A11 consequence: catalog-backed is-a demoted to Unknown for arm deletion and descendant closure, and the curated return-fact and resource rows are off (ADR-0049 A11)
   hierarchy table: 352 row(s); foldable allowlist: 46 name(s) (freshness context, not a per-project fact)
 
 Registry totality
@@ -1253,7 +1253,7 @@ The known assertion names:
 | Name | Passes when |
 | --- | --- |
 | `sidecar` | The PHP sidecar spawned and answered `env()` this run. |
-| `catalog-pin-match` | The analysis version is **confirmed** to match the catalog's php-src pin (Catalog section). A confirmed skew fails; so does an unconfirmable comparison (no target declared and no PHP sidecar) — `require` is the strictness opt-in, so a guarantee doctor cannot even attempt is a violation, not a free pass (the Catalog section's own text still reports "unskewed" by default — this is stricter only under `require`). |
+| `catalog-pin-match` | The analysis version is **confirmed** to lie inside the catalog's verified window, PHP 8.4 to 8.6 (Catalog section): the declared target's floor (its ceiling clamped to 8.6, so `^8.5` passes) and the runtime minor are both window minors. A version outside it fails; so does an unconfirmable comparison (no target declared and no PHP sidecar) — `require` is the strictness opt-in, so a guarantee doctor cannot even attempt is a violation, not a free pass (the Catalog section's own text still reads an unconfirmed window as inside by default — this is stricter only under `require`). The name is kept from the days the window was one minor. |
 | `no-monkey-patch` | No `uopz`/`runkit7`/`Componere` extension is loaded (Runtime section, ADR-0049 A9). |
 | `no-dormant-baseline` | The baseline carries no dormant entries (Baseline section); vacuously true with no baseline at all. |
 

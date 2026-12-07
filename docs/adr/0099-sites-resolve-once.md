@@ -950,7 +950,10 @@ on 8.5.11 stay what they were.
    program set on the context (`stream_context_create`, `stream_context_set_option` and its
    siblings, which carry no throw row and so leave the registering body a gap), never from the
    handle operation alone, so the handle operations stay on the table.
-3. **A project on another minor is at skew, and that is the designed answer.** The lanes that
+3. **A project on another minor is at skew, and that is the designed answer.** *Superseded
+   2026-12-08 by ADR-0049's amendment of that date (issue #1163): the lanes below follow the
+   catalog's verified window, 8.4 to 8.6, so an 8.5 or 8.4 target or runtime is served again;
+   items 1, 2 and 4 stand.* The lanes that
    require the project's minor to equal the pin stand down for an 8.5 target or an 8.5
    runtime, exactly as they stood down for 8.6 before this amendment: the curated return facts
    (ADR-0056 §2, so `strlen($s)` against `@return negative-int` and `md5($s)` against

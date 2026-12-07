@@ -2207,3 +2207,10 @@ An `assert()` statement is unaffected: it stays `Verified` (the 2026-07-25 amend
 #1095), and so does an `instanceof` guard. See
 [ADR-0106](0106-a-condition-narrows-along-its-paths.md) §2.2, whose envelope path
 (`-if-true`, `-if-false`) reaches the same subtraction.
+
+## Note (2026-12-08): A11 is ADR-0049's (issue #1163)
+
+Code and documents have cited the catalog version-skew demotion as "ADR-0052 amendment
+A11". Its text is ADR-0049's A11 (point 8, with this ADR's §2 and N4 as the consumers it
+governs), and its amendments are there: 2026-12-06 (a verdict, not a lane) and 2026-12-08
+(the pin is the verified window 8.4 to 8.6). Read a citation of "ADR-0052 A11" as that one.
