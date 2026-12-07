@@ -304,3 +304,39 @@ fn an_unreadable_declaration_is_outside_the_window_on_every_runtime() {
         }
     }
 }
+
+const POLYFILL_COUNTABLE: &str = "<?php
+namespace Io\\Poll;
+if (!class_exists(PollException::class)) {
+    class PollException extends \\RuntimeException implements \\Countable {
+        public function count(): int { return 1; }
+    }
+}
+";
+
+const POLY_ACCEPT: &str = "<?php
+final class Mine extends \\Io\\Poll\\PollException {}
+function c(\\Countable $c): int { return count($c); }
+function go(): void { echo c(new Mine('m')), \"\\n\"; }
+";
+
+fn poly_accept(rt: (u16, u16), declared: Option<PhpTarget>) -> Vec<u32> {
+    let files = [
+        ("p1.php", POLYFILL_COUNTABLE),
+        ("alt/p2.php", POLYFILL_COUNTABLE),
+        ("use.php", POLY_ACCEPT),
+    ];
+    lines(&files, rt, declared, "type.argument-mismatch")
+}
+
+#[test]
+fn a_polyfill_of_a_newer_class_is_not_judged_by_its_row_on_an_older_floor() {
+    // 8.4.25 and 8.5.10 with the polyfill loaded: `Mine` is a `Countable` and `c(new
+    // Mine('m'))` prints 1. The 8.6 row says `PollException` is no `Countable`, which
+    // only an 8.6 floor may read (issue #1160 R-row, in acceptance as in deletion).
+    for rt in [(8, 4), (8, 5)] {
+        assert!(poly_accept(rt, None).is_empty(), "runtime {rt:?}");
+        assert!(poly_accept(rt, Some(caret(4))).is_empty(), "`^8.4` on {rt:?}");
+    }
+    assert!(poly_accept((8, 6), Some(caret(5))).is_empty(), "`^8.5` on 8.6");
+}

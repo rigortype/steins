@@ -175,12 +175,20 @@ impl ThrowOwnRow {
 /// so a `@throws` or `catch` naming an interface the class implements produced
 /// a false `throw.undeclared` (issue #852).
 ///
+/// A walk through a catalog row newer than the analysis floor is `Maybe`, as
+/// [`Cx::is_a`] reads it ([`Cx::versioned_verdict`]).
+///
 /// One rule goes past [`Cx::is_a`]: when `super` is provably a class, a name
 /// left unresolved only among the interfaces cannot hide it, because an
 /// interface's supertypes are interfaces. So a class chain that is fully known
 /// still answers `No` when an `implements` entry is an unknown external.
 pub(crate) fn throw_subtype(cx: &Cx, sub_fqn: &str, sup_fqn: &str) -> Certainty {
     let walk = cx.supertype_walk(sub_fqn, sup_fqn);
+    // A row newer than the analysis floor leaves the class chain itself unknown there
+    // (issue #1160): no `chain_closed` rescue.
+    if cx.versioned_verdict(walk) != walk.verdict {
+        return Certainty::Maybe;
+    }
     match walk.verdict {
         IsA::Yes => Certainty::Yes,
         IsA::No => Certainty::No,
