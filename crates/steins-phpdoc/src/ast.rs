@@ -69,6 +69,14 @@ pub enum TypeKind {
     Const(ConstExpr),
     /// `(T is U ? A : B)` and `($param is U ? A : B)`.
     Conditional(Conditional),
+    /// `K of Bound` (or `K as Bound`) written as a generic argument or as the
+    /// key of an unsealed array shape's tail: a template the enclosing type
+    /// declares for itself, as in `array<K of key-of<Config>, Config[K]>` or
+    /// `class-string-map<T of Foo, T>` (phpdoc-parser 2.5's
+    /// `TemplateDeclarationTypeNode`). The grammar reads it in every generic
+    /// argument without a variance keyword; which positions give it a meaning
+    /// is the lowering's business.
+    TemplateDeclaration { name: String, bound: Box<Type> },
     /// A grammar construct Steins keeps opaque: raw source text retained for
     /// rendering, but no envelope.
     Unsupported(String),
@@ -169,7 +177,8 @@ pub enum ShapeKey {
     Ident(String),
 }
 
-/// The `…<V>` / `…<K, V>` type of an unsealed array shape's tail.
+/// The `…<V>` / `…<K, V>` type of an unsealed array shape's tail. The key may
+/// be a [`TypeKind::TemplateDeclaration`]: `…<K of key-of<Config>, Config[K]>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsealedType {
     pub value: Box<Type>,
@@ -285,6 +294,8 @@ impl fmt::Display for TypeKind {
             }
             TypeKind::Const(c) => c.fmt(f),
             TypeKind::Conditional(c) => c.fmt(f),
+            // `TemplateDeclarationTypeNode::__toString`: `as` reprints as `of`.
+            TypeKind::TemplateDeclaration { name, bound } => write!(f, "{name} of {bound}"),
             TypeKind::Unsupported(raw) => f.write_str(raw),
         }
     }

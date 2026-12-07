@@ -37,7 +37,7 @@ use steins_phpdoc::{TagKind, scan_docblock};
 use steins_syntax::CommentKind;
 
 use crate::PHPDOC_UNKNOWN_VOCABULARY_ID;
-use crate::contract::{for_each_child_type, parse_tag_type};
+use crate::contract::{for_each_child_type, parse_tag_type_as_written};
 use crate::cx::Cx;
 use crate::docblock_hygiene::hygiene_diag;
 use crate::project::Diagnostic;
@@ -113,11 +113,16 @@ pub(crate) fn unknown_vocabulary(cx: &Cx, allow: &VocabularyAllowlist, out: &mut
             // `parse_tag_type` is the same seam the envelopes are read through,
             // so this reports on exactly what gets lowered — and a payload the
             // parser rejects is `phpdoc.unparsable`'s finding, never two.
-            let Some(ty) = parse_tag_type(&tag.type_text) else { continue };
+            //
+            // Read as written, not as lowered, on one count: a dependent array
+            // (`class-string-map<T of Foo, foo-bar>`, issue #1169) lowers to an
+            // opaque node, and the spellings inside it denote what they denote
+            // regardless.
+            let Some(ty) = parse_tag_type_as_written(&tag.type_text) else { continue };
             let offset = comment.span.start + tag.tag_span.start;
             // One finding per spelling per tag: `@param foo-bar|list<foo-bar>`
             // is one defect written twice, and the remedy is one edit.
-            let mut seen: Vec<String> = Vec::new();
+            let mut seen = declared_template_names(&ty);
             walk_type(cx, allow, offset, &ty, &mut seen, out);
         }
         // The *declaration* side of the same reservation (ADR-0091 §4.1, issue
@@ -164,7 +169,8 @@ pub(crate) fn unknown_vocabulary(cx: &Cx, allow: &VocabularyAllowlist, out: &mut
             // whether the body runs to the end of the tag: a spelling that denotes
             // nothing denotes nothing whether or not the declaration binds.
             let steins_phpdoc::TypeAliasBody::Local(body) = &decl.body else { continue };
-            let Some(ty) = parse_tag_type(body) else { continue };
+            let Some(ty) = parse_tag_type_as_written(body) else { continue };
+            seen.extend(declared_template_names(&ty));
             walk_type(cx, allow, offset, &ty, &mut seen, out);
         }
     }
@@ -201,6 +207,23 @@ fn walk_type(
         _ => {}
     }
     for_each_child_type(ty, &mut |child| walk_type(cx, allow, offset, child, seen, out));
+}
+
+/// The names the templates declared inside one type take (`K` of
+/// `array<K of string, list<K>>`, issue #1169), normalized as [`report`]'s
+/// `seen` list is: a mention of one is the template, not a spelling to judge.
+/// Exempted tree-wide, which can only withhold a finding, never add one.
+fn declared_template_names(ty: &PType) -> Vec<String> {
+    let mut names = Vec::new();
+    collect_declared_template_names(ty, &mut names);
+    names
+}
+
+fn collect_declared_template_names(ty: &PType, names: &mut Vec<String>) {
+    if let PKind::TemplateDeclaration { name, .. } = &ty.kind {
+        names.push(normalize(name));
+    }
+    for_each_child_type(ty, &mut |child| collect_declared_template_names(child, names));
 }
 
 /// One identifier, judged against the whole allowlist.

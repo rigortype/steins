@@ -13,10 +13,12 @@
 //! (`literal-string`, `callable-string` — provenance, ADR-0038).
 
 mod admit;
+mod key_template;
 pub mod normalize;
 pub mod spell;
 
 pub use admit::{ShapeSpec, admits_fact, admits_val, shape_verdict};
+pub use key_template::erase_key_templates;
 
 use steins_domain::{
     Base, Certainty, Fact, FloatRange, IntRange, KeyClass, Key as DKey, NextInt, PhpStr,
@@ -464,6 +466,9 @@ pub fn lower(ty: &Type) -> ContractTy {
         TypeKind::OffsetAccess { .. } | TypeKind::Conditional(_) | TypeKind::Unsupported(_) => {
             ContractTy::Opaque
         }
+        // A declaration outside the key of a dependent array is an error type
+        // upstream; the dependent array itself is read by `lower_generic`.
+        TypeKind::TemplateDeclaration { .. } => ContractTy::Opaque,
         TypeKind::Const(c) => lower_const(c),
     }
 }
@@ -989,6 +994,15 @@ pub fn lower_generic(base: &str, args: &[steins_phpdoc::ast::GenericArg]) -> Con
     let norm = base.trim_start_matches('\\').to_ascii_lowercase();
     if KNOWN_UNENFORCED.contains(&norm.as_str()) {
         return ContractTy::Opaque;
+    }
+    // `array<K of B, V>` (issue #1169): the plain array that contains it.
+    if args.iter().any(|a| key_template::is_declaration(&a.ty)) {
+        let mut ty = Type::new(
+            steins_phpdoc::ast::Span::new(0, 0),
+            TypeKind::Generic { base: base.to_owned(), args: args.to_vec() },
+        );
+        erase_key_templates(&mut ty);
+        return lower(&ty);
     }
     let arg = |i: usize| args.get(i).map(|a| lower(&a.ty));
     match (norm.as_str(), args.len()) {
@@ -1551,6 +1565,13 @@ fn norm_shape_key(s: &str) -> CKey {
 }
 
 fn lower_shape(shape: &steins_phpdoc::ast::ArrayShape) -> ContractTy {
+    // `array{...<K of B, V>}` (issue #1169): the shape that contains it.
+    if key_template::declares_key(shape) {
+        let mut ty =
+            Type::new(steins_phpdoc::ast::Span::new(0, 0), TypeKind::ArrayShape(shape.clone()));
+        erase_key_templates(&mut ty);
+        return lower(&ty);
+    }
     let list = matches!(shape.kind, ArrayShapeKind::List | ArrayShapeKind::NonEmptyList);
     let non_empty =
         matches!(shape.kind, ArrayShapeKind::NonEmptyArray | ArrayShapeKind::NonEmptyList);
