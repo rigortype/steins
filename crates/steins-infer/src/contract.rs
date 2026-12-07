@@ -1562,8 +1562,28 @@ impl<'a> Cx<'a> {
     /// A `use`d trait does **not** force `Unknown`: a trait adds methods, never
     /// types, so it cannot change the is-a relation — [`Self::ancestors_of`]
     /// ignores trait use.
+    ///
+    /// A walk that expanded a catalog row newer than the analysis floor answers
+    /// `Unknown` ([`Self::versioned_verdict`]): on that floor the class may be the
+    /// project's own polyfill, whose edges are not the row's (issue #1160).
     pub(crate) fn is_a(&self, sub_fqn: &str, super_fqn: &str) -> IsA {
-        self.supertype_walk(sub_fqn, super_fqn).verdict
+        self.versioned_verdict(self.supertype_walk(sub_fqn, super_fqn))
+    }
+
+    /// A walk's verdict on every minor the analysis is about: `Unknown` when it
+    /// expanded a builtin catalog row ([`SupertypeWalk::catalog`]) first declared after
+    /// the analysis floor ([`SupertypeWalk::since`], [`Self::row_newer_than_floor`]),
+    /// the walk's own verdict otherwise. An 8.6-only row read on an 8.5 floor describes
+    /// a class that PHP lacks; a project that polyfills it in two places (so
+    /// [`Self::find_class`] declines the name) runs its own class there, with its own
+    /// edges (R-row of issue #1160). Every reader of a walk applies this leg;
+    /// [`Self::deletion_verdict`] adds the run-wide skew to it.
+    pub(crate) fn versioned_verdict(&self, walk: SupertypeWalk) -> IsA {
+        if walk.catalog && self.row_newer_than_floor(walk.since) {
+            IsA::Unknown
+        } else {
+            walk.verdict
+        }
     }
 
     /// [`Self::is_a`] as **arm deletion** may read it: [`Self::deletion_verdict`] of the
@@ -1582,13 +1602,13 @@ impl<'a> Cx<'a> {
     /// the verdict that rests on the catalog, `Yes` and `No` alike; a walk over project
     /// source alone keeps its verdict on every minor.
     ///
-    /// The second leg is R-row of issue #1160: an 8.6-only row read on an 8.5 floor
-    /// answers for a class that PHP lacks, and a project that polyfills it in two
-    /// places (so [`Self::find_class`] declines the name) gets the 8.6 edges where the
-    /// class that runs is its own.
+    /// The second leg is [`Self::versioned_verdict`]'s, which every reader applies.
     pub(crate) fn deletion_verdict(&self, walk: SupertypeWalk) -> IsA {
-        let demote = self.a11_demote_catalog() || self.row_newer_than_floor(walk.since);
-        if walk.catalog && demote { IsA::Unknown } else { walk.verdict }
+        if walk.catalog && self.a11_demote_catalog() {
+            IsA::Unknown
+        } else {
+            self.versioned_verdict(walk)
+        }
     }
 
     /// One walk of `sub_fqn`'s supertype closure toward `super_fqn`: the parent
