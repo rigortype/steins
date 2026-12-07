@@ -1752,23 +1752,30 @@ measurement, so the window ends at 8.4.
 **3. Decision.** The catalog is verified for the window `[WINDOW_FLOOR_PHP, PINNED_PHP]`,
 8.4 to 8.6.
 
-- **R-window.** One predicate, `steins_infer::catalog_window`, reads the declared target as
-  a range through `steins_catalog::in_verified_window` and the runtime as the one-minor range
-  it is, and answers `Inside`, `Outside` or `Unconfirmed`. A11's skew is `Outside`; the
+- **R-window.** One predicate, `steins_infer::catalog_window`, reads the declaration
+  (`DeclaredPhp`: none, a readable target, or a string the parser cannot read) and the
+  runtime, and answers `Inside`, `Outside` or `Unconfirmed`. A readable target is read as a
+  range through `steins_catalog::in_verified_window` and the runtime as the one-minor range
+  it is; the runtime must also lie in the declared range. A declaration the parser cannot
+  read (`">= 8.1"`, `"^8.1 | ^8.2"`, issue #1112), alone or beside a readable one, is
+  `Outside` on every runtime: it may reach below the window, and nothing says it does not.
+  Nothing declared and no runtime is `Unconfirmed`. A11's skew is `Outside`; the
   curated rows are admitted on `Inside` (with the 64-bit engine, as before); doctor's Catalog
   section and its `catalog-pin-match` assertion print and test the same answer. A ceiling
   above the pin is clamped to it (D1), so `^8.5` is read as 8.5 to 8.6; a range whose floor
   lies below the window (`^8.1`) stays outside (D3). The runtime must be inside as well: a
   table read at php-src 8.6 says nothing about an 8.7 engine, whatever the project declares.
-- **R-row.** The analysis floor is the declared target's floor, else the runtime minor. A
-  walk that expands a hierarchy row newer than the floor (`builtin_class_since`, slice 2) has
-  its verdict demoted for arm deletion, through the same `Cx::deletion_verdict` the
-  2026-12-06 amendment introduced (D2). With no floor known, any such row counts as newer.
+- **R-row.** The analysis floor is the declared target's floor, else the runtime minor, and
+  none for an unreadable declaration. A walk that expands a hierarchy row newer than the
+  floor (`builtin_class_since`, slice 2) answers `Unknown` for every reader of the walk
+  (`Cx::versioned_verdict`): arm deletion through `Cx::deletion_verdict`, contract
+  acceptance and the other readers of `Cx::is_a`, and the throw lane (D2). With no floor
+  known, any such row counts as newer.
 - **R-verdict** is the 2026-12-06 amendment, unchanged.
 
-A runtime outside the declared range is not this predicate's business: issue #28's gate
-(the absence family's `target_admits_runtime`) already stands the engine-held lanes down
-there, and still does.
+A runtime outside the declared range is `Outside`. Issue #28's gate (the absence family's
+`target_admits_runtime`) already stands the engine-held lanes down there; reading it as
+outside the window too makes A11 agree with it, and lets doctor say what the analyzer does.
 
 **4. Why this is the recorded refinement and not a version matrix.** A11 recorded per-minor
 table generation as its later refinement. The window is that generation stored as the pin's
@@ -1795,7 +1802,9 @@ lanes have no engine.
 reads the catalog's 8.6 row on an 8.5 floor. On PHP 8.5.10 `g(new Mine)` runs past
 `if ($x instanceof \Io\IoException) return;` and calls `$x->only()` without error, so a
 finding that the receiver is `{Other}` is false there. R-row demotes it; on an 8.6 floor the
-finding stands and is true.
+finding stands and is true. Acceptance reads the same walk: a polyfill that implements
+`Countable` passes `c(new Mine('m'))` on 8.4 and 8.5, where the 8.6 row says no
+`Countable`, so `type.argument-mismatch` is false there and `Cx::is_a` answers `Unknown`.
 
 **8. Membership.** A hierarchy row newer than the analysis floor is not "a class PHP
 declares" for the readers that take it so. `class.undefined`'s extra-silence leg and the
@@ -1816,6 +1825,7 @@ there and are silent for `^8.1`, `^8.3` and a runtime of 8.3; K6 is unchanged; K
 silent on 8.6. S1 is silent on an 8.5 floor and reports on 8.6; S2 and S3 (an 8.4 edge and
 an 8.4 resource behaviour) are silent below the window; a runtime outside the declared
 range stays silent; `--no-php` is unchanged on the public corpus. The unit table
-(`fold_args::php_view_tests::the_window_table`) crosses the target's shape and floor with
-the runtime, every cell written out, and `tests/it/version_window.rs` runs the witnesses
+(`fold_args::php_view_tests::the_window_table`) crosses every state of the declaration
+(none; read, by shape and floor; unreadable alone or beside a readable string) with the
+runtime, every cell written out, and `tests/it/version_window.rs` runs the witnesses
 against a boot surface per minor.
