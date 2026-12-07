@@ -14,7 +14,7 @@ use steins_syntax::{
 
 use crate::by_value::by_value_survivors;
 use crate::conjunct_writes::cond_rebinds;
-use crate::contract::{AssertSpec, ProjectIsa};
+use crate::contract::{AssertSpec, FailedGuardIsa, ProjectIsa};
 use crate::cx::Cx;
 use crate::dispatch::resolve_call_target;
 use crate::env::{ContractArm, Known, Store, Stratum};
@@ -563,13 +563,17 @@ fn assert_class_to_lane(
     let (file, offset) = decl_at;
     let fqn = cx.resolve_pclass(file, offset, name).trim_start_matches('\\').to_ascii_lowercase();
     let oracle = ProjectIsa { cx };
+    // A negative spec reads a `class_alias` name as possibly undeclared, as a failed
+    // `instanceof` does (issue #1167).
+    let failed = FailedGuardIsa { cx };
+    let class_oracle: &dyn normalize::IsaOracle = if positive { &oracle } else { &failed };
     // A docblock claim, so the guard it records is `Asserted`: a candidate only it
     // excludes leaves a finding resting on the assert (issue #1095).
     subtract_contract_lane_at(
         store,
         var,
         &normalize::Subtrahend::Class { fqn, polarity: positive },
-        &oracle,
+        class_oracle,
         Stratum::Asserted,
     );
     true

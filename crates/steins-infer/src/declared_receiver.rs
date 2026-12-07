@@ -507,18 +507,25 @@ enum Exclusion {
     /// Every value is a class a failed guard named, at the strongest stratum that
     /// established it (the weakest over several candidates).
     Out(Stratum),
-    /// None provably stays, and one may or may not be excluded: a guard whose class
-    /// cannot be resolved with certainty (an alias declared twice) or whose is-a
-    /// verdict is otherwise `Unknown`. The arm may be dead, so nothing is claimed.
+    /// None provably stays, and one may or may not be excluded: a guard on a
+    /// `class_alias` name (which may not be declared when the test runs), or whose
+    /// is-a verdict is otherwise `Unknown`. The arm may be dead, so nothing is claimed.
     Undecided,
 }
 
 /// [`Exclusion`] of one class, from its is-a verdict on each failed guard.
-fn exclusion_of(excluded: &[ArmGuard], is_a: impl Fn(&str) -> IsA) -> Exclusion {
+///
+/// A guard on a name that reaches a project class only through `class_alias`
+/// ([`Cx::class_name_only_aliased`]) never excludes with certainty: `instanceof`
+/// never autoloads, so the test fails on the target's own instances whenever the
+/// alias is not yet declared (a call in a branch not taken, after the guard, or in a
+/// function never called). Its `Yes` is `Unknown`.
+fn exclusion_of(cx: &Cx, excluded: &[ArmGuard], is_a: impl Fn(&str) -> IsA) -> Exclusion {
     let mut out: Option<Stratum> = None;
     let mut undecided = false;
     for g in excluded {
         match is_a(&g.fqn) {
+            IsA::Yes if cx.class_name_only_aliased(&g.fqn) => undecided = true,
             IsA::Yes => {
                 out = Some(match (out, g.stratum) {
                     (Some(Stratum::Verified), _) | (_, Stratum::Verified) => Stratum::Verified,
@@ -549,7 +556,7 @@ fn candidates_excluded(
     let mut weakest = Stratum::Verified;
     let mut undecided = false;
     for (file, cd) in candidates {
-        match exclusion_of(excluded, |g| excluded_candidate_is_a(read, *file, cd, g)) {
+        match exclusion_of(read.cx, excluded, |g| excluded_candidate_is_a(read, *file, cd, g)) {
             Exclusion::Stays => return Exclusion::Stays,
             Exclusion::Undecided => undecided = true,
             Exclusion::Out(by) => weakest = weakest.min(by),
@@ -716,7 +723,7 @@ fn read_guarded_arm(
         rests_on_assert,
     };
     // A failed guard on a class the arm itself may be: the arm may be dead (#1167).
-    match exclusion_of(arm.excluded, |g| conjuncts_is_a(read, &arm.conjuncts, g)) {
+    match exclusion_of(cx, arm.excluded, |g| conjuncts_is_a(read, &arm.conjuncts, g)) {
         Exclusion::Out(by) => return judged(ArmFate::Dead, by == Stratum::Asserted),
         Exclusion::Undecided => return judged(ArmFate::Live(Held::Unknown), false),
         Exclusion::Stays => {}

@@ -1746,14 +1746,19 @@ fn eval_instanceof(
 /// The `instanceof T2` verdict implied by a variable's guard-derived [`Member`]
 /// fact (ADR-0052 §3b), when no exact heap class is known: `Yes` when some
 /// proven `T1 ∈ yes` has `is_a(T1, T2) = Yes`; `No` when some excluded
-/// `T1' ∈ no` has `is_a(T2, T1') = Yes`; `Maybe` otherwise. Monotone: only turns
-/// `Maybe` into a decided verdict, never emits.
+/// `T1' ∈ no` has `is_a(T2, T1') = Yes` and `T1'` is not a `class_alias` name; `Maybe`
+/// otherwise. Monotone: only turns `Maybe` into a decided verdict, never emits.
 pub(crate) fn member_instanceof(cx: &Cx, member: Option<&Member>, target: &str) -> Certainty {
     let Some(m) = member else { return Certainty::Maybe };
     if m.yes.iter().any(|t1| cx.is_a(t1, target) == IsA::Yes) {
         return Certainty::Yes;
     }
-    if m.no.iter().any(|excluded| cx.is_a(target, excluded) == IsA::Yes) {
+    // A failed test against a `class_alias` name excluded nothing with certainty: the
+    // alias may not have been declared when it ran (issue #1167).
+    let excludes = |excluded: &String| {
+        !cx.class_name_only_aliased(excluded) && cx.is_a(target, excluded) == IsA::Yes
+    };
+    if m.no.iter().any(excludes) {
         return Certainty::No;
     }
     Certainty::Maybe

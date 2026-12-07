@@ -14,7 +14,9 @@ use steins_syntax::{
 };
 
 use crate::cond::eval_cmp;
-use crate::contract::{ProjectIsa, TemplateShadow, neutralize_templates, parse_tag_type};
+use crate::contract::{
+    FailedGuardIsa, ProjectIsa, TemplateShadow, neutralize_templates, parse_tag_type,
+};
 use crate::cx::Cx;
 use crate::dump::SHAPE_REFINED;
 use crate::env::{ContractArm, Known, Store, Stratum, absorb_contract_arms, val_of};
@@ -904,12 +906,15 @@ pub(crate) fn apply_class_narrowing(
     collect_instanceof(cond, then, &mut ins);
     for (var, class_ref, positive) in ins {
         let norm = w.cx.class_fqn(class_ref).trim_start_matches('\\').to_ascii_lowercase();
-        // (1) Contract-arm subtraction (both polarities), strata preserved.
+        // (1) Contract-arm subtraction (both polarities), strata preserved. A failed
+        // test reads a `class_alias` name as possibly undeclared (issue #1167).
+        let failed = FailedGuardIsa { cx: w.cx };
+        let class_oracle: &dyn normalize::IsaOracle = if positive { &oracle } else { &failed };
         subtract_contract_lane(
             store,
             var,
             &normalize::Subtrahend::Class { fqn: norm.clone(), polarity: positive },
-            &oracle,
+            class_oracle,
         );
         // (2) Member binding: positive → `yes`, negative → `no`.
         let m = store.members.entry(var.to_owned()).or_default();
