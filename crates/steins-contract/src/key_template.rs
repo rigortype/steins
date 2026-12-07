@@ -34,8 +34,13 @@ use crate::normalize::subsumes;
 use crate::{array_key, lower};
 
 /// Rewrite every dependent array in `ty` into the plain array type that
-/// contains it, and every other template declaration into an opaque node; see
-/// the module documentation. A type that declares no template is untouched.
+/// contains it (issue #1169), a widening and never a narrowing:
+/// `array<K of B, V>` becomes `array<B, V>` with every mention of `K` in `V`
+/// an opaque [`TypeKind::Unsupported`] node, and the same for an unsealed
+/// shape's `...<K of B, V>`. A bound not provably `int|string`, and a
+/// declaration anywhere else (`class-string-map<T of Foo, T>` included), make
+/// the whole generic or shape opaque, as PHPStan resolves them to an error
+/// type. A type that declares no template is untouched.
 pub fn erase_key_templates(ty: &mut Type) {
     match &mut ty.kind {
         TypeKind::Generic { args, .. } if args.iter().any(|a| is_declaration(&a.ty)) => {
@@ -199,6 +204,11 @@ mod tests {
     fn a_dependent_array_is_the_array_keyed_by_its_bound() {
         assert_eq!(erased("array<K of 'a'|'b', int>"), "array<('a' | 'b'), int>");
         assert_eq!(erased("array<K as string, int>"), "array<string, int>");
+        // The spelling PHPStan's release notes give `class-string-map<T of Foo, T>`.
+        assert_eq!(
+            erased("array<T of class-string<Foo>, new<T>>"),
+            "array<class-string<Foo>, new<T>>",
+        );
         assert_eq!(erased("non-empty-array<K of int, string>"), "non-empty-array<int, string>");
         assert_eq!(
             erased("array{a: int, ...<K of string, int>}"),
