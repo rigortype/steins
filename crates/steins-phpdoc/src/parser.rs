@@ -1036,7 +1036,7 @@ impl Parser {
                     // round-trips (LIST grammar rejects the comma).
                     unsealed = Some(
                         if matches!(kind, ArrayShapeKind::Array | ArrayShapeKind::NonEmptyArray) {
-                            self.parse_array_shape_unsealed()?
+                            self.parse_array_shape_unsealed(kind == ArrayShapeKind::Array)?
                         } else {
                             self.parse_list_shape_unsealed()?
                         },
@@ -1143,13 +1143,17 @@ impl Parser {
         }
     }
 
-    /// `TypeParser::parseArrayShapeUnsealedType`.
-    fn parse_array_shape_unsealed(&mut self) -> PResult<UnsealedType> {
+    /// `TypeParser::parseArrayShapeUnsealedType`. `declares` is whether the key
+    /// may declare a template: upstream reads this grammar for `array{…}` only,
+    /// so `non-empty-array{…}` (read here leniently with a plain key) never
+    /// declares one.
+    fn parse_array_shape_unsealed(&mut self, declares: bool) -> PResult<UnsealedType> {
         self.consume(TokenKind::OpenAngle)?;
         self.skip_ws_comments();
         // A template may be declared by the key, as in `…<K of key-of<Config>,
         // Config[K]>`, so a declaration has to be followed by the value type.
-        let declaration = self.try_parse_template_declaration()?;
+        let declaration =
+            if declares { self.try_parse_template_declaration()? } else { None };
         let declared = declaration.is_some();
         let mut value = match declaration {
             Some(decl) => decl,

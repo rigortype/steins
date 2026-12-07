@@ -20,11 +20,17 @@
 //!   `K` occurs covariantly, and an in-scope `@phpstan-type K` takes precedence
 //!   over the template upstream. [`TypeKind::Unsupported`] is the reading that
 //!   is right in every position and under every name collision — the same node
-//!   an undeclared-bound `@template` name becomes. Names match case-blind,
-//!   which can only over-match, the opaque side.
-//! - **Every other declaration is opaque.** A declaration anywhere but the
-//!   first of `array`/`non-empty-array`'s two arguments is an error type
-//!   upstream, and `class-string-map` is vocabulary Steins does not enforce.
+//!   an undeclared-bound `@template` name becomes. A mention matches the
+//!   declared name as written, case-blind — `\\App\\K` declared is `\\App\\K`
+//!   mentioned — which can only over-match, the opaque side.
+//! - **Every other declaration is opaque whole.** `class-string-map<T of Foo, T>`
+//!   is a dependent array upstream too (`array<class-string<T>, T>`), but
+//!   `class-string-map` is vocabulary Steins does not enforce, as it does not
+//!   for `class-string-map<T, T>`. A declaration anywhere else is an error type
+//!   upstream, either the whole type (`Foo<T of Bar, T>`, a declaration first in
+//!   a generic that is not an array) or just that argument (`Foo<int, T of Bar>`
+//!   is an ordinary generic with one error argument); the whole type opaque is
+//!   wider than either.
 
 use steins_phpdoc::ast::{
     ArrayShape, ConditionalSubject, ConstExpr, GenericArg, ShapeKey, Type, TypeKind, Variance,
@@ -37,10 +43,12 @@ use crate::{array_key, lower};
 /// contains it (issue #1169), a widening and never a narrowing:
 /// `array<K of B, V>` becomes `array<B, V>` with every mention of `K` in `V`
 /// an opaque [`TypeKind::Unsupported`] node, and the same for an unsealed
-/// shape's `...<K of B, V>`. A bound not provably `int|string`, and a
-/// declaration anywhere else (`class-string-map<T of Foo, T>` included), make
-/// the whole generic or shape opaque, as PHPStan resolves them to an error
-/// type. A type that declares no template is untouched.
+/// shape's `...<K of B, V>`. A bound not provably `int|string` (an error type
+/// upstream), a declaration in any other position (an error type upstream, for
+/// the whole type or for that argument), and `class-string-map<T of Foo, T>`
+/// (a dependent array upstream, vocabulary Steins does not enforce) make the
+/// whole generic or shape opaque. A type that declares no template is
+/// untouched.
 pub fn erase_key_templates(ty: &mut Type) {
     match &mut ty.kind {
         TypeKind::Generic { args, .. } if args.iter().any(|a| is_declaration(&a.ty)) => {
@@ -114,7 +122,10 @@ fn key_bound(declaration: &mut Type, value: &mut Type) -> Option<Type> {
 /// identifier, and a node that would read it as something narrower — a shape
 /// keyed by it, a constant fetched from it.
 fn blank_template(ty: &mut Type, name: &str) {
-    let names = |written: &str| !written.contains('\\') && written.eq_ignore_ascii_case(name);
+    // The declared name as written, case-blind: `array<\\App\\K of string, \\App\\K>`
+    // declares the template `\\App\\K`, and only a spelling that differs from it
+    // (`\\K` beside a declared `K`) names a class.
+    let names = |written: &str| written.eq_ignore_ascii_case(name);
     let mentioned = match &ty.kind {
         TypeKind::Identifier(written) => names(written),
         TypeKind::Const(ConstExpr::Fetch { class, .. }) => names(class),
@@ -233,10 +244,14 @@ mod tests {
         assert!(matches!(&inner[0].ty.kind, TypeKind::Unsupported(n) if n == "K"), "{ty}");
         // Case-blind: over-matching is the opaque side.
         check("array<K of string, k|int>", "array<string, (k | int)>");
-        // A qualified name is a class, never the template.
+        // A spelling other than the declared one is a class, never the template.
         let ty = check("array<K of string, \\K>", "array<string, \\K>");
         let TypeKind::Generic { args, .. } = &ty.kind else { panic!("{ty}") };
         assert!(matches!(&args[1].ty.kind, TypeKind::Identifier(_)), "{ty}");
+        // A qualified declared name is matched as written.
+        let ty = check("array<\\App\\K of string, \\App\\K>", "array<string, \\App\\K>");
+        let TypeKind::Generic { args, .. } = &ty.kind else { panic!("{ty}") };
+        assert!(matches!(&args[1].ty.kind, TypeKind::Unsupported(_)), "{ty}");
         // A shape keyed by the template, a constant fetched from it: opaque whole.
         let ty = check("array<K of string, array{K: int}>", "array<string, array{K: int}>");
         let TypeKind::Generic { args, .. } = &ty.kind else { panic!("{ty}") };
@@ -262,9 +277,11 @@ mod tests {
         assert!(matches!(&args[1].ty.kind, TypeKind::Unsupported(_)), "{ty}");
     }
 
-    /// What upstream resolves to an error type is opaque whole.
+    /// What upstream resolves to an error type, in whole or in one argument, and
+    /// `class-string-map` (a dependent array upstream, unenforced here), is
+    /// opaque whole.
     #[test]
-    fn an_error_type_upstream_is_opaque() {
+    fn everything_but_an_array_keyed_by_an_array_key_bound_is_opaque() {
         for input in [
             "array<K of float, int>",
             "array<K of \\stdClass, int>",
