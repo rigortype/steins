@@ -848,6 +848,16 @@ pub(crate) struct ContractArm {
     /// ([`dedup_contract_arms`]). Provenance, not part of what the arm denotes, so
     /// equality ignores them.
     pub(crate) guards: Vec<ArmGuard>,
+    /// The **negative class subtrahends** that passed over this arm on this path
+    /// (issue #1167): an `instanceof T` that failed, or a negative `@phpstan-assert
+    /// !T`, which left the arm because the arm itself is not provably a `T`. A receiver
+    /// of this arm is then not a `T`, so the declared-receiver lane drops an arm whose
+    /// every candidate is a `T` ([`crate::declared_receiver::judge_arm`]).
+    ///
+    /// Carried and joined exactly as [`Self::guards`] are: every lane copy carries
+    /// them, a rebind drops them with the lane, a join keeps one only where every
+    /// side's copy of the arm holds it, at the weaker stratum.
+    pub(crate) excluded: Vec<ArmGuard>,
     /// The **arm types an `Asserted` subtraction deleted** from this arm's lane on this
     /// path (issue #1107, ADR-0052's 2026-10-27 note): a `@phpstan-assert T $v` or
     /// `!C $v` that removed an arm leaves the survivors `Verified` — the arms are the
@@ -866,9 +876,9 @@ pub(crate) struct ContractArm {
     pub(crate) asserted_deleted: Vec<steins_contract::ContractTy>,
 }
 
-/// One positive class guard on a [`ContractArm`]: the lowercase FQN the guard
-/// tested, and whether a runtime test (`Verified`) or a docblock claim
-/// (`Asserted`) established it.
+/// One class guard on a [`ContractArm`] ([`ContractArm::guards`] or
+/// [`ContractArm::excluded`]): the lowercase FQN the guard tested, and whether a
+/// runtime test (`Verified`) or a docblock claim (`Asserted`) established it.
 #[derive(Clone, Debug)]
 pub(crate) struct ArmGuard {
     pub(crate) fqn: String,
@@ -878,33 +888,56 @@ pub(crate) struct ArmGuard {
 impl ContractArm {
     /// An unguarded arm.
     pub(crate) fn new(ty: steins_contract::ContractTy, stratum: Stratum) -> Self {
-        ContractArm { ty, stratum, guards: Vec::new(), asserted_deleted: Vec::new() }
+        ContractArm {
+            ty,
+            stratum,
+            guards: Vec::new(),
+            excluded: Vec::new(),
+            asserted_deleted: Vec::new(),
+        }
     }
 
     /// Record a positive class guard, one entry per FQN: a guard both a runtime
     /// test and a docblock established holds at the stronger stratum.
     pub(crate) fn add_guard(&mut self, fqn: &str, stratum: Stratum) {
-        match self.guards.iter_mut().find(|g| g.fqn.eq_ignore_ascii_case(fqn)) {
-            Some(g) => {
-                if stratum == Stratum::Verified {
-                    g.stratum = Stratum::Verified;
-                }
-            }
-            None => self.guards.push(ArmGuard { fqn: fqn.to_owned(), stratum }),
-        }
+        add_arm_guard(&mut self.guards, fqn, stratum);
     }
 
-    /// Keep only the guards `other` also holds, each at the weaker of the two
-    /// strata: the guards of the arm two copies merge into.
-    fn meet_guards(&mut self, other: &[ArmGuard]) {
-        self.guards.retain_mut(|g| {
-            let Some(o) = other.iter().find(|o| o.fqn.eq_ignore_ascii_case(&g.fqn)) else {
-                return false;
-            };
-            g.stratum = g.stratum.min(o.stratum);
-            true
-        });
+    /// Record a negative class guard ([`Self::excluded`]), once per FQN as
+    /// [`Self::add_guard`] does.
+    pub(crate) fn add_exclusion(&mut self, fqn: &str, stratum: Stratum) {
+        add_arm_guard(&mut self.excluded, fqn, stratum);
     }
+
+    /// Keep only the guards, positive and negative, `other` also holds, each at the
+    /// weaker of the two strata: the guards of the arm two copies merge into.
+    fn meet_guards(&mut self, other: &ContractArm) {
+        meet_arm_guards(&mut self.guards, &other.guards);
+        meet_arm_guards(&mut self.excluded, &other.excluded);
+    }
+}
+
+/// Add `fqn` to a guard list once, at the stronger stratum when it is already there.
+fn add_arm_guard(guards: &mut Vec<ArmGuard>, fqn: &str, stratum: Stratum) {
+    match guards.iter_mut().find(|g| g.fqn.eq_ignore_ascii_case(fqn)) {
+        Some(g) => {
+            if stratum == Stratum::Verified {
+                g.stratum = Stratum::Verified;
+            }
+        }
+        None => guards.push(ArmGuard { fqn: fqn.to_owned(), stratum }),
+    }
+}
+
+/// Keep only the entries of `guards` that `other` also holds, at the weaker stratum.
+fn meet_arm_guards(guards: &mut Vec<ArmGuard>, other: &[ArmGuard]) {
+    guards.retain_mut(|g| {
+        let Some(o) = other.iter().find(|o| o.fqn.eq_ignore_ascii_case(&g.fqn)) else {
+            return false;
+        };
+        g.stratum = g.stratum.min(o.stratum);
+        true
+    });
 }
 
 impl ContractArm {
@@ -2148,7 +2181,7 @@ pub(crate) fn dedup_contract_arms(arms: &mut Vec<ContractArm>) {
         {
             k.stratum = k.stratum.min(arm.stratum);
             // A guard holds after the merge only where every copy held it.
-            k.meet_guards(&arm.guards);
+            k.meet_guards(&arm);
             k.join_deleted(&arm.asserted_deleted);
             continue;
         }
@@ -2156,7 +2189,7 @@ pub(crate) fn dedup_contract_arms(arms: &mut Vec<ContractArm>) {
         // it replaces them (widening), inheriting the min stratum of all it covers
         // and only the guards all of them hold.
         if let Some(k) = kept.iter_mut().find(|k| normalize::subsumes(&k.ty, &arm.ty).is_yes()) {
-            k.meet_guards(&arm.guards);
+            k.meet_guards(&arm);
             k.join_deleted(&arm.asserted_deleted);
             continue;
         }
@@ -2164,7 +2197,7 @@ pub(crate) fn dedup_contract_arms(arms: &mut Vec<ContractArm>) {
         kept.retain(|k| {
             if normalize::subsumes(&wide.ty, &k.ty).is_yes() {
                 wide.stratum = wide.stratum.min(k.stratum);
-                wide.meet_guards(&k.guards);
+                wide.meet_guards(k);
                 wide.join_deleted(&k.asserted_deleted);
                 false
             } else {
@@ -2195,7 +2228,8 @@ pub(crate) fn absorb_contract_arms(arms: &mut Vec<ContractArm>) {
                 if let Some(ty) = normalize::merge_int_arms(&arms[i].ty, &arms[j].ty) {
                     let mut m = ContractArm::new(ty, arms[i].stratum.min(arms[j].stratum));
                     m.guards = arms[i].guards.clone();
-                    m.meet_guards(&arms[j].guards);
+                    m.excluded = arms[i].excluded.clone();
+                    m.meet_guards(&arms[j]);
                     m.asserted_deleted = arms[i].asserted_deleted.clone();
                     m.join_deleted(&arms[j].asserted_deleted);
                     merged_at = Some((i, j, m));

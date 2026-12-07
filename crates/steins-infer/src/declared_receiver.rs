@@ -314,6 +314,9 @@ fn arm_member_verdict(
 pub(crate) struct LaneArm<'s> {
     pub(crate) conjuncts: Vec<String>,
     pub(crate) guards: &'s [ArmGuard],
+    /// The negative class guards that passed over the arm on this path
+    /// ([`ContractArm::excluded`], issue #1167).
+    pub(crate) excluded: &'s [ArmGuard],
     /// The arm types an `Asserted` subtraction deleted beside this arm
     /// ([`ContractArm::asserted_deleted`]).
     pub(crate) deleted: &'s [ContractTy],
@@ -375,7 +378,12 @@ fn lane_arm<'s>(cx: &Cx, oracle: &ProjectIsa, a: &'s ContractArm) -> Option<Lane
         }
         _ => return None,
     };
-    Some(LaneArm { conjuncts, guards: &a.guards, deleted: &a.asserted_deleted })
+    Some(LaneArm {
+        conjuncts,
+        guards: &a.guards,
+        excluded: &a.excluded,
+        deleted: &a.asserted_deleted,
+    })
 }
 
 /// The member questions [`judge_arm`] asks, one implementation per member kind: the
@@ -453,6 +461,28 @@ fn candidate_is_a(read: &GuardReader, file: usize, cd: &ClassDecl, target: &str)
     }
 }
 
+/// [`candidate_is_a`] as a failed guard reads it (issue #1167): a name the
+/// `class_alias` fold left ambiguous may bind to this very class, so a `No` on a
+/// candidate the name may be is `Unknown`, the reflexive half of the rule the
+/// supertype walk applies to the classes it enumerates ([`Cx::supertype_walk`]). A
+/// positive guard keeps [`candidate_is_a`]: there an `Unknown` admits a candidate,
+/// which would let an unresolved alias make the lane louder.
+fn excluded_candidate_is_a(read: &GuardReader, file: usize, cd: &ClassDecl, target: &str) -> IsA {
+    match candidate_is_a(read, file, cd, target) {
+        IsA::No
+            if read
+                .cx
+                .index
+                .alias_candidates(target.trim_start_matches('\\'))
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(&cd.fqn)) =>
+        {
+            IsA::Unknown
+        }
+        verdict => verdict,
+    }
+}
+
 /// The strongest stratum among the guards that provably exclude a candidate, or
 /// `None` when every guard may hold on it (an `Unknown` is-a admits).
 fn excluded_by(guards: &[ArmGuard], is_a: impl Fn(&str) -> IsA) -> Option<Stratum> {
@@ -466,6 +496,106 @@ fn excluded_by(guards: &[ArmGuard], is_a: impl Fn(&str) -> IsA) -> Option<Stratu
         }
     }
     by
+}
+
+/// What the failed guards on an arm ([`LaneArm::excluded`]) establish about a class, or
+/// about every candidate of an arm (issue #1167).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Exclusion {
+    /// Some value may get past every failed guard.
+    Stays,
+    /// Every value is a class a failed guard named, at the strongest stratum that
+    /// established it (the weakest over several candidates).
+    Out(Stratum),
+    /// None provably stays, and one may or may not be excluded: a guard whose class
+    /// cannot be resolved with certainty (an alias declared twice) or whose is-a
+    /// verdict is otherwise `Unknown`. The arm may be dead, so nothing is claimed.
+    Undecided,
+}
+
+/// [`Exclusion`] of one class, from its is-a verdict on each failed guard.
+fn exclusion_of(excluded: &[ArmGuard], is_a: impl Fn(&str) -> IsA) -> Exclusion {
+    let mut out: Option<Stratum> = None;
+    let mut undecided = false;
+    for g in excluded {
+        match is_a(&g.fqn) {
+            IsA::Yes => {
+                out = Some(match (out, g.stratum) {
+                    (Some(Stratum::Verified), _) | (_, Stratum::Verified) => Stratum::Verified,
+                    _ => Stratum::Asserted,
+                });
+            }
+            IsA::Unknown => undecided = true,
+            IsA::No => {}
+        }
+    }
+    match out {
+        Some(by) => Exclusion::Out(by),
+        None if undecided => Exclusion::Undecided,
+        None => Exclusion::Stays,
+    }
+}
+
+/// [`Exclusion`] over a non-empty candidate set: `Out` only when every candidate is
+/// excluded, `Stays` as soon as one provably gets past every failed guard.
+fn candidates_excluded(
+    read: &GuardReader,
+    excluded: &[ArmGuard],
+    candidates: &[(usize, &ClassDecl)],
+) -> Exclusion {
+    if excluded.is_empty() || candidates.is_empty() {
+        return Exclusion::Stays;
+    }
+    let mut weakest = Stratum::Verified;
+    let mut undecided = false;
+    for (file, cd) in candidates {
+        match exclusion_of(excluded, |g| excluded_candidate_is_a(read, *file, cd, g)) {
+            Exclusion::Stays => return Exclusion::Stays,
+            Exclusion::Undecided => undecided = true,
+            Exclusion::Out(by) => weakest = weakest.min(by),
+        }
+    }
+    if undecided { Exclusion::Undecided } else { Exclusion::Out(weakest) }
+}
+
+/// The fate failed guards give an arm no positive guard excludes, and whether it rests
+/// on a docblock's exclusion, or `None` when they leave it to [`unguarded_verdict`]
+/// (issue #1167).
+///
+/// The candidates are the classes a value of the arm can be an instance of: the anchor
+/// itself when it has instances of its own and may be every other conjunct, and its
+/// descendants that may be every other conjunct. When every one is a class a failed
+/// guard named, in a clear universe with a clear anchor (what [`read_guarded_arm`] asks
+/// before an arm dies), no value reaches the site through the arm. An arm with no
+/// candidate at all was never inhabited, and the failed guards change nothing about it.
+fn unguarded_exclusion(
+    read: &GuardReader,
+    arm: &LaneArm,
+    ladder: &mut dyn MemberLadder,
+) -> Option<(ArmFate, bool)> {
+    let cx = read.cx;
+    if arm.excluded.is_empty() || !cx.dam.is_clear() {
+        return None;
+    }
+    let (anchor, mut candidates) = guarded_candidates(read, arm)?;
+    if let Some((file, cd)) = cx.find_class(anchor)
+        && !(cd.is_interface || cd.is_abstract || cd.is_trait)
+        && arm
+            .conjuncts
+            .iter()
+            .filter(|c| !c.eq_ignore_ascii_case(anchor))
+            .all(|c| candidate_is_a(read, file, cd, c) != IsA::No)
+    {
+        candidates.push((file, cd));
+    }
+    if !ladder.anchor_clear(cx, anchor) {
+        return None;
+    }
+    match candidates_excluded(read, arm.excluded, &candidates) {
+        Exclusion::Stays => None,
+        Exclusion::Out(by) => Some((ArmFate::Dead, by == Stratum::Asserted)),
+        Exclusion::Undecided => Some((ArmFate::Live(Held::Unknown), false)),
+    }
 }
 
 /// Judge one arm of the declared-receiver lane against its guards (issue #1095).
@@ -585,8 +715,17 @@ fn read_guarded_arm(
         display: display.join("&"),
         rests_on_assert,
     };
+    // A failed guard on a class the arm itself may be: the arm may be dead (#1167).
+    match exclusion_of(arm.excluded, |g| conjuncts_is_a(read, &arm.conjuncts, g)) {
+        Exclusion::Out(by) => return judged(ArmFate::Dead, by == Stratum::Asserted),
+        Exclusion::Undecided => return judged(ArmFate::Live(Held::Unknown), false),
+        Exclusion::Stays => {}
+    }
     let declared_by = excluded_by(arm.guards, |g| conjuncts_is_a(read, &arm.conjuncts, g));
     let Some(anchor_excluded_by) = declared_by else {
+        if let Some((fate, rests_on_assert)) = unguarded_exclusion(read, arm, ladder) {
+            return judged(fate, rests_on_assert);
+        }
         return judged(ArmFate::Live(unguarded_verdict(read, arm, ladder)), false);
     };
     // A minted class could be the guard class, so an exclusion proves nothing while the
@@ -611,6 +750,13 @@ fn read_guarded_arm(
     }
     if admitted.is_empty() {
         return judged(ArmFate::Dead, rests_on_assert);
+    }
+    match candidates_excluded(read, arm.excluded, &admitted) {
+        Exclusion::Out(by) => {
+            return judged(ArmFate::Dead, rests_on_assert || by == Stratum::Asserted);
+        }
+        Exclusion::Undecided => return judged(ArmFate::Live(Held::Unknown), rests_on_assert),
+        Exclusion::Stays => {}
     }
     let guard_names = arm.guards.iter().map(|g| g.fqn.as_str());
     if arm.conjuncts.iter().map(String::as_str).chain(guard_names).any(|n| ladder.declares(cx, n)) {
@@ -705,7 +851,8 @@ fn unguarded_verdict(read: &GuardReader, arm: &LaneArm, ladder: &mut dyn MemberL
 /// Whether some project declaration inhabits every conjunct of `arm` (an `Unknown`
 /// is-a counts), read off the first project conjunct's closed descendant set.
 fn has_project_inhabitant(read: &GuardReader, arm: &LaneArm) -> bool {
-    let unguarded = LaneArm { conjuncts: arm.conjuncts.clone(), guards: &[], deleted: &[] };
+    let unguarded =
+        LaneArm { conjuncts: arm.conjuncts.clone(), guards: &[], excluded: &[], deleted: &[] };
     guarded_candidates(read, &unguarded).is_some_and(|(_, inhabitants)| !inhabitants.is_empty())
 }
 
