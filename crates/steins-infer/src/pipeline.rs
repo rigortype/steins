@@ -219,7 +219,8 @@ fn read_universe<'u>(
     // ADR-0049 A22 (the append index's next-int boundary) both follow this one
     // seam.
     let runtime_minor = folder.php_minor();
-    let view = effective_php_view(runtime_minor, layout.php_target());
+    let view =
+        effective_php_view(runtime_minor, layout.php_target(), layout.php_target_unreadable());
     let (php_minor, catalog_skew, analysis_floor) =
         (view.effective_minor, view.catalog_skew, view.analysis_floor);
     // The PHP_VERSION_ID guard fold (issue #29) is disabled project-wide the

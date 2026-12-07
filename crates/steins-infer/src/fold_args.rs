@@ -21,7 +21,8 @@ use steins_syntax::{ArgValue, ArrayKey, php_canonical_int_string};
 ///   (issue #1160), so the run is skewed unless [`catalog_window`] answers
 ///   [`CatalogWindow::Inside`].
 /// - The **analysis floor** is the lowest minor the analysis is about: the declared
-///   target's floor, else the runtime minor. A catalog row newer than it
+///   target's floor, else the runtime minor, and `None` when the project declares a
+///   version the parser cannot read (issue #1112). A catalog row newer than it
 ///   ([`steins_catalog::builtin_class_since`]) is a claim about a PHP the floor may
 ///   lack (`Cx::row_newer_than_floor`).
 /// - The **version-id interval** feeds the issue-#29 `PHP_VERSION_ID` guard
@@ -54,7 +55,8 @@ pub(crate) struct PhpView {
     /// silence-over-absence default the `--no-php` posture has always had).
     pub(crate) catalog_skew: bool,
     /// The lowest minor the analysis is about: the declared target's floor, else the
-    /// runtime minor, `None` when neither is known.
+    /// runtime minor; `None` when neither is known, or when the project declares a
+    /// version the parser cannot read (a `">= 8.1"` floor is no runtime's minor).
     pub(crate) analysis_floor: Option<(u16, u16)>,
     /// The `PHP_VERSION_ID` interval `[lo, hi]` the analysis is about (issue
     /// #29): the declared target range's, else the runtime minor's (its exact
@@ -66,9 +68,11 @@ pub(crate) struct PhpView {
 pub(crate) fn effective_php_view(
     runtime: Option<(u16, u16)>,
     target: Option<&steins_db::PhpTarget>,
+    target_unreadable: bool,
 ) -> PhpView {
-    let catalog_skew = catalog_window(runtime, target) == CatalogWindow::Outside;
-    match target {
+    let declared = DeclaredPhp::of(target, target_unreadable);
+    let catalog_skew = catalog_window(runtime, declared) == CatalogWindow::Outside;
+    let mut view = match target {
         Some(t) => PhpView {
             effective_minor: if t.straddles(NEXT_INT_BOUNDARY) { None } else { Some(t.floor) },
             catalog_skew,
@@ -81,6 +85,39 @@ pub(crate) fn effective_php_view(
             analysis_floor: runtime,
             version_id: runtime.map(|m| (version_id_lo(m), Some(version_id_hi(m)))),
         },
+    };
+    if declared == DeclaredPhp::Unreadable {
+        view.analysis_floor = None;
+    }
+    view
+}
+
+/// The project's PHP declaration (issue #28) as [`catalog_window`] reads it. The
+/// manifest has two places for one (`config.platform.php`, `require.php`), so it can
+/// declare none, declare only what the parser reads, or declare a string the parser
+/// cannot read (`">= 8.1"`, `"^8.1 | ^8.2"`, issue #1112) beside a readable one or
+/// alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclaredPhp<'t> {
+    /// Neither place declares a PHP version.
+    Undeclared,
+    /// Every declared string was read; the target is the one issue #28 resolves.
+    Read(&'t steins_db::PhpTarget),
+    /// Some declared string could not be read, whether or not the other one was: the
+    /// project said which PHP it runs on, and part of what it said is unknown.
+    Unreadable,
+}
+
+impl<'t> DeclaredPhp<'t> {
+    /// The declaration a layout resolved: its target, and whether a declared string
+    /// was unreadable ([`steins_db::ProjectLayout::php_target_unreadable`]).
+    #[must_use]
+    pub fn of(target: Option<&'t steins_db::PhpTarget>, unreadable: bool) -> Self {
+        match (target, unreadable) {
+            (_, true) => Self::Unreadable,
+            (Some(t), false) => Self::Read(t),
+            (None, false) => Self::Undeclared,
+        }
     }
 }
 
@@ -90,11 +127,12 @@ pub(crate) fn effective_php_view(
 pub enum CatalogWindow {
     /// Every version the analysis is about lies in the window: the declared target's
     /// range (its ceiling clamped to the pin) has a window minor for its floor, and the
-    /// runtime, when there is one, is a window minor too.
+    /// runtime, when there is one, is a window minor inside that range.
     Inside,
-    /// The declared range's floor, or the runtime, lies outside the window.
+    /// The declared range's floor, or the runtime, lies outside the window; the
+    /// runtime lies outside the declared range; or the declaration could not be read.
     Outside,
-    /// Neither a declared target nor a runtime minor is known: nothing to compare.
+    /// Nothing is declared and no runtime minor is known: nothing to compare.
     Unconfirmed,
 }
 
@@ -108,20 +146,23 @@ pub enum CatalogWindow {
 /// `^8.1` stays outside until the window reaches lower (D3). The runtime is read as
 /// the one-minor range it is, and it must be inside **as well**: a table read at
 /// php-src 8.6 says nothing about an 8.7 engine, whatever the project declares. A
-/// runtime outside the declared range is not this predicate's business; the absence
-/// family's own gate (issue #28) stands the engine-held lanes down there.
+/// runtime outside the declared range is outside: the engine is no witness for the
+/// project there (issue #28), so nothing the run reads is about a version both share.
+/// A declaration the parser cannot read is outside whatever the runtime: `">= 8.1"`
+/// may reach below the window, and nothing says it does not (issue #1112).
 #[must_use]
-pub fn catalog_window(
-    runtime: Option<(u16, u16)>,
-    target: Option<&steins_db::PhpTarget>,
-) -> CatalogWindow {
-    let range = target.map(|t| steins_catalog::in_verified_window(t.floor, t.ceiling));
-    let engine = runtime.map(|m| steins_catalog::in_verified_window(m, Some(m)));
-    match (range, engine) {
-        (None, None) => CatalogWindow::Unconfirmed,
-        (range, engine) if range != Some(false) && engine != Some(false) => CatalogWindow::Inside,
-        _ => CatalogWindow::Outside,
-    }
+pub fn catalog_window(runtime: Option<(u16, u16)>, declared: DeclaredPhp<'_>) -> CatalogWindow {
+    let in_window = |m: (u16, u16)| steins_catalog::in_verified_window(m, Some(m));
+    let inside = match (declared, runtime) {
+        (DeclaredPhp::Unreadable, _) => false,
+        (DeclaredPhp::Undeclared, None) => return CatalogWindow::Unconfirmed,
+        (DeclaredPhp::Undeclared, Some(m)) => in_window(m),
+        (DeclaredPhp::Read(t), runtime) => {
+            steins_catalog::in_verified_window(t.floor, t.ceiling)
+                && runtime.is_none_or(|m| in_window(m) && t.contains(m))
+        }
+    };
+    if inside { CatalogWindow::Inside } else { CatalogWindow::Outside }
 }
 
 /// Parse a PHP version string (`"8.5.8"`, `"8.5.8-dev"`) to `(major, minor)`.
@@ -441,24 +482,24 @@ mod php_view_tests {
         // (a negative append index must decline) and skews the catalog; the
         // version-id interval spans the declared range [8.1.00, 8.99.99].
         let caret81 = target((8, 1), Some((8, u16::MAX)));
-        let v = effective_php_view(Some((8, 5)), Some(&caret81));
+        let v = effective_php_view(Some((8, 5)), Some(&caret81), false);
         assert_eq!((v.effective_minor, v.catalog_skew), (None, true));
         assert_eq!(v.version_id, Some((80100, Some(89999))));
         // A range entirely below the boundary answers with its floor.
         let old = target((8, 1), Some((8, 2)));
-        let v = effective_php_view(Some((8, 5)), Some(&old));
+        let v = effective_php_view(Some((8, 5)), Some(&old), false);
         assert_eq!((v.effective_minor, v.catalog_skew), (Some((8, 1)), true));
         assert_eq!(v.version_id, Some((80100, Some(80299))));
         // A range entirely at/above the boundary answers with its floor too; an
         // open ceiling is an open interval.
         let new = target((8, 3), None);
-        let v = effective_php_view(Some((8, 1)), Some(&new));
+        let v = effective_php_view(Some((8, 1)), Some(&new), false);
         assert_eq!((v.effective_minor, v.catalog_skew), (Some((8, 3)), true));
         assert_eq!(v.version_id, Some((80300, None)));
         // A target inside the verified window carries no skew, and its floor is the
         // analysis floor whatever the runtime.
         let window = target((8, 5), Some((8, u16::MAX)));
-        let v = effective_php_view(Some((8, 6)), Some(&window));
+        let v = effective_php_view(Some((8, 6)), Some(&window), false);
         assert_eq!((v.effective_minor, v.catalog_skew), (Some((8, 5)), false));
         assert_eq!(v.analysis_floor, Some((8, 5)));
     }
@@ -468,63 +509,77 @@ mod php_view_tests {
     /// interval spans the runtime's minor (the exact patch is unknown).
     #[test]
     fn no_target_falls_back_to_the_runtime() {
-        let v = effective_php_view(Some(steins_catalog::PINNED_PHP), None);
+        let v = effective_php_view(Some(steins_catalog::PINNED_PHP), None, false);
         assert_eq!((v.effective_minor, v.catalog_skew), (Some(steins_catalog::PINNED_PHP), false));
         assert_eq!(v.analysis_floor, Some(steins_catalog::PINNED_PHP));
-        let v = effective_php_view(Some((8, 1)), None);
+        let v = effective_php_view(Some((8, 1)), None, false);
         assert_eq!((v.effective_minor, v.catalog_skew), (Some((8, 1)), true));
         assert_eq!(v.version_id, Some((80100, Some(80199))));
-        let v = effective_php_view(None, None);
+        let v = effective_php_view(None, None, false);
         assert_eq!((v.effective_minor, v.catalog_skew, v.version_id), (None, false, None));
         assert_eq!(v.analysis_floor, None);
     }
 
-    /// The verified window's whole table (issue #1160 slice 3): the declared target's
-    /// shape (none, exact, bounded, open) crossed with where its floor lies (below the
-    /// window, inside it, above the pin), crossed with the runtime (none, below the
-    /// window, inside it, above the pin, and a minor outside the declared range). Every
-    /// cell is written out; the skew flag and the curated-row admission read this one
-    /// answer, so the cell is both.
+    /// The verified window's whole table (issue #1160 slice 3): every state of the
+    /// declaration (undeclared; read, by shape and by where its floor lies; unreadable
+    /// alone; unreadable beside a readable string) crossed with the runtime (none,
+    /// below the window, inside it, above the pin, and a window minor outside the
+    /// declared range). Every cell is written out; the skew flag, the analysis floor
+    /// and the curated-row admission read this one answer, so the cell is all three.
     #[test]
     fn the_window_table() {
         use CatalogWindow::{Inside as I, Outside as O, Unconfirmed as U};
         // Runtimes, in column order: none, 8.3 (below), 8.6 (inside), 8.7 (above the
-        // pin), and the row's own minor outside its declared range (`None` where the
-        // row has none: no target declares no range).
-        let below = (8, 3);
-        let inside = (8, 6);
-        let above = (8, 7);
+        // pin), and a window minor outside the row's declared range (`None` where the
+        // row declares no readable range).
+        let (below, inside, above) = ((8, 3), (8, 6), (8, 7));
         let open = None;
-        /// A row: its name, the declared target, the runtime outside its declared
-        /// range, and the five answers in column order.
-        type Row = (&'static str, Option<PhpTarget>, Option<(u16, u16)>, [CatalogWindow; 5]);
-        let rows: [Row; 10] = [
-            ("none", None, None, [U, O, I, O, U]),
-            ("exact, below", Some(target((8, 3), Some((8, 3)))), Some((8, 5)), [O, O, O, O, O]),
-            ("exact, inside", Some(target((8, 5), Some((8, 5)))), Some((8, 4)), [I, O, I, O, I]),
-            ("exact, above", Some(target((8, 7), Some((8, 7)))), Some((8, 6)), [O, O, O, O, O]),
-            ("bounded, below", Some(target((8, 3), Some((8, 4)))), Some((8, 5)), [O, O, O, O, O]),
-            ("bounded, inside", Some(target((8, 4), Some((8, 5)))), Some((8, 6)), [I, O, I, O, I]),
-            ("bounded, above", Some(target((8, 7), Some((8, 8)))), Some((8, 6)), [O, O, O, O, O]),
-            ("open, below", Some(target((8, 1), open)), Some((8, 0)), [O, O, O, O, O]),
-            ("open, inside", Some(target((8, 5), open)), Some((8, 4)), [I, O, I, O, I]),
-            ("open, above", Some(target((8, 7), open)), Some((8, 6)), [O, O, O, O, O]),
+        let ge81 = target((8, 1), open);
+        let caret85 = target((8, 5), Some((8, u16::MAX)));
+        let t = |floor, ceiling| Some(target(floor, ceiling));
+        /// A row: its name, the declared target, whether a declared string was
+        /// unreadable, the window minor outside its declared range, and the five
+        /// answers in column order.
+        type Row<'t> =
+            (&'static str, Option<PhpTarget>, bool, Option<(u16, u16)>, [CatalogWindow; 5]);
+        let rows: [Row; 14] = [
+            ("undeclared", None, false, None, [U, O, I, O, U]),
+            ("exact, below", t((8, 3), Some((8, 3))), false, Some((8, 5)), [O; 5]),
+            ("exact, inside", t((8, 5), Some((8, 5))), false, Some((8, 4)), [I, O, O, O, O]),
+            ("exact, pin", t((8, 6), Some((8, 6))), false, Some((8, 5)), [I, O, I, O, O]),
+            ("exact, above", t((8, 7), Some((8, 7))), false, Some((8, 6)), [O; 5]),
+            ("bounded, below", t((8, 3), Some((8, 4))), false, Some((8, 5)), [O; 5]),
+            ("bounded, inside", t((8, 4), Some((8, 6))), false, None, [I, O, I, O, I]),
+            ("bounded, short", t((8, 4), Some((8, 5))), false, Some((8, 6)), [I, O, O, O, O]),
+            ("bounded, above", t((8, 7), Some((8, 8))), false, Some((8, 6)), [O; 5]),
+            ("open, below", Some(ge81.clone()), false, Some((8, 0)), [O; 5]),
+            ("open, inside", t((8, 5), open), false, Some((8, 4)), [I, O, I, O, O]),
+            ("open, above", t((8, 7), open), false, Some((8, 6)), [O; 5]),
+            ("unreadable", None, true, None, [O; 5]),
+            ("unreadable beside `^8.5`", Some(caret85), true, Some((8, 4)), [O; 5]),
         ];
-        for (name, t, outside_range, want) in rows {
+        for (name, t, unreadable, outside_range, want) in rows {
             let runtimes = [None, Some(below), Some(inside), Some(above), outside_range];
+            let declared = DeclaredPhp::of(t.as_ref(), unreadable);
             for (runtime, want) in runtimes.into_iter().zip(want) {
-                let got = catalog_window(runtime, t.as_ref());
+                let got = catalog_window(runtime, declared);
                 assert_eq!(got, want, "{name}, runtime {runtime:?}");
-                let v = effective_php_view(runtime, t.as_ref());
+                let v = effective_php_view(runtime, t.as_ref(), unreadable);
                 assert_eq!(v.catalog_skew, want == O, "{name}, runtime {runtime:?}");
-                let floor = t.as_ref().map(|t| t.floor).or(runtime);
+                let floor = t.as_ref().map(|t| t.floor).or(runtime).filter(|_| !unreadable);
                 assert_eq!(v.analysis_floor, floor, "{name}, runtime {runtime:?}");
             }
         }
-        // A caret range reaches past the pin and is clamped to it (D1); a declared
-        // ceiling inside the window is read as written.
-        assert_eq!(catalog_window(Some((8, 5)), Some(&target((8, 5), Some((8, u16::MAX))))), I);
-        assert_eq!(catalog_window(Some((8, 5)), Some(&target((8, 4), Some((8, 4))))), I);
+        // A caret range reaches past the pin and is clamped to it (D1).
+        let caret = target((8, 5), Some((8, u16::MAX)));
+        assert_eq!(catalog_window(Some((8, 6)), DeclaredPhp::Read(&caret)), I);
+        // The #1112 shapes resolve as the manifest reader leaves them: `>= 8.1` (with the
+        // space) is unreadable and outside on every runtime; `>=8.1` is read, and outside
+        // because its floor is.
+        for runtime in [None, Some((8, 4)), Some((8, 5)), Some((8, 6))] {
+            assert_eq!(catalog_window(runtime, DeclaredPhp::of(None, true)), O);
+            assert_eq!(catalog_window(runtime, DeclaredPhp::of(Some(&ge81), false)), O);
+        }
     }
 }
 

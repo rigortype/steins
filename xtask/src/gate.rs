@@ -775,9 +775,8 @@ struct GenerationOutcome {
 /// pairing the CLI derives in `steins_cli::generation`.
 ///
 /// The PHP target is NOT set here, and that is not an omission: the
-/// orchestrator reads it off the layout it is handed
-/// (`folder.set_php_target(p.layout.php_target())`) and builds its own engine
-/// per run, so the resident-folder hazard this function replaced cannot recur.
+/// orchestrator reads it off the layout it is handed (`folder.set_php_declaration`,
+/// with the target and its unreadable flag) and builds its own engine per run, so the resident-folder hazard this function replaced cannot recur.
 /// It is worth naming what that hazard was, because it was expensive: a
 /// `SidecarFolder` reused across rayon-scheduled projects kept the previous
 /// project's `php_target`, which gates ADR-0056 curated-fact admission and the

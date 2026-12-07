@@ -18,7 +18,7 @@ use steins_syntax::ArgValue;
 
 use crate::builtin_returns::admit_return_fact;
 use crate::fold_args::{
-    CatalogWindow, arg_to_fold, catalog_window, fold_value_to_arg, parse_php_minor,
+    CatalogWindow, DeclaredPhp, arg_to_fold, catalog_window, fold_value_to_arg, parse_php_minor,
 };
 use crate::fold_budget::fold_within_allocation_budget;
 
@@ -565,6 +565,10 @@ pub struct EngineFolder<E: FoldEngine> {
     /// family (the boot surface interrogated must be a declared-supported
     /// version) and the curated return-fact admission.
     php_target: Option<steins_db::PhpTarget>,
+    /// Whether the project declares a PHP version the parser could not read (issue
+    /// #1112), beside [`Self::php_target`] or in its place. Gates the curated rows
+    /// through [`catalog_window`]: an unreadable declaration is outside the window.
+    php_target_unreadable: bool,
     /// The transport generation ([`FoldEngine::restarts`]) the five `env`-derived
     /// memos above were taken at (issue #245). See [`Self::refresh_env_memos`].
     env_generation: u32,
@@ -596,6 +600,7 @@ impl<E: FoldEngine> EngineFolder<E> {
             env_identity: None,
             class_env_generation: 0,
             php_target: None,
+            php_target_unreadable: false,
             env_generation: 0,
         }
     }
@@ -615,7 +620,19 @@ impl<E: FoldEngine> EngineFolder<E> {
     /// describe the engine, not the project, and no target changes what version
     /// the engine is or how wide its integers are.
     pub fn set_php_target(&mut self, target: Option<steins_db::PhpTarget>) {
-        if self.php_target != target {
+        self.set_php_declaration(target, false);
+    }
+
+    /// [`Self::set_php_target`] with the layout's whole declaration: its target and
+    /// whether a declared string was unreadable
+    /// ([`steins_db::ProjectLayout::php_target_unreadable`]). A run over a project
+    /// layout sets both, so the curated rows see the declaration the checker sees.
+    pub fn set_php_declaration(&mut self, target: Option<steins_db::PhpTarget>, unreadable: bool) {
+        let unreadable_changed = self.php_target_unreadable != unreadable;
+        self.php_target_unreadable = unreadable;
+        if unreadable_changed || self.php_target != target {
+            // The curated lanes read the declaration through `curated_rows_admitted`.
+            self.resource_return_memo.clear();
             self.absence_available = None;
             self.return_fact_memo.clear();
             self.return_type_memo.clear();
@@ -755,7 +772,12 @@ impl<E: FoldEngine> EngineFolder<E> {
     /// applies, not a second copy of it.
     fn curated_rows_admitted(&mut self) -> bool {
         self.engine_is_64_bit()
-            && catalog_window(self.php_minor(), self.php_target.as_ref()) == CatalogWindow::Inside
+            && catalog_window(self.php_minor(), self.declared_php()) == CatalogWindow::Inside
+    }
+
+    /// The project's PHP declaration as [`catalog_window`] reads it.
+    fn declared_php(&self) -> DeclaredPhp<'_> {
+        DeclaredPhp::of(self.php_target.as_ref(), self.php_target_unreadable)
     }
 
     /// Describe the engine surface **as this folder's own gates see it** — the

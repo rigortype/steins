@@ -954,7 +954,7 @@ fn doctor_require_no_dormant_baseline_passes_with_no_baseline() {
 #[test]
 fn doctor_require_catalog_pin_match_unconfirmed_is_a_failure() {
     // Orchestrator ruling, issue #268 (ADR-0054 §14): an unconfirmable comparison
-    // is a violation here, unlike the Catalog section's lenient default.
+    // is a violation here.
     let dir = workdir("require-catalog-unconfirmed");
     write(&dir, "a.php", THREE_THROWS);
     write(&dir, "steins.toml", "[doctor]\nrequire = [\"catalog-pin-match\"]\n");
@@ -1004,6 +1004,21 @@ fn doctor_require_catalog_pin_match_fails_on_a_confirmed_skew() {
         "a confirmed skew must be distinguished from an unconfirmable comparison; stdout:\n{}",
         r.stdout
     );
+}
+
+#[test]
+fn doctor_require_catalog_pin_match_fails_on_an_unreadable_declaration() {
+    // Issue #1112's `>= 8.1` (with the space) is declared but unreadable: it may reach
+    // below the window, so the lanes stay off and the assertion fails (#1160).
+    let dir = workdir("require-catalog-unreadable");
+    write(&dir, "a.php", THREE_THROWS);
+    write(&dir, "composer.json", r#"{"require":{"php":">= 8.1"}}"#);
+    write(&dir, "steins.toml", "[doctor]\nrequire = [\"catalog-pin-match\"]\n");
+    let r = run_in(&dir, &["doctor", "--no-php", "."]);
+    assert_eq!(r.code, 1, "stdout:\n{}", r.stdout);
+    assert!(r.stdout.contains("FAIL `catalog-pin-match`"), "stdout:\n{}", r.stdout);
+    assert!(r.stdout.contains("cannot read"), "stdout:\n{}", r.stdout);
+    assert!(r.stdout.contains("OUTSIDE the verified window"), "stdout:\n{}", r.stdout);
 }
 
 #[test]

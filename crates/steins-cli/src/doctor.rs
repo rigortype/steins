@@ -38,8 +38,8 @@ use std::process::ExitCode;
 use steins_db::walk::{LinkSkip, SkippedLink};
 use steins_db::{PhpTarget, ProjectLayout};
 use steins_infer::{
-    ALL_EMITTABLE_IDS, CatalogWindow, DIAGNOSTIC_REGISTRY, DamKind, FileUnit, LazyTree,
-    MONKEY_PATCH_EXTENSIONS, REGISTERED_NOT_YET_EMITTED, SAPI_PROVIDED_FUNCTIONS_EXACT,
+    ALL_EMITTABLE_IDS, CatalogWindow, DIAGNOSTIC_REGISTRY, DamKind, DeclaredPhp, FileUnit,
+    LazyTree, MONKEY_PATCH_EXTENSIONS, REGISTERED_NOT_YET_EMITTED, SAPI_PROVIDED_FUNCTIONS_EXACT,
     SAPI_PROVIDED_FUNCTION_PREFIXES, SOUND_SUBSET_NOTICE, THROW_UNDECLARED_ID, catalog_window,
     dam_facts,
 };
@@ -174,7 +174,11 @@ pub fn run_doctor(args: &[String]) -> ExitCode {
     sections.push(baseline_section);
 
     let (catalog_section, catalog_window) =
-        section_catalog(layout.php_target(), runtime_facts.runtime_minor);
+        section_catalog(
+            layout.php_target(),
+            layout.php_target_unreadable(),
+            runtime_facts.runtime_minor,
+        );
     sections.push(catalog_section);
 
     sections.push(section_registry());
@@ -1223,14 +1227,15 @@ fn plural(n: usize) -> &'static str {
 }
 
 /// Section 8 — Catalog (ADR-0049 A11, issue #1160): the php-src tag the catalog was
-/// read at, the window it is verified for, and whether this run's versions lie inside
-/// it, plus hierarchy/foldable counts as freshness context. The verdict is
-/// `steins-infer`'s own ([`catalog_window`]), the one the checker gates the A11 skew
-/// and the curated rows on, so the section cannot drift from what it describes. The
-/// [`CatalogWindow`] it returns feeds [`evaluate_assertion`]: rendering treats
-/// `Unconfirmed` like `Inside` (ADR-0004); the `catalog-pin-match` assertion does not.
+/// read at, the window it is verified for, whether this run's versions lie inside it,
+/// and what the analyzer does with that, plus hierarchy/foldable counts as freshness
+/// context. The verdict is `steins-infer`'s own ([`catalog_window`]), the one the
+/// checker gates the A11 skew and the curated rows on, so the section cannot drift
+/// from what it describes. The [`CatalogWindow`] it returns feeds
+/// [`evaluate_assertion`], where only `Inside` passes `catalog-pin-match`.
 fn section_catalog(
     target: Option<&PhpTarget>,
+    target_unreadable: bool,
     runtime_minor: Option<(u16, u16)>,
 ) -> (Section, CatalogWindow) {
     let mut sec = Section::new("Catalog");
@@ -1246,34 +1251,45 @@ fn section_catalog(
         pin.1
     );
 
-    let window = catalog_window(runtime_minor, target);
-    let verdict = match window {
-        CatalogWindow::Inside => "inside the verified window",
-        CatalogWindow::Outside => "OUTSIDE the verified window",
-        CatalogWindow::Unconfirmed => "",
-    };
-    match (target, runtime_minor) {
-        (Some(t), Some(m)) => line!(
-            sec,
-            "  analysis target: PHP {}; runtime PHP {}.{} — {verdict}",
-            t.render(),
-            m.0,
-            m.1
-        ),
-        (Some(t), None) => line!(sec, "  analysis target: PHP {} — {verdict}", t.render()),
-        (None, Some(m)) => {
-            line!(sec, "  no target declared; runtime PHP {}.{} — {verdict}", m.0, m.1);
+    let declared = DeclaredPhp::of(target, target_unreadable);
+    let window = catalog_window(runtime_minor, declared);
+    let declared_text = match declared {
+        DeclaredPhp::Undeclared => "no target declared".to_owned(),
+        DeclaredPhp::Read(t) => format!("analysis target: PHP {}", t.render()),
+        DeclaredPhp::Unreadable => {
+            "a declared PHP version the target parser cannot read (issue #1112)".to_owned()
         }
-        (None, None) => line!(
+    };
+    let runtime_text = match runtime_minor {
+        Some(m) => format!("runtime PHP {}.{}", m.0, m.1),
+        None => "no PHP sidecar this run".to_owned(),
+    };
+    line!(sec, "  {declared_text}; {runtime_text}");
+    match window {
+        CatalogWindow::Inside => line!(
             sec,
-            "  no target declared and no PHP sidecar this run — the window is unconfirmed (no comparison basis); the checker treats this as inside, the same silence-over-absence default as elsewhere in this report"
+            "  inside the verified window: catalog-backed is-a verdicts stand, except a walk through a class newer than the analysis floor, and a 64-bit engine admits the curated return-fact and resource rows"
         ),
-    }
-    if window == CatalogWindow::Outside {
-        line!(
+        CatalogWindow::Outside => {
+            let why = match (declared, runtime_minor) {
+                (DeclaredPhp::Unreadable, _) => {
+                    "the declaration may reach below the window, and nothing says it does not"
+                }
+                (DeclaredPhp::Read(t), Some(m)) if !t.contains(m) => {
+                    "the runtime lies outside the declared range, so the engine is no witness for the project"
+                }
+                _ => "a version the analysis is about lies outside the window",
+            };
+            line!(sec, "  OUTSIDE the verified window: {why}");
+            line!(
+                sec,
+                "  A11 consequence: catalog-backed is-a demoted to Unknown for arm deletion and descendant closure, and the curated return-fact and resource rows are off (ADR-0049 A11)"
+            );
+        }
+        CatalogWindow::Unconfirmed => line!(
             sec,
-            "  A11 consequence: catalog-backed is-a demoted to Unknown for arm deletion and descendant closure, and the curated return-fact and resource rows are off (ADR-0049 A11)"
-        );
+            "  the window is unconfirmed (no comparison basis): catalog-backed is-a verdicts stand, except a walk through a class some window minor lacks, and the curated return-fact and resource rows are off, having no engine"
+        ),
     }
     // The portability classification is three-valued (ADR-0028, 2026-08-14);
     // describes the CATALOG, not the project. Refused (a divergence on record,
@@ -1411,9 +1427,9 @@ fn evaluate_assertion(name: &str, facts: &RequireFacts) -> Option<(bool, &'stati
                 "no PHP sidecar answered this run (Runtime section)"
             },
         )),
-        // Disagrees with the section's rendering on `Unconfirmed` (#268): `require`
-        // demands a guarantee, so only `Inside` passes; both others fail. The id keeps
-        // its name from the days the window was one minor (issue #1160).
+        // `require` demands a guarantee (#268), so only `Inside` passes; an unconfirmed
+        // window fails as an outside one does. The id keeps its name from the days the
+        // window was one minor (issue #1160).
         "catalog-pin-match" => Some(match facts.catalog_window {
             CatalogWindow::Inside => (
                 true,
@@ -1421,7 +1437,7 @@ fn evaluate_assertion(name: &str, facts: &RequireFacts) -> Option<(bool, &'stati
             ),
             CatalogWindow::Outside => (
                 false,
-                "the analysis version lies outside the catalog's verified window (Catalog section)",
+                "the analysis version lies outside the catalog's verified window, the runtime lies outside the declared range, or the declared version could not be read (Catalog section)",
             ),
             CatalogWindow::Unconfirmed => (
                 false,
@@ -1445,5 +1461,56 @@ fn evaluate_assertion(name: &str, facts: &RequireFacts) -> Option<(bool, &'stati
             },
         )),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod catalog_section_tests {
+    //! The Catalog section says what the analyzer does in each window state (issue
+    //! #1160): the runtime and declaration shapes a `--no-php` integration test cannot
+    //! reach are pinned here, against the section's own text.
+
+    use super::*;
+    use steins_db::PhpTargetSource;
+
+    fn target(floor: (u16, u16), ceiling: Option<(u16, u16)>) -> PhpTarget {
+        PhpTarget { floor, ceiling, source: PhpTargetSource::Require, raw: String::new() }
+    }
+
+    fn text(t: Option<&PhpTarget>, unreadable: bool, rt: Option<(u16, u16)>) -> String {
+        let (sec, window) = section_catalog(t, unreadable, rt);
+        format!("{window:?}\n{}", sec.lines.join("\n"))
+    }
+
+    #[test]
+    fn a_runtime_outside_the_declared_range_is_outside() {
+        let caret85 = target((8, 5), Some((8, u16::MAX)));
+        let got = text(Some(&caret85), false, Some((8, 4)));
+        assert!(got.starts_with("Outside"), "{got}");
+        assert!(got.contains("the runtime lies outside the declared range"), "{got}");
+        assert!(!got.contains("inside the verified window"), "{got}");
+        assert!(text(Some(&caret85), false, Some((8, 5))).starts_with("Inside"));
+    }
+
+    #[test]
+    fn an_unreadable_declaration_is_outside_on_every_runtime() {
+        for rt in [None, Some((8, 4)), Some((8, 5)), Some((8, 6))] {
+            let got = text(None, true, rt);
+            assert!(got.starts_with("Outside"), "{rt:?}: {got}");
+            assert!(got.contains("cannot read"), "{rt:?}: {got}");
+            assert!(got.contains("A11 consequence"), "{rt:?}: {got}");
+        }
+        // Beside a readable `^8.5` (platform readable, require not, or the reverse).
+        let caret85 = target((8, 5), Some((8, u16::MAX)));
+        assert!(text(Some(&caret85), true, Some((8, 5))).starts_with("Outside"));
+    }
+
+    #[test]
+    fn an_unconfirmed_window_says_what_stands_and_what_is_off() {
+        let got = text(None, false, None);
+        assert!(got.starts_with("Unconfirmed"), "{got}");
+        assert!(got.contains("the window is unconfirmed"), "{got}");
+        assert!(got.contains("rows are off"), "{got}");
+        assert!(!got.contains("inside"), "{got}");
     }
 }

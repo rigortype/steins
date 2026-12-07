@@ -1465,7 +1465,7 @@ mod n4_carrier_tests {
         let tree = LazyTree::ready(SourceTree::parse(src));
         let units = [FileUnit { path: "t.php", tree: &tree }];
         let index = Index::from_units(&units);
-        let view = effective_php_view(php_minor, None);
+        let view = effective_php_view(php_minor, None, false);
         let cx = Cx::new_with(
             &units,
             &index,
