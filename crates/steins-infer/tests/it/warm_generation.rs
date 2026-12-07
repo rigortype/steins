@@ -1262,3 +1262,60 @@ fn only_a_throws_declaring_file_costs_its_tree() {
     assert_eq!(decoded(&warm), 1, "exactly the `@throws` file: {:#?}", warm.report.notes);
     assert_eq!(canon(warm.findings), canon(cold.findings));
 }
+
+/// The catalog's verified window (issue #1160): a `call.undefined-method` whose deletion
+/// rides a catalog row every window minor declares. It reports when the declared floor
+/// is a window minor and is demoted when it lies below the window.
+const WINDOW_APP: &str = "<?php\n\
+    namespace App;\n\
+    class AppError extends \\RuntimeException {}\n\
+    final class Plain {}\n\
+    function k(AppError|Plain $x): void {\n\
+    if ($x instanceof \\Throwable) { return; }\n\
+    $x->ctx();\n\
+    }\n";
+
+fn window_composer_json(php: &str) -> String {
+    format!(
+        r#"{{"name": "fixture/window", "require": {{"php": "{php}", "acme/lib": "^1.0"}}, "autoload": {{"psr-4": {{"App\\": "src/"}}}}}}"#
+    )
+}
+
+/// Moving the declared floor between two runs over one store moves the finding, and
+/// each run equals a fresh cold run of the same tree (the A11 verdict and the walk
+/// plan both read the analysis floor).
+#[test]
+fn a_declared_floor_change_between_runs_equals_a_fresh_cold_run() {
+    if !spawn_or_skip("a_declared_floor_change_between_runs_equals_a_fresh_cold_run") {
+        return;
+    }
+    let tmp = TempDir::new("window-floor");
+    let write = |rel: &str, content: &str| {
+        let path = tmp.dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    write("composer.lock", COMPOSER_LOCK);
+    write("src/app.php", WINDOW_APP);
+    write("vendor/acme/lib/src/lib.php", VENDOR_LIB);
+    let files = vec![tmp.dir.join("src/app.php"), tmp.dir.join("vendor/acme/lib/src/lib.php")];
+    let undefined = |o: &GenerationOutcome| {
+        o.findings.iter().filter(|d| d.id == steins_infer::CALL_UNDEFINED_METHOD_ID).count()
+    };
+    // A floor of 8.3 holds every runtime a test machine has, so the engine stays a
+    // witness of the declared range in all three runs.
+    let mut reported = Vec::new();
+    for php in [">=8.4", ">=8.3", ">=8.4"] {
+        write("composer.json", &window_composer_json(php));
+        let warm = run(&tmp.dir, &tmp.dir, &files);
+        let fresh = TempDir::new("window-floor-fresh");
+        let cold = run(&tmp.dir, &fresh.dir, &files);
+        reported.push(undefined(&warm));
+        assert_eq!(canon(warm.findings), canon(cold.findings), "`{php}`");
+    }
+    let mut folder = steins_infer::SidecarFolder::enabled();
+    let Some(minor) = steins_infer::Folder::php_minor(&mut folder) else { return };
+    if steins_catalog::in_verified_window(minor, Some(minor)) {
+        assert_eq!(reported, [1, 0, 1], "the window floor reports, a floor below it does not");
+    }
+}

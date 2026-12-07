@@ -38,9 +38,10 @@ use std::process::ExitCode;
 use steins_db::walk::{LinkSkip, SkippedLink};
 use steins_db::{PhpTarget, ProjectLayout};
 use steins_infer::{
-    ALL_EMITTABLE_IDS, DIAGNOSTIC_REGISTRY, DamKind, FileUnit, LazyTree, MONKEY_PATCH_EXTENSIONS,
-    REGISTERED_NOT_YET_EMITTED, SAPI_PROVIDED_FUNCTIONS_EXACT, SAPI_PROVIDED_FUNCTION_PREFIXES,
-    SOUND_SUBSET_NOTICE, THROW_UNDECLARED_ID, dam_facts,
+    ALL_EMITTABLE_IDS, CatalogWindow, DIAGNOSTIC_REGISTRY, DamKind, FileUnit, LazyTree,
+    MONKEY_PATCH_EXTENSIONS, REGISTERED_NOT_YET_EMITTED, SAPI_PROVIDED_FUNCTIONS_EXACT,
+    SAPI_PROVIDED_FUNCTION_PREFIXES, SOUND_SUBSET_NOTICE, THROW_UNDECLARED_ID, catalog_window,
+    dam_facts,
 };
 use steins_phpdoc::{TagKind, scan_docblock};
 use steins_sidecar::Sidecar;
@@ -172,7 +173,7 @@ pub fn run_doctor(args: &[String]) -> ExitCode {
         section_baseline(baseline_path.as_deref(), &config.surface, &mut contradiction);
     sections.push(baseline_section);
 
-    let (catalog_section, catalog_skew) =
+    let (catalog_section, catalog_window) =
         section_catalog(layout.php_target(), runtime_facts.runtime_minor);
     sections.push(catalog_section);
 
@@ -180,7 +181,7 @@ pub fn run_doctor(args: &[String]) -> ExitCode {
 
     let require_facts = RequireFacts {
         sidecar_ok: runtime_facts.sidecar_ok,
-        catalog_skew,
+        catalog_window,
         monkey_patch_present: runtime_facts.monkey_patch_present,
         dormant_count,
     };
@@ -1221,66 +1222,57 @@ fn plural(n: usize) -> &'static str {
     if n == 1 { "y" } else { "ies" }
 }
 
-/// The Catalog section's version-pin verdict (ADR-0052 amendment A11). Three
-/// states: "not skewed" and "cannot say" have different fixes. Rendering
-/// treats [`Self::Unconfirmed`] like [`Self::Confirmed`] (ADR-0004); the
-/// `"catalog-pin-match"` require assertion does not ([`evaluate_assertion`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CatalogSkew {
-    /// A target or the runtime minor is known and matches the pin exactly.
-    Confirmed,
-    /// A target or the runtime minor is known and does NOT match the pin.
-    Skewed,
-    /// Neither a target nor a sidecar answered — no comparison basis at all.
-    Unconfirmed,
-}
-
-/// Section 8 — Catalog (ADR-0052 amendment A11): pinned php-src minor versus
-/// this run's version, plus hierarchy/foldable counts as freshness context.
-/// Mirrors `steins-infer`'s private skew rule: a declared TARGET is skewed
-/// unless exactly the pin; else the sidecar runtime minor; else "unconfirmed"
-/// (not asserted unskewed). Returns [`CatalogSkew`] for [`evaluate_assertion`].
-fn section_catalog(target: Option<&PhpTarget>, runtime_minor: Option<(u16, u16)>) -> (Section, CatalogSkew) {
+/// Section 8 — Catalog (ADR-0049 A11, issue #1160): the php-src tag the catalog was
+/// read at, the window it is verified for, and whether this run's versions lie inside
+/// it, plus hierarchy/foldable counts as freshness context. The verdict is
+/// `steins-infer`'s own ([`catalog_window`]), the one the checker gates the A11 skew
+/// and the curated rows on, so the section cannot drift from what it describes. The
+/// [`CatalogWindow`] it returns feeds [`evaluate_assertion`]: rendering treats
+/// `Unconfirmed` like `Inside` (ADR-0004); the `catalog-pin-match` assertion does not.
+fn section_catalog(
+    target: Option<&PhpTarget>,
+    runtime_minor: Option<(u16, u16)>,
+) -> (Section, CatalogWindow) {
     let mut sec = Section::new("Catalog");
-    let pin = steins_catalog::PINNED_PHP;
-    line!(sec, "  builtin catalog pinned to php-src PHP {}.{}", pin.0, pin.1);
+    let (pin, floor) = (steins_catalog::PINNED_PHP, steins_catalog::WINDOW_FLOOR_PHP);
+    line!(
+        sec,
+        "  builtin catalog read at php-src PHP {}.{}, verified for PHP {}.{} to {}.{}",
+        pin.0,
+        pin.1,
+        floor.0,
+        floor.1,
+        pin.0,
+        pin.1
+    );
 
-    let skew = match target {
-        Some(t) => {
-            let skewed = !t.is_exactly(pin);
-            line!(
-                sec,
-                "  analysis target: PHP {} — {}",
-                t.render(),
-                if skewed { "SKEWED against the pin" } else { "matches the pin exactly" }
-            );
-            if skewed { CatalogSkew::Skewed } else { CatalogSkew::Confirmed }
-        }
-        None => match runtime_minor {
-            Some(m) => {
-                let skewed = m != pin;
-                line!(
-                    sec,
-                    "  no target declared; runtime PHP {}.{} — {}",
-                    m.0,
-                    m.1,
-                    if skewed { "SKEWED against the pin" } else { "matches the pin exactly" }
-                );
-                if skewed { CatalogSkew::Skewed } else { CatalogSkew::Confirmed }
-            }
-            None => {
-                line!(
-                    sec,
-                    "  no target declared and no PHP sidecar this run — skew is unconfirmed (no comparison basis); the checker treats this as unskewed, the same silence-over-absence default as elsewhere in this report"
-                );
-                CatalogSkew::Unconfirmed
-            }
-        },
+    let window = catalog_window(runtime_minor, target);
+    let verdict = match window {
+        CatalogWindow::Inside => "inside the verified window",
+        CatalogWindow::Outside => "OUTSIDE the verified window",
+        CatalogWindow::Unconfirmed => "",
     };
-    if skew == CatalogSkew::Skewed {
+    match (target, runtime_minor) {
+        (Some(t), Some(m)) => line!(
+            sec,
+            "  analysis target: PHP {}; runtime PHP {}.{} — {verdict}",
+            t.render(),
+            m.0,
+            m.1
+        ),
+        (Some(t), None) => line!(sec, "  analysis target: PHP {} — {verdict}", t.render()),
+        (None, Some(m)) => {
+            line!(sec, "  no target declared; runtime PHP {}.{} — {verdict}", m.0, m.1);
+        }
+        (None, None) => line!(
+            sec,
+            "  no target declared and no PHP sidecar this run — the window is unconfirmed (no comparison basis); the checker treats this as inside, the same silence-over-absence default as elsewhere in this report"
+        ),
+    }
+    if window == CatalogWindow::Outside {
         line!(
             sec,
-            "  A11 consequence: catalog-backed is-a demoted to Unknown for arm deletion and descendant closure (ADR-0052 amendment A11)"
+            "  A11 consequence: catalog-backed is-a demoted to Unknown for arm deletion and descendant closure, and the curated return-fact and resource rows are off (ADR-0049 A11)"
         );
     }
     // The portability classification is three-valued (ADR-0028, 2026-08-14);
@@ -1298,7 +1290,7 @@ fn section_catalog(target: Option<&PhpTarget>, runtime_minor: Option<(u16, u16)>
         steins_catalog::refused_names().len(),
         steins_catalog::unverified_names().len()
     );
-    (sec, skew)
+    (sec, window)
 }
 
 /// Section 9 — Registry totality (ADR-0054 §9.7): mechanics self-check.
@@ -1350,7 +1342,7 @@ fn section_registry() -> Section {
 /// from earlier sections in [`run_doctor`] so this section recomputes nothing.
 struct RequireFacts {
     sidecar_ok: bool,
-    catalog_skew: CatalogSkew,
+    catalog_window: CatalogWindow,
     monkey_patch_present: bool,
     dormant_count: usize,
 }
@@ -1420,17 +1412,20 @@ fn evaluate_assertion(name: &str, facts: &RequireFacts) -> Option<(bool, &'stati
             },
         )),
         // Disagrees with the section's rendering on `Unconfirmed` (#268): `require`
-        // demands a guarantee, so only `Confirmed` passes; both others fail.
-        "catalog-pin-match" => Some(match facts.catalog_skew {
-            CatalogSkew::Confirmed => {
-                (true, "the analysis version matches the catalog's php-src pin (Catalog section)")
-            }
-            CatalogSkew::Skewed => {
-                (false, "the analysis version is skewed against the catalog's php-src pin (Catalog section)")
-            }
-            CatalogSkew::Unconfirmed => (
+        // demands a guarantee, so only `Inside` passes; both others fail. The id keeps
+        // its name from the days the window was one minor (issue #1160).
+        "catalog-pin-match" => Some(match facts.catalog_window {
+            CatalogWindow::Inside => (
+                true,
+                "the analysis version lies inside the catalog's verified window (Catalog section)",
+            ),
+            CatalogWindow::Outside => (
                 false,
-                "unconfirmable — no target declared and no PHP sidecar this run, so the pin match cannot be guaranteed (Catalog section); declare a PHP target or make a sidecar available",
+                "the analysis version lies outside the catalog's verified window (Catalog section)",
+            ),
+            CatalogWindow::Unconfirmed => (
+                false,
+                "unconfirmable — no target declared and no PHP sidecar this run, so the window cannot be guaranteed (Catalog section); declare a PHP target or make a sidecar available",
             ),
         }),
         "no-monkey-patch" => Some((

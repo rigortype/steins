@@ -747,7 +747,7 @@ fn doctor_catalog_reports_the_pin_and_freshness_context() {
     assert_eq!(r.code, 0);
     assert!(r.stdout.contains("Catalog"), "stdout:\n{}", r.stdout);
     assert!(
-        r.stdout.contains("builtin catalog pinned to php-src PHP"),
+        r.stdout.contains("builtin catalog read at php-src PHP 8.6, verified for PHP 8.4 to 8.6"),
         "stdout:\n{}",
         r.stdout
     );
@@ -793,22 +793,23 @@ fn doctor_catalog_says_skew_is_unconfirmed_with_no_target_and_no_sidecar() {
     write(&dir, "a.php", "<?php\n$x = 1;\n");
     let r = run_in(&dir, &["doctor", "--no-php", "."]);
     assert!(
-        r.stdout.contains("skew is unconfirmed"),
-        "with no target and --no-php, skew has no comparison basis; stdout:\n{}",
+        r.stdout.contains("the window is unconfirmed"),
+        "with no target and --no-php, the window has no comparison basis; stdout:\n{}",
         r.stdout
     );
 }
 
 #[test]
 fn doctor_catalog_flags_skew_against_a_declared_target() {
-    // ADR-0052 A11: a target range not exactly matching the catalog's pin is skewed.
+    // ADR-0049 A11 (issue #1160): a target range whose floor is below the verified
+    // window is outside it.
     let dir = workdir("catalog-skew");
     write(&dir, "a.php", "<?php\n$x = 1;\n");
     write(&dir, "composer.json", r#"{"require":{"php":"^7.4"}}"#);
     let r = run_in(&dir, &["doctor", "--no-php", "."]);
     assert_eq!(r.code, 0, "catalog skew is a degraded posture, not a contradiction; stdout:\n{}", r.stdout);
     assert!(
-        r.stdout.contains("SKEWED against the pin") && r.stdout.contains("A11 consequence"),
+        r.stdout.contains("OUTSIDE the verified window") && r.stdout.contains("A11 consequence"),
         "stdout:\n{}",
         r.stdout
     );
@@ -968,19 +969,24 @@ fn doctor_require_catalog_pin_match_unconfirmed_is_a_failure() {
         "the failure message must distinguish unconfirmable from skewed; stdout:\n{}",
         r.stdout
     );
-    assert!(r.stdout.contains("skew is unconfirmed"), "stdout:\n{}", r.stdout);
+    assert!(r.stdout.contains("the window is unconfirmed"), "stdout:\n{}", r.stdout);
 }
 
 #[test]
 fn doctor_require_catalog_pin_match_passes_on_a_confirmed_match() {
-    // steins_catalog::PINNED_PHP is 8.6 as of this writing — an exact match confirms.
-    let dir = workdir("require-catalog-confirmed");
-    write(&dir, "a.php", THREE_THROWS);
-    write(&dir, "composer.json", r#"{"require":{"php":"8.6.*"}}"#);
-    write(&dir, "steins.toml", "[doctor]\nrequire = [\"catalog-pin-match\"]\n");
-    let r = run_in(&dir, &["doctor", "--no-php", "."]);
-    assert_eq!(r.code, 0, "an exact pin match confirms and passes; stdout:\n{}", r.stdout);
-    assert!(r.stdout.contains("PASS `catalog-pin-match`"), "stdout:\n{}", r.stdout);
+    // The verified window is 8.4 to 8.6 as of this writing (issue #1160): the pin
+    // itself, a caret range whose ceiling the pin clamps, and the window's floor all
+    // lie inside it.
+    for (case, php) in [("exact", "8.6.*"), ("caret", "^8.5"), ("floor", ">=8.4")] {
+        let dir = workdir(&format!("require-catalog-confirmed-{case}"));
+        write(&dir, "a.php", THREE_THROWS);
+        write(&dir, "composer.json", &format!(r#"{{"require":{{"php":"{php}"}}}}"#));
+        write(&dir, "steins.toml", "[doctor]\nrequire = [\"catalog-pin-match\"]\n");
+        let r = run_in(&dir, &["doctor", "--no-php", "."]);
+        assert_eq!(r.code, 0, "`{php}` lies inside the window and passes; stdout:\n{}", r.stdout);
+        assert!(r.stdout.contains("PASS `catalog-pin-match`"), "stdout:\n{}", r.stdout);
+        assert!(r.stdout.contains("inside the verified window"), "stdout:\n{}", r.stdout);
+    }
 }
 
 #[test]
@@ -993,7 +999,7 @@ fn doctor_require_catalog_pin_match_fails_on_a_confirmed_skew() {
     assert_eq!(r.code, 1, "a confirmed skew fails the assertion; stdout:\n{}", r.stdout);
     assert!(
         r.stdout.contains("FAIL `catalog-pin-match`")
-            && r.stdout.contains("skewed against the catalog's php-src pin")
+            && r.stdout.contains("outside the catalog's verified window")
             && !r.stdout.contains("unconfirmable"),
         "a confirmed skew must be distinguished from an unconfirmable comparison; stdout:\n{}",
         r.stdout

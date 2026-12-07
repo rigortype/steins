@@ -26,6 +26,7 @@
 
 use std::collections::HashMap;
 
+use steins_db::{PhpTarget, PhpTargetSource};
 use steins_infer::{Diagnostic, EngineFolder, FoldEngine, Folder, ID, NoFold, SidecarFolder, check_with};
 use steins_sidecar::{
     BuiltinParam, ClassReflection, ConstantDefined, EnvInfo, FoldArg, FoldResult, PregCompile,
@@ -813,9 +814,67 @@ fn a_name_the_engine_does_not_have_judges_nothing() {
 }
 
 #[test]
-fn a_php_off_the_catalog_pin_judges_nothing() {
-    let engine = Engine::pinned().on_php("8.4.12");
-    assert!(mismatches_on(&strict("fwrite('x', 'y');\n"), engine).is_empty());
+fn a_php_outside_the_verified_window_judges_nothing() {
+    // Below the window's floor, and above the pin: no table was read there.
+    for version in ["8.3.30", "8.7.0"] {
+        let engine = Engine::pinned().on_php(version);
+        assert!(mismatches_on(&strict("fwrite('x', 'y');\n"), engine).is_empty(), "on {version}");
+    }
+}
+
+#[test]
+fn every_minor_of_the_verified_window_judges() {
+    let src = strict("fwrite('x', 'y');\n");
+    let at_pin = mismatches_on(&src, Engine::pinned());
+    assert_eq!(at_pin.len(), 1, "{at_pin:?}");
+    for version in ["8.4.12", "8.5.10"] {
+        assert_eq!(mismatches_on(&src, Engine::pinned().on_php(version)), at_pin, "on {version}");
+    }
+}
+
+/// `fwrite('x', 'y')` against a declared target and a runtime, both together: the
+/// declared range's floor and the runtime must both be window minors (issue #1160),
+/// and the absence family's own gate stands down a runtime outside the declared range.
+fn judged_under(target: (&str, (u16, u16), Option<(u16, u16)>), runtime: &str) -> usize {
+    let (raw, floor, ceiling) = target;
+    let mut folder = EngineFolder::with_engine(Engine::pinned().on_php(runtime));
+    folder.set_php_target(Some(PhpTarget {
+        floor,
+        ceiling,
+        source: PhpTargetSource::Require,
+        raw: raw.to_owned(),
+    }));
+    findings_with(&strict("fwrite('x', 'y');\n"), &mut folder).iter().filter(|d| d.id == ID).count()
+}
+
+#[test]
+fn a_declared_target_inside_the_window_judges_on_a_window_runtime() {
+    let caret85 = ("^8.5", (8, 5), Some((8, u16::MAX)));
+    let floor84 = (">=8.4", (8, 4), None);
+    let exact86 = ("8.6.*", (8, 6), Some((8, 6)));
+    assert_eq!(judged_under(caret85, "8.5.10"), 1, "`^8.5` on 8.5");
+    assert_eq!(judged_under(caret85, "8.6.0"), 1, "`^8.5` on 8.6: the ceiling is clamped");
+    assert_eq!(judged_under(floor84, "8.4.12"), 1, "`>=8.4` on 8.4");
+    assert_eq!(judged_under(exact86, "8.6.0"), 1, "the pin");
+}
+
+#[test]
+fn a_runtime_newer_than_the_pin_is_skewed_whatever_the_target() {
+    // No table was read at 8.7, so an in-window target does not vouch for its engine.
+    assert_eq!(judged_under(("^8.5", (8, 5), Some((8, u16::MAX))), "8.7.0"), 0);
+    assert_eq!(judged_under((">=8.4", (8, 4), None), "8.7.0"), 0);
+}
+
+#[test]
+fn a_declared_target_outside_the_window_judges_nothing() {
+    // `^8.1` stays outside until the window reaches lower (#1160 D3), whatever the
+    // runtime; a runtime outside the declared range stands the engine down.
+    assert_eq!(judged_under(("^8.1", (8, 1), Some((8, u16::MAX))), "8.5.10"), 0);
+    assert_eq!(judged_under(("^8.1", (8, 1), Some((8, u16::MAX))), "8.6.0"), 0);
+    let pinned = judged_under(("8.5.*", (8, 5), Some((8, 5))), "8.6.0");
+    assert_eq!(pinned, 0, "runtime outside the range");
+    let caret = judged_under(("^8.5", (8, 5), Some((8, u16::MAX))), "8.4.12");
+    assert_eq!(caret, 0, "runtime below the range");
 }
 
 #[test]
@@ -897,8 +956,8 @@ fn a_live_php_at_the_pin_answers_the_same_verdict_the_mock_does() {
         eprintln!("SKIP: no reflection engine — is `php` on PATH?");
         return;
     };
-    if folder.php_minor() != Some(steins_catalog::PINNED_PHP) {
-        eprintln!("SKIP: the live php is off the catalog pin, so the row is not admitted by design");
+    if !folder.php_minor().is_some_and(|m| steins_catalog::in_verified_window(m, Some(m))) {
+        eprintln!("SKIP: the live php is outside the catalog's verified window, so the row is not admitted by design");
         return;
     }
     // The signature the file is written against, straight off the engine: an

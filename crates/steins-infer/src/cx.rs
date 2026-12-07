@@ -86,6 +86,12 @@ pub(crate) struct Cx<'a> {
     ///
     /// [`effective_php_view`]: crate::fold_args::effective_php_view
     pub(crate) catalog_skew: bool,
+    /// The lowest minor the analysis is about (issue #1160): the declared target's
+    /// floor, else the runtime minor, `None` when neither is known. Computed once per
+    /// run by [`effective_php_view`].
+    ///
+    /// [`effective_php_view`]: crate::fold_args::effective_php_view
+    pub(crate) analysis_floor: Option<(u16, u16)>,
     /// The `PHP_VERSION_ID` interval the analysis is about (issue #29), for the
     /// version-guard fold — already `None` when a userland constant of that
     /// name is declared anywhere in the project. See [`PhpView::version_id`].
@@ -133,6 +139,7 @@ impl<'a> Cx<'a> {
             postures: RuntimePostures::default(),
             php_minor: None,
             catalog_skew: false,
+            analysis_floor: None,
             version_id: None,
             purity: None,
             php_target: None,
@@ -152,6 +159,7 @@ impl<'a> Cx<'a> {
         postures: RuntimePostures,
         php_minor: Option<(u16, u16)>,
         catalog_skew: bool,
+        analysis_floor: Option<(u16, u16)>,
         version_id: Option<(u32, Option<u32>)>,
         purity: Option<&'a PurityOracle<'a>>,
         php_target: Option<&'a steins_db::PhpTarget>,
@@ -164,6 +172,7 @@ impl<'a> Cx<'a> {
             postures,
             php_minor,
             catalog_skew,
+            analysis_floor,
             version_id,
             purity,
             php_target,
@@ -184,6 +193,7 @@ impl<'a> Cx<'a> {
             postures: self.postures,
             php_minor: self.php_minor,
             catalog_skew: self.catalog_skew,
+            analysis_floor: self.analysis_floor,
             version_id: self.version_id,
             purity: self.purity,
             php_target: self.php_target,
@@ -201,10 +211,10 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether a **catalog-backed** is-a verdict used for arm deletion must be
-    /// demoted to `Unknown` (ADR-0049 A11): the project PHP minor is known and
-    /// differs from the catalog pin. When the minor is unknown or matches, catalog
-    /// verdicts stand. The run-wide input of [`Cx::deletion_verdict`], which every
-    /// deleting consumer reads instead.
+    /// demoted to `Unknown` (ADR-0049 A11): some version the analysis is about lies
+    /// outside the catalog's verified window (issue #1160). When no version is known,
+    /// or every one is a window minor, catalog verdicts stand. The run-wide input of
+    /// [`Cx::deletion_verdict`], which every deleting consumer reads instead.
     pub(crate) fn a11_demote_catalog(&self) -> bool {
         self.catalog_skew
     }

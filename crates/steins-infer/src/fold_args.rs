@@ -16,10 +16,14 @@ use steins_syntax::{ArgValue, ArrayKey, php_canonical_int_string};
 ///   one side entirely answers with its floor, a straddling range answers
 ///   `None` (a negative landing index declines, every other append still
 ///   resolves). With no target, the runtime minor answers as before #28.
-/// - The **catalog skew** flag feeds ADR-0052 A11's arm-deletion demotion: the
-///   catalog is verified only at [`steins_catalog::PINNED_PHP`], so a target
-///   range is skewed unless it is exactly the pin; no target falls back to the
-///   runtime-vs-pin comparison (A11 unchanged).
+/// - The **catalog skew** flag feeds ADR-0049 A11's arm-deletion demotion: the
+///   catalog is held against the verified window `[WINDOW_FLOOR_PHP, PINNED_PHP]`
+///   (issue #1160), so the run is skewed unless [`catalog_window`] answers
+///   [`CatalogWindow::Inside`].
+/// - The **analysis floor** is the lowest minor the analysis is about: the declared
+///   target's floor, else the runtime minor. A catalog row newer than it
+///   ([`steins_catalog::builtin_class_since`]) is a claim about a PHP the floor may
+///   lack.
 /// - The **version-id interval** feeds the issue-#29 `PHP_VERSION_ID` guard
 ///   fold — see [`PhpView::version_id`].
 ///
@@ -45,8 +49,13 @@ pub(crate) struct PhpView {
     /// The effective minor for version-keyed value rules (ADR-0049 A22) — see
     /// [`effective_php_view`].
     pub(crate) effective_minor: Option<(u16, u16)>,
-    /// The ADR-0052 A11 catalog-skew flag.
+    /// The ADR-0049 A11 catalog-skew flag: [`catalog_window`] answers
+    /// [`CatalogWindow::Outside`]. An unconfirmed window is not a skew (the
+    /// silence-over-absence default the `--no-php` posture has always had).
     pub(crate) catalog_skew: bool,
+    /// The lowest minor the analysis is about: the declared target's floor, else the
+    /// runtime minor, `None` when neither is known.
+    pub(crate) analysis_floor: Option<(u16, u16)>,
     /// The `PHP_VERSION_ID` interval `[lo, hi]` the analysis is about (issue
     /// #29): the declared target range's, else the runtime minor's (its exact
     /// patch is unknown, so the interval spans the minor). `hi = None` is an
@@ -58,17 +67,60 @@ pub(crate) fn effective_php_view(
     runtime: Option<(u16, u16)>,
     target: Option<&steins_db::PhpTarget>,
 ) -> PhpView {
+    let catalog_skew = catalog_window(runtime, target) == CatalogWindow::Outside;
     match target {
         Some(t) => PhpView {
             effective_minor: if t.straddles(NEXT_INT_BOUNDARY) { None } else { Some(t.floor) },
-            catalog_skew: !t.is_exactly(steins_catalog::PINNED_PHP),
+            catalog_skew,
+            analysis_floor: Some(t.floor),
             version_id: Some((version_id_lo(t.floor), t.ceiling.map(version_id_hi))),
         },
         None => PhpView {
             effective_minor: runtime,
-            catalog_skew: runtime.is_some_and(|m| m != steins_catalog::PINNED_PHP),
+            catalog_skew,
+            analysis_floor: runtime,
             version_id: runtime.map(|m| (version_id_lo(m), Some(version_id_hi(m)))),
         },
+    }
+}
+
+/// Where a run stands against the builtin catalog's verified window
+/// `[WINDOW_FLOOR_PHP, PINNED_PHP]` (issue #1160) — [`catalog_window`]'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogWindow {
+    /// Every version the analysis is about lies in the window: the declared target's
+    /// range (its ceiling clamped to the pin) has a window minor for its floor, and the
+    /// runtime, when there is one, is a window minor too.
+    Inside,
+    /// The declared range's floor, or the runtime, lies outside the window.
+    Outside,
+    /// Neither a declared target nor a runtime minor is known: nothing to compare.
+    Unconfirmed,
+}
+
+/// Whether the pin-gated lanes may read the catalog for this run: the **one**
+/// predicate behind ADR-0049 A11's skew (`effective_php_view`), the admission of
+/// the curated return-fact and resource rows (ADR-0056 §2, ADR-0097 §2.5), and
+/// `steins doctor`'s Catalog section with its `catalog-pin-match` assertion.
+///
+/// The declared target is read as a range through
+/// [`steins_catalog::in_verified_window`], so `^8.5` is 8.5 to 8.6 (decision D1) and
+/// `^8.1` stays outside until the window reaches lower (D3). The runtime is read as
+/// the one-minor range it is, and it must be inside **as well**: a table read at
+/// php-src 8.6 says nothing about an 8.7 engine, whatever the project declares. A
+/// runtime outside the declared range is not this predicate's business; the absence
+/// family's own gate (issue #28) stands the engine-held lanes down there.
+#[must_use]
+pub fn catalog_window(
+    runtime: Option<(u16, u16)>,
+    target: Option<&steins_db::PhpTarget>,
+) -> CatalogWindow {
+    let range = target.map(|t| steins_catalog::in_verified_window(t.floor, t.ceiling));
+    let engine = runtime.map(|m| steins_catalog::in_verified_window(m, Some(m)));
+    match (range, engine) {
+        (None, None) => CatalogWindow::Unconfirmed,
+        (range, engine) if range != Some(false) && engine != Some(false) => CatalogWindow::Inside,
+        _ => CatalogWindow::Outside,
     }
 }
 
@@ -403,24 +455,76 @@ mod php_view_tests {
         let v = effective_php_view(Some((8, 1)), Some(&new));
         assert_eq!((v.effective_minor, v.catalog_skew), (Some((8, 3)), true));
         assert_eq!(v.version_id, Some((80300, None)));
-        // A target pinned exactly to the catalog pin carries no skew.
-        let pinned = target(steins_catalog::PINNED_PHP, Some(steins_catalog::PINNED_PHP));
-        let v = effective_php_view(None, Some(&pinned));
-        assert_eq!((v.effective_minor, v.catalog_skew), (Some(steins_catalog::PINNED_PHP), false));
+        // A target inside the verified window carries no skew, and its floor is the
+        // analysis floor whatever the runtime.
+        let window = target((8, 5), Some((8, u16::MAX)));
+        let v = effective_php_view(Some((8, 6)), Some(&window));
+        assert_eq!((v.effective_minor, v.catalog_skew), (Some((8, 5)), false));
+        assert_eq!(v.analysis_floor, Some((8, 5)));
     }
 
-    /// No declaration: the pre-#28 posture, verbatim — runtime minor passthrough,
-    /// skew iff the runtime differs from the pin; the version-id interval spans
-    /// the runtime's minor (the exact patch is unknown).
+    /// No declaration: the runtime minor is the effective minor and the analysis
+    /// floor, skewed when it lies outside the verified window; the version-id
+    /// interval spans the runtime's minor (the exact patch is unknown).
     #[test]
     fn no_target_falls_back_to_the_runtime() {
         let v = effective_php_view(Some(steins_catalog::PINNED_PHP), None);
         assert_eq!((v.effective_minor, v.catalog_skew), (Some(steins_catalog::PINNED_PHP), false));
+        assert_eq!(v.analysis_floor, Some(steins_catalog::PINNED_PHP));
         let v = effective_php_view(Some((8, 1)), None);
         assert_eq!((v.effective_minor, v.catalog_skew), (Some((8, 1)), true));
         assert_eq!(v.version_id, Some((80100, Some(80199))));
         let v = effective_php_view(None, None);
         assert_eq!((v.effective_minor, v.catalog_skew, v.version_id), (None, false, None));
+        assert_eq!(v.analysis_floor, None);
+    }
+
+    /// The verified window's whole table (issue #1160 slice 3): the declared target's
+    /// shape (none, exact, bounded, open) crossed with where its floor lies (below the
+    /// window, inside it, above the pin), crossed with the runtime (none, below the
+    /// window, inside it, above the pin, and a minor outside the declared range). Every
+    /// cell is written out; the skew flag and the curated-row admission read this one
+    /// answer, so the cell is both.
+    #[test]
+    fn the_window_table() {
+        use CatalogWindow::{Inside as I, Outside as O, Unconfirmed as U};
+        // Runtimes, in column order: none, 8.3 (below), 8.6 (inside), 8.7 (above the
+        // pin), and the row's own minor outside its declared range (`None` where the
+        // row has none: no target declares no range).
+        let below = (8, 3);
+        let inside = (8, 6);
+        let above = (8, 7);
+        let open = None;
+        /// A row: its name, the declared target, the runtime outside its declared
+        /// range, and the five answers in column order.
+        type Row = (&'static str, Option<PhpTarget>, Option<(u16, u16)>, [CatalogWindow; 5]);
+        let rows: [Row; 10] = [
+            ("none", None, None, [U, O, I, O, U]),
+            ("exact, below", Some(target((8, 3), Some((8, 3)))), Some((8, 5)), [O, O, O, O, O]),
+            ("exact, inside", Some(target((8, 5), Some((8, 5)))), Some((8, 4)), [I, O, I, O, I]),
+            ("exact, above", Some(target((8, 7), Some((8, 7)))), Some((8, 6)), [O, O, O, O, O]),
+            ("bounded, below", Some(target((8, 3), Some((8, 4)))), Some((8, 5)), [O, O, O, O, O]),
+            ("bounded, inside", Some(target((8, 4), Some((8, 5)))), Some((8, 6)), [I, O, I, O, I]),
+            ("bounded, above", Some(target((8, 7), Some((8, 8)))), Some((8, 6)), [O, O, O, O, O]),
+            ("open, below", Some(target((8, 1), open)), Some((8, 0)), [O, O, O, O, O]),
+            ("open, inside", Some(target((8, 5), open)), Some((8, 4)), [I, O, I, O, I]),
+            ("open, above", Some(target((8, 7), open)), Some((8, 6)), [O, O, O, O, O]),
+        ];
+        for (name, t, outside_range, want) in rows {
+            let runtimes = [None, Some(below), Some(inside), Some(above), outside_range];
+            for (runtime, want) in runtimes.into_iter().zip(want) {
+                let got = catalog_window(runtime, t.as_ref());
+                assert_eq!(got, want, "{name}, runtime {runtime:?}");
+                let v = effective_php_view(runtime, t.as_ref());
+                assert_eq!(v.catalog_skew, want == O, "{name}, runtime {runtime:?}");
+                let floor = t.as_ref().map(|t| t.floor).or(runtime);
+                assert_eq!(v.analysis_floor, floor, "{name}, runtime {runtime:?}");
+            }
+        }
+        // A caret range reaches past the pin and is clamped to it (D1); a declared
+        // ceiling inside the window is read as written.
+        assert_eq!(catalog_window(Some((8, 5)), Some(&target((8, 5), Some((8, u16::MAX))))), I);
+        assert_eq!(catalog_window(Some((8, 5)), Some(&target((8, 4), Some((8, 4))))), I);
     }
 }
 
