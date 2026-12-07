@@ -259,7 +259,11 @@ doctor is user-side adoption readiness).
       php-src minor versus the sidecar-reported runtime minor; on
       skew, the A11 consequence stated ("catalog-backed is-a demoted
       to Unknown for arm deletion and descendant closure"); the
-      hierarchy/foldable entry counts as freshness context.
+      hierarchy/foldable entry counts as freshness context. *Since
+      2026-12-08 (issue #1163): "read at php-src 8.6, verified for 8.4
+      to 8.6", and whether the target and runtime lie inside that
+      window; `catalog-pin-match` keeps its id and means "inside the
+      window".*
    7. **Registry totality** (mechanics self-check): every emittable
       id registered with a layer, the
       `REGISTERED_NOT_YET_EMITTED` / emittable partition consistent.
@@ -406,6 +410,9 @@ doctor is user-side adoption readiness).
       the schema; ships when a consumer exists.
     - **Per-minor catalog tables** (A11's recorded refinement)
       surfacing in the Catalog section as "pin matched per-minor".
+      *Landed 2026-12-08 in difference form (issue #1163, ADR-0049's
+      amendment of that date): the section names the verified window
+      and whether the run lies inside it.*
     - **SARIF for `transform`** — transform's report is a diff/plan,
       not findings; if code scanning ever wants it, it needs its own
       mapping ADR, not a widening of this one.

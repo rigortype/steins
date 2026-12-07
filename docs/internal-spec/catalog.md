@@ -16,18 +16,22 @@ pub const PINNED_PHP: (u16, u16) = (8, 6);
 
 The generated tables are mined from php-src at the `php-8.6.0` tag
 (`8aaada3f96…`) and cross-checked against **PHP 8.6.0** (issue #1153; the pin was
-8.5 until then). A project whose minor is not the pin's runs at skew: the
-pin-gated lanes (the curated return facts, the resource returns, parameters,
-producers and values, and this demotion) stand down for it rather than answer
-from another minor's tables. The value fold is not one of them: it runs on the
-runtime engine at any skew.
+8.5 until then). They are held for the **verified window**
+`[WINDOW_FLOOR_PHP, PINNED_PHP]`, 8.4 to 8.6 (issue #1160): the hierarchy is
+merged across one tag per window minor, and the curated rows are checked at each.
+A run is inside the window when the declared target's floor (its ceiling clamped
+to the pin) and the runtime minor are both window minors
+(`steins_infer::catalog_window`); outside it, the pin-gated lanes (the curated
+return facts, the resource returns, parameters, producers and values, and this
+demotion) stand down rather than answer from another minor's tables. The value
+fold is not one of them: it runs on the runtime engine at any skew.
 
 Only `(major, minor)` is pinned: builtin type edges are stable within a minor
 line, so the patch component is irrelevant. A catalog-backed is-a verdict used
-for **arm deletion** is demoted to `Unknown` when the sidecar reports a
-different minor (ADR-0052 amendment A11) — a different minor may add or remove a
-supertype edge the table does not reflect, and keeping the arm is the FP-safe
-side.
+for **arm deletion** is demoted to `Unknown` when the run lies outside the
+window, or when the walk read a row newer than the analysis floor (the target's
+floor, else the runtime minor; `builtin_class_since`), which some PHP the
+analysis is about lacks (ADR-0049 A11) — keeping the arm is the FP-safe side.
 
 ## `foldable(name)` — the folding allowlist
 

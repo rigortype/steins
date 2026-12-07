@@ -1723,3 +1723,99 @@ deletion rides the catalog's `Yes`). Silent at both: `instanceof Fin` over
 (`a11_verdict_table`) crosses `Yes`/`No`/`Unknown`, walk read the catalog or not, and
 skewed or not with the five consumers, every cell written out; its `SoloC` case judges
 the guarded-arm site whole, and fails when `GuardReader`'s demotion leg is turned off.
+
+## Amendment (2026-12-08): A11's pin is a verified window (issue #1163, slice 3 of the PHP version window #1160) — PENDING ratification
+
+Status: PENDING ratification (post-hoc-ratification mode, ADR-0077 precedent). Owner
+decisions D1 to D4 of #1160 (2026-12-06). The 2026-12-06 amendment above made A11 demote a
+verdict instead of a lane; this one moves what A11 compares against.
+
+**1. What A11 said, and what the code did.** A11 trusted a catalog-backed verdict when the
+project's minor *equals* the pin. Two predicates compared against `PINNED_PHP`:
+`effective_php_view`'s skew flag (a declared target skewed unless it is exactly the pin,
+else the runtime against the pin) and the folder's `curated_rows_admitted` (the same rule),
+which admits the curated return facts and the resource producer, parameter and value rows.
+`steins doctor` mirrored the first by hand. Measured on the three witnesses of #1153, three
+runtimes (8.4, 8.5, 8.6) by nine declared targets, the lanes reached 2 of 27 cells at any
+pin, and none of the ten public corpus projects declares a single-minor target. Seven tests
+encoded the equality, with 8.4.12 or `PIN - 1` as "off the pin".
+
+**2. The measurement.** The hierarchy mined at `php-8.4.26`, `php-8.5.11` and `php-8.6.0`
+has no common row whose supertypes differ (slice 2, #1162, merges the three tags and refuses
+a row that changes); the engines agree with it on what they load (`window_edges` on the CI
+matrix). The curated resource and return-fact rows hold at every window tag's stub and in
+95 of 95 probe transcripts re-run on 8.4.25, 8.5.10 and 8.6.0. At 8.3 both tables are
+measurably wrong: `SplObjectStorage` has no `SeekableIterator` edge, and
+`libxml_set_streams_context` accepts a closed handle. The property is a per-window
+measurement, so the window ends at 8.4.
+
+**3. Decision.** The catalog is verified for the window `[WINDOW_FLOOR_PHP, PINNED_PHP]`,
+8.4 to 8.6.
+
+- **R-window.** One predicate, `steins_infer::catalog_window`, reads the declared target as
+  a range through `steins_catalog::in_verified_window` and the runtime as the one-minor range
+  it is, and answers `Inside`, `Outside` or `Unconfirmed`. A11's skew is `Outside`; the
+  curated rows are admitted on `Inside` (with the 64-bit engine, as before); doctor's Catalog
+  section and its `catalog-pin-match` assertion print and test the same answer. A ceiling
+  above the pin is clamped to it (D1), so `^8.5` is read as 8.5 to 8.6; a range whose floor
+  lies below the window (`^8.1`) stays outside (D3). The runtime must be inside as well: a
+  table read at php-src 8.6 says nothing about an 8.7 engine, whatever the project declares.
+- **R-row.** The analysis floor is the declared target's floor, else the runtime minor. A
+  walk that expands a hierarchy row newer than the floor (`builtin_class_since`, slice 2) has
+  its verdict demoted for arm deletion, through the same `Cx::deletion_verdict` the
+  2026-12-06 amendment introduced (D2). With no floor known, any such row counts as newer.
+- **R-verdict** is the 2026-12-06 amendment, unchanged.
+
+A runtime outside the declared range is not this predicate's business: issue #28's gate
+(the absence family's `target_admits_runtime`) already stands the engine-held lanes down
+there, and still does.
+
+**4. Why this is the recorded refinement and not a version matrix.** A11 recorded per-minor
+table generation as its later refinement. The window is that generation stored as the pin's
+table plus each older minor's difference from it: `since` is presence across the window's
+tags, derived as ADR-0094 §2 derives a constant's, and a changed edge would be refused at
+the merge. Hierarchy rows carry `since`, an explicit exception to ADR-0056 §2's refusal of
+per-fact version tags (D2). The curated rows get no per-row tag, only the table-level claim
+that CI holds, so ADR-0056's refusal stands for them.
+
+**5. The invariants and who holds them.** The stub merge at mining time, for every
+extension (`merge_hierarchy.py`); the three engine tests (`window_edges`,
+`window_resource_rows`, `window_return_facts`) on every minor of the CI matrix, for loaded
+extensions; and the CI matrix containing every window minor. A pin bump now adds rows with
+a `since` and moves the window's top; it no longer flips who is served.
+
+**6. What stays refused.** Version emulation; a floor below 8.4 until its rows are mined and
+an engine holds them (slice 4); a runtime outside the declared range; the curated rows on a
+32-bit engine (`fold.rs`'s width gate, so the 32-bit playground engine keeps A11 and not
+the curated rows); and the `--no-php` posture, where no window is confirmed and the curated
+lanes have no engine.
+
+**7. The polyfill case.** A project that declares an 8.6-only class twice (a polyfill of
+`Io\Poll\PollException` in two files) leaves `find_class` without an answer, so the walk
+reads the catalog's 8.6 row on an 8.5 floor. On PHP 8.5.10 `g(new Mine)` runs past
+`if ($x instanceof \Io\IoException) return;` and calls `$x->only()` without error, so a
+finding that the receiver is `{Other}` is false there. R-row demotes it; on an 8.6 floor the
+finding stands and is true.
+
+**8. Membership.** A hierarchy row newer than the analysis floor is not "a class PHP
+declares" for the readers that take it so. `class.undefined`'s extra-silence leg and the
+callable class-half absence test no longer read such a row as a subset of the sidecar's
+answer (`StreamException` and `catch (\Io\IoException)` on 8.5: `Class "StreamException"
+not found`), so the sidecar decides, as it did before the catalog read 8.6.
+`Cx::catalog_class_holds` is the one test, and the rebind rule's engine-constructor check,
+`is_unminted_alias`, `target_unseen`, the reach site's engine-class constant and the
+operator chain's engine-class end read it as well. The display, notice and doctor readers,
+the builtin method-return walk (whose start class the caller has already proven absent
+from the project) and the site model's engine-class test keep the raw table.
+
+**9. Witnesses.** #1163's table, run against real PHP 8.3.33, 8.4.25, 8.5.10 and 8.6.0
+(`php -n`). K1 to K3 (#1153's three) report in every cell whose floor and runtime lie in
+the window and whose runtime lies in the declared range; K4 and K5 (a catalog walk) report
+there and are silent for `^8.1`, `^8.3` and a runtime of 8.3; K6 is unchanged; K7 reports
+`class.undefined` twice on an 8.5 runtime with no target and with `platform 8.5.0`, and is
+silent on 8.6. S1 is silent on an 8.5 floor and reports on 8.6; S2 and S3 (an 8.4 edge and
+an 8.4 resource behaviour) are silent below the window; a runtime outside the declared
+range stays silent; `--no-php` is unchanged on the public corpus. The unit table
+(`fold_args::php_view_tests::the_window_table`) crosses the target's shape and floor with
+the runtime, every cell written out, and `tests/it/version_window.rs` runs the witnesses
+against a boot surface per minor.

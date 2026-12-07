@@ -249,7 +249,9 @@ hold. The first is data; the second and third are checked live.
    `get_debug_type()` transcript beside it.
 2. **The analyzing engine declares NO return type for the name.**
 3. **The project PHP minor equals `PINNED_PHP`** — the same version
-   gate §2 already applies to every curated refinement.
+   gate §2 already applies to every curated refinement. *Since
+   2026-12-08: the minor lies in the verified window; see the amendment
+   at the end of this ADR.*
 
 Condition 2 is what replaces the envelope's authority, and it is worth
 being precise about what it proves. It does not prove the function
@@ -591,3 +593,14 @@ boundary.
   claim on hand-written evidence — the opposite of what curation is
   admitted for.
 - **Deprecation findings.** See §9.3.
+
+## Amendment (2026-12-08): the minor is in the verified window (issue #1163) — PENDING ratification
+
+Pointer to ADR-0049's amendment of the same date. §2's second leg of admission and §8.2's
+condition 3 read "the analysis version lies inside the verified window
+`[WINDOW_FLOOR_PHP, PINNED_PHP]`" (8.4 to 8.6) where they said "equals `PINNED_PHP`": the
+declared target's floor, its ceiling clamped to the pin, and the runtime must all be window
+minors (`steins_infer::catalog_window`). Every curated row is held at each window tag's stub
+when it is mined and by the engine tests on the CI matrix. §2's refusal of per-fact version
+tags stands for the curated rows, which carry none; the hierarchy's `since` column is the
+explicit exception ADR-0049's amendment records.

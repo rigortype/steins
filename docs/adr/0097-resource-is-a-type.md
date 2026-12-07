@@ -382,7 +382,9 @@ refuses.
 
 Admission is §8.2's gate in the parameter direction: the stub says
 `resource`, **the engine declares no type for the position**, and the
-minor is the pin. The second condition is the same tripwire it is for
+minor is the pin (since 2026-12-08, issue #1163: the analysis version lies
+in the catalog's verified window, 8.4 to 8.6; ADR-0049's amendment of that
+date). The second condition is the same tripwire it is for
 producers — the day `fwrite` declares `Stream $stream`, the row is
 disowned by the engine speaking — and reflection already reports the
 position's declared type per §9.1, so the check costs nothing new. The
