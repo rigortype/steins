@@ -340,3 +340,21 @@ fn a_polyfill_of_a_newer_class_is_not_judged_by_its_row_on_an_older_floor() {
     }
     assert!(poly_accept((8, 6), Some(caret(5))).is_empty(), "`^8.5` on 8.6");
 }
+
+const THROW_86: &str = "<?php
+/** @throws \\RuntimeException */
+function t4(): void { throw new \\StreamException('x'); }
+";
+
+#[test]
+fn a_throw_through_a_row_of_the_floor_is_judged_in_the_throw_fixpoint() {
+    // 8.6.0: `t4()` lets a `StreamException` escape, which is an `Io\IoException` and
+    // no `RuntimeException`. The throw fixpoint builds its own contexts; they carry the
+    // run's floor, so an 8.6 row reads as one the floor has, and the finding stands.
+    let undeclared = |declared| lines(&[("t.php", THROW_86)], (8, 6), declared, "throw.undeclared");
+    assert_eq!(undeclared(None), vec![3], "runtime 8.6, no target");
+    assert_eq!(undeclared(Some(platform(6))), vec![3], "platform 8.6.0");
+    assert_eq!(undeclared(Some(caret(6))), vec![3], "`^8.6`");
+    // A floor of 8.5 lacks the class, so the row says nothing there.
+    assert!(undeclared(Some(caret(5))).is_empty(), "`^8.5` on 8.6");
+}

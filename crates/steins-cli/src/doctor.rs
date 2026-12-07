@@ -1500,7 +1500,7 @@ mod catalog_section_tests {
             assert!(got.contains("cannot read"), "{rt:?}: {got}");
             assert!(got.contains("A11 consequence"), "{rt:?}: {got}");
         }
-        // Beside a readable `^8.5` (platform readable, require not, or the reverse).
+        // An unreadable platform pin beside a readable `require.php` `^8.5`.
         let caret85 = target((8, 5), Some((8, u16::MAX)));
         assert!(text(Some(&caret85), true, Some((8, 5))).starts_with("Outside"));
     }

@@ -428,12 +428,13 @@ pub(crate) fn fill_rows(
     index: &Index,
     plugins: &PluginFacts,
     policy: &EffectsPolicy,
+    floor: Option<(u16, u16)>,
 ) {
     for (fi, unit) in units.iter().enumerate() {
         if facts[fi].rows.is_some() {
             continue;
         }
-        facts[fi].rows = Some(own_rows_of(units, index, plugins, policy, fi, unit));
+        facts[fi].rows = Some(own_rows_of(units, index, plugins, policy, fi, unit, floor));
     }
 }
 
@@ -448,8 +449,9 @@ fn own_rows_of(
     policy: &EffectsPolicy,
     fi: usize,
     unit: &FileUnit<'_>,
+    floor: Option<(u16, u16)>,
 ) -> OwnRows {
-    let cx = Cx::new(units, index, fi);
+    let cx = Cx::new(units, index, fi, floor);
     let tree = unit.tree;
     let mut syms: Vec<Sym> = Vec::new();
     let mut effects: HashMap<Sym, EffectOwnRow> = HashMap::new();
@@ -821,7 +823,7 @@ mod tests {
         let units = [FileUnit { path: "src/a.php", tree: &lazy }];
         let index = Index::from_units(&units);
         let mut facts = vec![FileFacts::from_tree("src/a.php", &tree)];
-        fill_rows(&mut facts, &units, &index, &PluginFacts::none(), &EffectsPolicy::none());
+        fill_rows(&mut facts, &units, &index, &PluginFacts::none(), &EffectsPolicy::none(), None);
         let original = facts.pop().expect("one file");
 
         assert!(original.spells_throws, "the fixture must exercise the throws gate");
@@ -864,7 +866,7 @@ mod tests {
             let units = [FileUnit { path: "src/a.php", tree: &lazy }];
             let index = Index::from_units(&units);
             let mut facts = vec![FileFacts::from_tree("src/a.php", tree)];
-            fill_rows(&mut facts, &units, &index, &PluginFacts::none(), &EffectsPolicy::none());
+            fill_rows(&mut facts, &units, &index, &PluginFacts::none(), &EffectsPolicy::none(), None);
             facts.pop().expect("one file")
         };
         let (text, loss) = steins_syntax::decode_source(b"<?php class A\xC9 {}\n".to_vec());

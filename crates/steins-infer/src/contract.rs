@@ -2568,7 +2568,7 @@ mod oracle_tests {
         let tree = LazyTree::ready(SourceTree::parse(src));
         let units = [FileUnit { path: "t.php", tree: &tree }];
         let index = Index::from_units(&units);
-        Cx::new(&units, &index, 0).is_a(sub, sup)
+        Cx::new(&units, &index, 0, Some(steins_catalog::PINNED_PHP)).is_a(sub, sup)
     }
 
     #[test]
@@ -2666,7 +2666,7 @@ enum Dir { case Up; }";
         let tree = LazyTree::ready(SourceTree::parse(src));
         let units = [FileUnit { path: "t.php", tree: &tree }];
         let index = Index::from_units(&units);
-        Cx::new(&units, &index, 0).supertype_walk(sub, sup)
+        Cx::new(&units, &index, 0, Some(steins_catalog::PINNED_PHP)).supertype_walk(sub, sup)
     }
 
     #[test]
@@ -2720,7 +2720,7 @@ mod template_type_rewrite_tests {
             .map(|(tree, path)| FileUnit { path: path.as_str(), tree })
             .collect();
         let index = Index::from_units(&units);
-        let cx = Cx::new(&units, &index, file);
+        let cx = Cx::new(&units, &index, file, Some(steins_catalog::PINNED_PHP));
         let mut ty = parse_type(spelling).expect("the spelling parses").ty;
         for _ in 0..passes {
             cx.resolve_template_types(&mut ty, file, off);
@@ -2745,7 +2745,7 @@ mod template_type_rewrite_tests {
         let tree = LazyTree::ready(SourceTree::parse(src));
         let units = [FileUnit { path: "t.php", tree: &tree }];
         let index = Index::from_units(&units);
-        let cx = Cx::new(&units, &index, 0);
+        let cx = Cx::new(&units, &index, 0, Some(steins_catalog::PINNED_PHP));
         let f = tree.functions().last().expect("a function is declared");
         cx.envelopes_of(f.docblock.as_deref(), 0, f.span.start)
             .expect("the docblock carries envelopes")

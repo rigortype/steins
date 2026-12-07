@@ -109,7 +109,10 @@ pub fn sweep_effects(db: &dyn Db, project: Project) -> EffectSweep {
         handles.iter().enumerate().map(|(i, &f)| (f, i)).collect();
     let index = Index::from_db(db_index, &pos, &units);
 
-    let effects = compute_effects(&units, &index, project.plugins(db), project.effects(db), &[]);
+    // No engine on this query: the floor is the declaration's alone.
+    let floor = crate::fold_args::analysis_floor_of(None, project.layout(db));
+    let effects =
+        compute_effects(&units, &index, project.plugins(db), project.effects(db), &[], floor);
     let mut out = EffectSweep::default();
     for u in &units {
         for f in u.tree.functions() {

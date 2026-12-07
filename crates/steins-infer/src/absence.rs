@@ -1773,7 +1773,7 @@ mod tests {
         let tree = LazyTree::ready(SourceTree::parse(src));
         let units = [FileUnit { path: "t.php", tree: &tree }];
         let index = Index::from_units(&units);
-        let cx = Cx::new(&units, &index, 0);
+        let cx = Cx::new(&units, &index, 0, Some(steins_catalog::PINNED_PHP));
         if magic {
             return name(&enumerate_method_chain(&cx, start, method, UndefKind::Instance));
         }
