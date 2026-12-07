@@ -283,6 +283,25 @@ impl<'a> Cx<'a> {
         name.to_ascii_lowercase()
     }
 
+    /// Whether `name` reaches a project class only through a `class_alias` edge: it
+    /// resolves to a declaration spelled otherwise, or the alias fold left it ambiguous
+    /// (issue #1167). A class the engine declares under a second name (the catalog's
+    /// [`steins_catalog::builtin_class_alias`]) is not one: the engine always holds it.
+    ///
+    /// Such a name exists only once the `class_alias` call has run, and `instanceof`
+    /// never autoloads, so a test against it may fail on the alias target's own
+    /// instances. A failed guard on it excludes nothing with certainty.
+    pub(crate) fn class_name_only_aliased(&self, name: &str) -> bool {
+        let name = name.trim_start_matches('\\');
+        if !self.index.alias_candidates(name).is_empty() {
+            return true;
+        }
+        match self.index.resolve_class(name) {
+            Res::Unique(site) => !self.class_decl(site).1.fqn.eq_ignore_ascii_case(name),
+            Res::Ambiguous | Res::Absent => false,
+        }
+    }
+
     /// The source-cased, namespace-qualified display form of a class FQN (matching
     /// PHPStan, no leading `\`). A project class contributes its declared casing
     /// ([`ClassDecl::display`]); a name no project file declares

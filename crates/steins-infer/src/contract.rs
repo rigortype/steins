@@ -1774,6 +1774,29 @@ impl normalize::IsaOracle for ProjectIsa<'_, '_> {
     }
 }
 
+/// [`ProjectIsa`] as a **failed** class guard deletes arms (issue #1167): a guard class
+/// whose name reaches a project class only through `class_alias`
+/// ([`Cx::class_name_only_aliased`]) may not exist when the guard runs, and then the
+/// test fails on the alias target's own instances. A `Yes` toward such a name is
+/// `Maybe`, so the arm survives; a `No` stands, since an absent alias holds no value.
+pub(crate) struct FailedGuardIsa<'c, 'a> {
+    pub(crate) cx: &'c Cx<'a>,
+}
+
+impl normalize::IsaOracle for FailedGuardIsa<'_, '_> {
+    fn is_a(&self, sub: &str, sup: &str) -> Certainty {
+        let verdict = ProjectIsa { cx: self.cx }.is_a(sub, sup);
+        match verdict {
+            Certainty::Yes if self.cx.class_name_only_aliased(sup) => Certainty::Maybe,
+            verdict => verdict,
+        }
+    }
+
+    fn is_final(&self, fqn: &str) -> bool {
+        ProjectIsa { cx: self.cx }.is_final(fqn)
+    }
+}
+
 /// Contract acceptance (ADR-0030): does the proven value `v` inhabit the phpdoc
 /// type `ty`? Class names in `ty` resolve in the callee file `cfile` at `coff`.
 pub(crate) fn accepts(cx: &Cx, cfile: usize, coff: u32, ty: &PType, v: &CVal) -> Tri {

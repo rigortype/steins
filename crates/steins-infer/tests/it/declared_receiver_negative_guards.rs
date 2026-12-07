@@ -5,10 +5,16 @@
 //! no value reaches the call through the arm and it drops out of the union, as an arm
 //! a positive guard admits nothing of does (#1095).
 //!
-//! The guard's class name resolves as a type position resolves it, so a literal
-//! `class_alias` name and its target are one class. Where the name cannot be resolved
-//! with certainty (an alias declared twice), a guard that may have excluded the arm
-//! leaves it undecided, and the lane is silent.
+//! A guard on a name that reaches a project class only through `class_alias` excludes
+//! nothing with certainty: `instanceof` never autoloads, so the test fails on the
+//! target's own instances whenever the alias is not yet declared (a call in a branch
+//! not taken, after the guard, or in a function never called). Such a guard leaves the
+//! arm undecided and the lane silent, wherever the alias is declared; the arm-deletion
+//! path (`normalize::subtract_arm`) keeps the arm alive likewise. That
+//! costs the findings the base reported on a guard it ignored (`alias_single` below).
+//!
+//! An arm that dies lets the union's other arm speak: a call the base left silent
+//! because the dead arm declared the method is now reported on the arm that lacks it.
 //!
 //! Every row was run on PHP 8.6 (`php -n`) with a driver that calls the function with
 //! each class: a silenced row returns before the call, a kept row fails on it (but for
@@ -18,8 +24,8 @@ use std::path::PathBuf;
 
 use steins_db::{Project, ProjectLayout, SourceFile, SteinsDatabase};
 use steins_infer::{
-    CALL_UNDEFINED_METHOD_ID, Diagnostic, FinalKeyword, Folder, PHPDOC_UNDEFINED_METHOD_ID,
-    check_project_with_postures,
+    CALL_ON_NULL_ID, CALL_UNDEFINED_METHOD_ID, DEBUG_TYPE_ID, Diagnostic, FinalKeyword, Folder,
+    PHPDOC_UNDEFINED_METHOD_ID, PROPERTY_UNDEFINED_ID, check_project_with_postures,
 };
 
 /// A ready boot surface: the A9 family gate is open and no name is a resident homonym.
@@ -42,7 +48,7 @@ impl Folder for Boot {
     }
 }
 
-/// The method findings of a project of `files`, as `id Arm::method` sorted.
+/// The member and null-call findings of a project of `files`, as `id subject` sorted.
 fn check_files(files: &[(&str, &str)]) -> Vec<String> {
     let db = SteinsDatabase::default();
     let sources = files
@@ -55,7 +61,15 @@ fn check_files(files: &[(&str, &str)]) -> Vec<String> {
         check_project_with_postures(&db, project, &mut Boot, true, FinalKeyword::Enforced);
     let mut out: Vec<String> = found
         .into_iter()
-        .filter(|d| d.id == CALL_UNDEFINED_METHOD_ID || d.id == PHPDOC_UNDEFINED_METHOD_ID)
+        .filter(|d| {
+            let ids = [
+                CALL_UNDEFINED_METHOD_ID,
+                PHPDOC_UNDEFINED_METHOD_ID,
+                PROPERTY_UNDEFINED_ID,
+                CALL_ON_NULL_ID,
+            ];
+            ids.contains(&d.id)
+        })
         .map(|d| {
             let subject = d.message.trim_start_matches("call to undefined method ");
             let subject = subject.split(" — ").next().unwrap_or_default();
@@ -95,7 +109,9 @@ fn a_failed_guard_that_excludes_every_candidate_kills_the_arm() {
     rows(
         HIERARCHY,
         &[
-            // The issue's row: the alias name, an early return.
+            // The issue's row: the alias name, an early return. The alias rows are
+            // silent because the alias name leaves the arm undecided; the rows spelling
+            // `Sub` (n02, n11, n13) because the arm dies.
             ("function n01(Base $x): void { if ($x instanceof \\AP4\\Shim) { return; } $x->tyop(); }", &[]),
             // The original name.
             ("function n02(Base $x): void { if ($x instanceof Sub) { return; } $x->tyop(); }", &[]),
@@ -120,6 +136,10 @@ fn a_failed_guard_that_excludes_every_candidate_kills_the_arm() {
             // Two failed guards exclude both implementors of `Wide`.
             (
                 "function n12(Wide $x): void { if ($x instanceof \\AP4\\Shim) { return; } if ($x instanceof Sub2) { return; } $x->tyop(); }",
+                &[],
+            ),
+            (
+                "function n13(Wide $x): void { if ($x instanceof Sub) { return; } if ($x instanceof Sub2) { return; } $x->tyop(); }",
                 &[],
             ),
         ],
@@ -180,15 +200,88 @@ fn a_failed_guard_that_leaves_a_candidate_keeps_the_finding() {
 /// A union whose two arms both lack `tyop()`: both failed guards leave no arm.
 const UNION_DEAD: &str = "function f(Sub|Other $x): void { if ($x instanceof \\AP4\\Shim) { return; } if ($x instanceof Other) { return; } $x->tyop(); }";
 
+/// A union whose `Base` arm holds `m()` through Sub and whose `Other` arm lacks it.
+const SUB_HOLDS_M: &str = "interface Base {}\nclass Sub implements Base { public function m(): void {} public int $p = 1; }\nclass Other {}";
+
 #[test]
-fn an_alias_resolved_with_certainty_deletes_its_target() {
+fn a_failed_guard_on_an_alias_name_excludes_nothing_with_certainty() {
+    // Each alias is undeclared when the guard runs: in a branch not taken, after the
+    // only call, in a function never called. PHP 8.6 reaches `$x->m()` on a Sub, which
+    // holds it; reading the guard as excluding Sub would report the `Other` arm.
     for decl in [
-        // A literal alias, and one declared under a condition only.
+        "if (PHP_VERSION_ID < 80000) { \\class_alias(Sub::class, 'AP4\\Shim'); }",
+        "function setup(): void { \\class_alias(Sub::class, 'AP4\\Shim'); }",
+        // Declared at the top level too: its order against the call is not read.
         "\\class_alias(Sub::class, 'AP4\\Shim');",
-        "if (PHP_VERSION_ID > 0) { \\class_alias(Sub::class, 'AP4\\Shim'); }",
     ] {
-        let src = format!("<?php\nclass Sub {{}}\nclass Other {{}}\n{decl}\n{UNION_DEAD}\n");
+        for body in [
+            "if ($x instanceof \\AP4\\Shim) { return; } $x->m();",
+            "if ($x instanceof \\AP4\\Shim) { return; } echo $x->p;",
+        ] {
+            let src = format!("<?php\n{SUB_HOLDS_M}\n{decl}\nfunction f(Base|Other $x): void {{ {body} }}\n");
+            assert_eq!(check_files(&[("t.php", &src)]), Vec::<String>::new(), "{decl} {body}");
+        }
+    }
+    // The arm the guard names directly survives the failed alias test: Sub reaches.
+    let src = "<?php\nclass Sub { public function m(): void {} }\nclass Other {}\nfunction setup(): void { \\class_alias(Sub::class, 'AP4\\Shim'); }\nfunction f(Sub|Other $x): void { if ($x instanceof \\AP4\\Shim) { return; } $x->m(); }\n";
+    assert_eq!(check_files(&[("t.php", src)]), Vec::<String>::new());
+}
+
+#[test]
+fn a_failed_guard_on_an_alias_name_decides_no_later_test() {
+    // The failed alias test leaves `$x instanceof Sub` open, so the body runs (it does
+    // on PHP 8.6, the alias undeclared); a failed test on `Sub` itself does decide a
+    // later test on the alias, which an undeclared alias fails too.
+    let src = "<?php\ninterface Base {}\nclass Sub implements Base {}\nfunction setup(): void { \\class_alias(Sub::class, 'AP4\\Shim'); }\n\
+               function f(Base $x): void { if (!$x instanceof \\AP4\\Shim) { if ($x instanceof Sub) { \\PHPStan\\dumpType($x); } } }\n\
+               function g(Base $x): void { if (!$x instanceof Sub) { if ($x instanceof \\AP4\\Shim) { \\PHPStan\\dumpType($x); } } }\n";
+    let db = SteinsDatabase::default();
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.to_owned());
+    let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![]);
+    let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
+    let dumps: Vec<u32> =
+        check_project_with_postures(&db, project, &mut Boot, true, FinalKeyword::Enforced)
+            .into_iter()
+            .filter(|d| d.id == DEBUG_TYPE_ID)
+            .map(|d| d.line)
+            .collect();
+    assert_eq!(dumps, vec![5], "only f's body is live");
+}
+
+#[test]
+fn a_failed_guard_on_an_alias_name_drops_what_the_base_reported() {
+    // PHP 8.6 fails on `$x->tyop()` in each (the alias is never declared in time), and
+    // the base reported it because it ignored the guard. The undecided arm is silent:
+    // the cost of not proving when an alias is declared.
+    for decl in [
+        "if (PHP_VERSION_ID < 80000) { \\class_alias(Sub::class, 'AP4\\Shim'); }",
+        "function setup(): void { \\class_alias(Sub::class, 'AP4\\Shim'); }",
+    ] {
+        let src = format!("<?php\ninterface Base {{}}\nclass Sub implements Base {{}}\n{decl}\nfunction f(Base $x): void {{ if ($x instanceof \\AP4\\Shim) {{ return; }} $x->tyop(); }}\n");
         assert_eq!(check_files(&[("t.php", &src)]), Vec::<String>::new(), "{decl}");
+    }
+}
+
+#[test]
+fn a_dead_arm_lets_the_other_arm_report() {
+    // Sub declares `m()` and `$p`; once the failed guard kills the `Base` arm, the
+    // `Other` arm lacks both. PHP 8.6 with `f(new Other())`: Error on `m()`, a warning
+    // on `$p`, and `$r->m()` on null where `method_exists` is now decided false.
+    let cases: [(&str, &[&str]); 3] = [
+        (
+            "function f(Base|Other $x): void { if ($x instanceof Sub) { return; } $x->m(); }",
+            &["call.undefined-method Other::m()"],
+        ),
+        ("function f(Base|Other $x): void { if ($x instanceof Sub) { return; } echo $x->p; }", &["property.undefined read of undefined property $x->p"]),
+        (
+            "function f(Base|Other $x): void { if ($x instanceof Sub) { return; } $r = null; if (method_exists($x, 'm')) { $r = new Sub(); } $r->m(); }",
+            &["call.on-null method call $r->m()"],
+        ),
+    ];
+    for (f, want) in cases {
+        let got = check_files(&[("t.php", &format!("<?php\n{SUB_HOLDS_M}\n{f}\n"))]);
+        let want: Vec<String> = want.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(got, want, "{f}");
     }
 }
 
