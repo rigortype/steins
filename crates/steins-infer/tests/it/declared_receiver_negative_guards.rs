@@ -11,7 +11,8 @@
 //! leaves it undecided, and the lane is silent.
 //!
 //! Every row was run on PHP 8.6 (`php -n`) with a driver that calls the function with
-//! each class: a silenced row returns before the call, a kept row fails on it.
+//! each class: a silenced row returns before the call, a kept row fails on it (but for
+//! the two kept rows whose comments say no value reaches them).
 
 use std::path::PathBuf;
 
@@ -155,7 +156,9 @@ fn a_failed_guard_that_leaves_a_candidate_keeps_the_finding() {
                 "function k05(Base $x, bool $b): void { if ($b) { if ($x instanceof \\AP4\\Shim) { return; } } $x->tyop(); }",
                 &["call.undefined-method Base::tyop()"],
             ),
-            // A rebinding drops the guard with the lane.
+            // A rebinding drops the guard with the lane. No value reaches this call
+            // either (every Base returns at the guard), so the row pins that the record
+            // does not outlive the lane, as on the base, not a PHP failure.
             (
                 "function k06(Base $x, Base $y): void { if ($x instanceof \\AP4\\Shim) { return; } $x = $y; $x->tyop(); }",
                 &["call.undefined-method Base::tyop()"],
