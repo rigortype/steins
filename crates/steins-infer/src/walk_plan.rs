@@ -96,9 +96,12 @@ pub(crate) struct UniverseVerdict<'a> {
     pub(crate) purity: Option<Vec<String>>,
     /// The never-returning veto set, sorted.
     pub(crate) never_returning: Vec<&'a str>,
-    /// The analysis PHP view's three derived values.
+    /// The analysis PHP view's four derived values. The analysis floor is its own
+    /// field: `php_minor` is `None` for a range straddling 8.3, and the A11 verdict
+    /// and the absence family's catalog leg read the floor (issue #1160).
     pub(crate) php_minor: Option<(u16, u16)>,
     pub(crate) catalog_skew: bool,
+    pub(crate) analysis_floor: Option<(u16, u16)>,
     pub(crate) version_id: Option<(u32, Option<u32>)>,
     /// The merged property-write obstacle, rendered canonically: every name
     /// written anywhere plus the computed-name bit.
@@ -136,6 +139,7 @@ impl UniverseVerdict<'_> {
         }
         sink("php-minor", format!("{:?}", self.php_minor).as_bytes());
         sink("catalog-skew", &[u8::from(self.catalog_skew)]);
+        sink("analysis-floor", format!("{:?}", self.analysis_floor).as_bytes());
         sink("version-id", format!("{:?}", self.version_id).as_bytes());
         sink("property-writes.computed", &[u8::from(self.property_writes.1)]);
         for name in &self.property_writes.0 {

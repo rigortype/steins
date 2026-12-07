@@ -1474,6 +1474,7 @@ mod n4_carrier_tests {
             RuntimePostures::default(),
             view.effective_minor,
             view.catalog_skew,
+            view.analysis_floor,
             view.version_id,
             None,
             None,
@@ -1720,24 +1721,40 @@ mod n4_carrier_tests {
             subtract_contract_lane(&mut store, "v", &sub, &oracle(cx));
             assert_eq!(store.contract_arms("v"), None, "matching minor: catalog verdict stands, arm deleted");
         });
-        // Skewed minor → catalog-backed verdict demotes to Unknown → arm KEPT.
-        with_cx("<?php", Some((steins_catalog::PINNED_PHP.0, steins_catalog::PINNED_PHP.1 - 1)), |cx| {
+        // Every window minor (issue #1160) is as the pin: the verdict stands.
+        with_cx("<?php", Some(steins_catalog::WINDOW_FLOOR_PHP), |cx| {
             let mut store = Store::default();
             store.contract.insert("v".into(), vec![arm(cls("arrayobject"), Stratum::Verified)]);
             subtract_contract_lane(&mut store, "v", &sub, &oracle(cx));
-            assert_eq!(
-                store.contract_arms("v"),
-                Some([arm(cls("arrayobject"), Stratum::Verified)].as_slice()),
-                "skewed minor: catalog-backed deletion demoted, arm kept (FP-safe)"
-            );
+            let why = "the window's floor: verdict stands, arm deleted";
+            assert_eq!(store.contract_arms("v"), None, "{why}");
         });
+        // A minor below the window's floor or above the pin → catalog-backed verdict
+        // demotes to Unknown → arm KEPT.
+        for skewed in [SKEWED_BELOW, SKEWED_ABOVE] {
+            with_cx("<?php", Some(skewed), |cx| {
+                let mut store = Store::default();
+                store.contract.insert("v".into(), vec![arm(cls("arrayobject"), Stratum::Verified)]);
+                subtract_contract_lane(&mut store, "v", &sub, &oracle(cx));
+                assert_eq!(
+                    store.contract_arms("v"),
+                    Some([arm(cls("arrayobject"), Stratum::Verified)].as_slice()),
+                    "skewed minor {skewed:?}: catalog-backed deletion demoted, arm kept (FP-safe)"
+                );
+            });
+        }
     }
+
+    /// A minor below the catalog's verified window, and one above its pin (issue #1160).
+    const SKEWED_BELOW: (u16, u16) = (8, 3);
+    const SKEWED_ABOVE: (u16, u16) =
+        (steins_catalog::PINNED_PHP.0, steins_catalog::PINNED_PHP.1 + 1);
 
     #[test]
     fn a11_in_project_deletion_not_demoted_on_skew() {
         // A purely in-project `User|Guest` union narrows the SAME under a skewed minor
         // — A11 touches only catalog-backed edges, never in-project source.
-        with_cx(FIXTURE, Some((steins_catalog::PINNED_PHP.0, steins_catalog::PINNED_PHP.1 - 1)), |cx| {
+        with_cx(FIXTURE, Some(SKEWED_BELOW), |cx| {
             assert!(cx.a11_demote_catalog(), "skew is active");
             let mut store = Store::default();
             store.contract.insert("v".into(), vec![arm(cls("user"), Stratum::Verified), arm(cls("guest"), Stratum::Verified)]);

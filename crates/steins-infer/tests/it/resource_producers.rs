@@ -717,13 +717,25 @@ fn an_engine_that_declares_a_return_type_disowns_the_row() {
 }
 
 #[test]
-fn a_php_off_the_catalog_pin_binds_nothing() {
-    // The spec reading is a probe at 8.5.10 and says nothing about any other
-    // minor (ADR-0056 §2), which is the gate `builtin_resource_return` applies.
-    silent_in_both_modes_on(
-        &format!("{PIPES}fclose($pipes[0]);\nfread($pipes[0], 1);\n"),
-        || Engine::pinned().on_php("8.4.12"),
-    );
+fn a_php_outside_the_verified_window_binds_nothing() {
+    // The spec reading is a probe held on the window's minors and says nothing about
+    // any other minor (ADR-0056 §2, issue #1160), which is the gate
+    // `builtin_resource_return` applies: below the floor and above the pin.
+    let body = format!("{PIPES}fclose($pipes[0]);\nfread($pipes[0], 1);\n");
+    silent_in_both_modes_on(&body, || Engine::pinned().on_php("8.3.30"));
+    silent_in_both_modes_on(&body, || Engine::pinned().on_php("8.7.0"));
+}
+
+#[test]
+fn every_minor_of_the_verified_window_binds() {
+    let body = format!("{PIPES}fclose($pipes[0]);\nfread($pipes[0], 1);\n");
+    for version in ["8.4.12", "8.5.10"] {
+        for src in [coercive(&body), strict(&body)] {
+            let at = mismatches_on(&src, Engine::pinned().on_php(version));
+            assert_eq!(at, mismatches_on(&src, Engine::pinned()), "on {version}:\n{src}");
+            assert_eq!(at.len(), 1, "on {version}:\n{src}");
+        }
+    }
 }
 
 #[test]

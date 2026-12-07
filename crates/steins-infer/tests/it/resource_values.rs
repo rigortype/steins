@@ -230,10 +230,24 @@ fn a_name_the_engine_does_not_have_seeds_nothing() {
 }
 
 #[test]
-fn a_php_off_the_catalog_pin_seeds_nothing() {
-    // §8.2 condition 3 (from §2): a curated row is verified at `PINNED_PHP` only.
-    let engine = Engine::typeless().on_php("8.4.12");
-    assert!(any_mismatch(&narrowed_then_passed("string", true), engine).is_empty());
+fn a_php_outside_the_verified_window_seeds_nothing() {
+    // §8.2 condition 3 (from §2): a curated row is verified on the window's minors
+    // only (issue #1160), so below the floor and above the pin it seeds nothing.
+    for version in ["8.3.30", "8.7.0"] {
+        let engine = Engine::typeless().on_php(version);
+        let out = any_mismatch(&narrowed_then_passed("string", true), engine);
+        assert!(out.is_empty(), "on {version}: {out:?}");
+    }
+}
+
+#[test]
+fn every_minor_of_the_verified_window_seeds() {
+    let src = narrowed_then_passed("string", true);
+    let at_pin = any_mismatch(&src, Engine::typeless());
+    assert_eq!(at_pin.len(), 1, "{at_pin:?}");
+    for version in ["8.4.12", "8.5.10"] {
+        assert_eq!(any_mismatch(&src, Engine::typeless().on_php(version)), at_pin, "on {version}");
+    }
 }
 
 #[test]

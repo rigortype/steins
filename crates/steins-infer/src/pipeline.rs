@@ -105,8 +105,8 @@ pub(crate) fn check_units_controlled(
     // consumer — the purity oracle, `effect_diagnostics`, `throw_diagnostics` —
     // reads the same result. Each consumer keeps its own cheap gate, so a
     // project spelling none of the triggering constructs still pays nothing.
-    let php_floor = layout.php_target().map(|t| t.floor).or_else(|| folder.php_minor());
-    let fixpoints = Fixpoints::new(units, index, plugins, policy, facts).with_php_floor(php_floor);
+    let fixpoints = Fixpoints::new(units, index, plugins, policy, facts)
+        .with_php_floor(universe.analysis_floor);
     passes.facts_ms = ms(t_facts);
     progress.phase("universe");
 
@@ -127,6 +127,7 @@ pub(crate) fn check_units_controlled(
         postures,
         php_minor: universe.php_minor,
         catalog_skew: universe.catalog_skew,
+        analysis_floor: universe.analysis_floor,
         version_id: universe.version_id,
         purity: purity.as_ref(),
         layout,
@@ -176,6 +177,8 @@ struct Universe<'u> {
     /// skew every file's context shares.
     php_minor: Option<(u16, u16)>,
     catalog_skew: bool,
+    /// The lowest minor the analysis is about (issue #1160).
+    analysis_floor: Option<(u16, u16)>,
     /// The `PHP_VERSION_ID` interval for the version-guard fold (issue #29).
     version_id: Option<(u32, Option<u32>)>,
     /// The files whose own passes do not run: the ones that did not parse (ADR-0079), which
@@ -211,12 +214,14 @@ fn read_universe<'u>(
     // (`config.platform.php` / `require.php`, via the layout) is what
     // version-sensitive decisions key on; the sidecar's runtime minor is the
     // fallback when the project declares nothing. One computation per run,
-    // shared by every file's context — ADR-0052 A11 (catalog skew) and
+    // shared by every file's context — ADR-0049 A11 (catalog skew, against the
+    // verified window since #1160, and the analysis floor) and
     // ADR-0049 A22 (the append index's next-int boundary) both follow this one
     // seam.
     let runtime_minor = folder.php_minor();
     let view = effective_php_view(runtime_minor, layout.php_target());
-    let (php_minor, catalog_skew) = (view.effective_minor, view.catalog_skew);
+    let (php_minor, catalog_skew, analysis_floor) =
+        (view.effective_minor, view.catalog_skew, view.analysis_floor);
     // The PHP_VERSION_ID guard fold (issue #29) is disabled project-wide the
     // moment any file declares a userland constant of that name — constant
     // resolution is otherwise unmodeled, so the conservative reading is the
@@ -261,7 +266,16 @@ fn read_universe<'u>(
         .collect();
     // end return missing (ADR-0078, issue #199)
 
-    Universe { dam_rows, dam, php_minor, catalog_skew, version_id, unparsable, never_returning }
+    Universe {
+        dam_rows,
+        dam,
+        php_minor,
+        catalog_skew,
+        analysis_floor,
+        version_id,
+        unparsable,
+        never_returning,
+    }
 }
 
 /// The run's first findings, before any file walks.
@@ -304,6 +318,7 @@ fn plan_files(
                 never_returning: sorted(universe.never_returning.iter().map(String::as_str)),
                 php_minor: universe.php_minor,
                 catalog_skew: universe.catalog_skew,
+                analysis_floor: universe.analysis_floor,
                 version_id: universe.version_id,
                 property_writes: {
                     let (names, computed) = index.property_write_table();

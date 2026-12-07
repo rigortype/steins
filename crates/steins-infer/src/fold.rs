@@ -17,7 +17,9 @@ use steins_sidecar::{
 use steins_syntax::ArgValue;
 
 use crate::builtin_returns::admit_return_fact;
-use crate::fold_args::{arg_to_fold, fold_value_to_arg, parse_php_minor};
+use crate::fold_args::{
+    CatalogWindow, arg_to_fold, catalog_window, fold_value_to_arg, parse_php_minor,
+};
 use crate::fold_budget::fold_within_allocation_budget;
 
 /// What the fold surface actually delivered over one whole run (issue #245).
@@ -732,7 +734,7 @@ impl<E: FoldEngine> EngineFolder<E> {
     ///
     /// The CURATED-ROW leg, all-or-nothing on purpose: a curated row is a claim
     /// about a builtin's whole return domain, verified against the 64-bit engine
-    /// at `PINNED_PHP`, with no per-call argument tuple to range-check it against
+    /// on the window's minors, with no per-call argument tuple to range-check it against
     /// — so there is nothing for the fold lane's portable subset (below) to be
     /// the analogue of.
     fn engine_is_64_bit(&mut self) -> bool {
@@ -742,20 +744,18 @@ impl<E: FoldEngine> EngineFolder<E> {
     /// Gate 2 of the ADR-0056 §2 admission sequence, on its own: whether a
     /// **curated** return-fact row may refine the reflected envelope.
     ///
-    /// A curated row is verified against the 64-bit engine at
-    /// [`steins_catalog::PINNED_PHP`] and nowhere else, so it is admitted only
-    /// when the analysis is about exactly that version *and* that machine. With a
-    /// declared target (issue #28) the WHOLE range must be the pin; with no target
-    /// the runtime-vs-pin comparison stands as before #28.
+    /// A curated row is verified against the 64-bit engine on every minor of the
+    /// verified window `[WINDOW_FLOOR_PHP, PINNED_PHP]` (issue #1160), so it is
+    /// admitted only when the analysis is about window minors alone *and* that
+    /// machine: [`catalog_window`] answers [`CatalogWindow::Inside`] for the
+    /// declared target (issue #28) and the runtime together. A runtime that cannot
+    /// be read with no target declared is unconfirmed, and admits nothing.
     ///
     /// Extracted so [`Self::surface_summary`] reports the same verdict the gate
     /// applies, not a second copy of it.
     fn curated_rows_admitted(&mut self) -> bool {
         self.engine_is_64_bit()
-            && match &self.php_target {
-                Some(t) => t.is_exactly(steins_catalog::PINNED_PHP),
-                None => self.php_minor() == Some(steins_catalog::PINNED_PHP),
-            }
+            && catalog_window(self.php_minor(), self.php_target.as_ref()) == CatalogWindow::Inside
     }
 
     /// Describe the engine surface **as this folder's own gates see it** — the
@@ -808,12 +808,11 @@ impl<E: FoldEngine> EngineFolder<E> {
         if !self.absence_family_available() {
             return None;
         }
-        // Gate 2 (minor pin, ADR-0052 A11 / ADR-0056 §2, target-aware per issue
-        // #28) governs the CURATED refinement only — the reflected envelope is
-        // version-correct by construction and needs no pin. A curated row is
-        // verified at PINNED_PHP and nowhere else: with a declared target the row
-        // is admitted only when the WHOLE range is the pin; with no target, the
-        // runtime-vs-pin comparison stands as before #28.
+        // Gate 2 (the verified window, ADR-0049 A11 / ADR-0056 §2, target-aware per
+        // issue #28) governs the CURATED refinement only — the reflected envelope is
+        // version-correct by construction and needs no window. A curated row is
+        // verified on the window's minors and nowhere else: the declared range's
+        // floor and the runtime must both be window minors (issue #1160).
         //
         // The pin is a version AND a machine (issue #64): a 32-bit engine at the
         // same minor can violate a curated row (`hexdec` returning float where
@@ -856,8 +855,8 @@ impl<E: FoldEngine> EngineFolder<E> {
         if !self.absence_family_available() {
             return None;
         }
-        // Gate 2 — the minor pin: the stub was read at `PINNED_PHP` and says
-        // nothing about any other minor (ADR-0056 §2).
+        // Gate 2 — the verified window: the row holds at every window tag's stub
+        // and says nothing about any other minor (ADR-0056 §2, issue #1160).
         if !self.curated_rows_admitted() {
             return None;
         }
@@ -924,9 +923,10 @@ impl<E: FoldEngine> EngineFolder<E> {
         // Gate 1 — the catalog row, asked first because it is free and it is the
         // common decline: most positions of most builtins are not resources.
         let row = steins_catalog::resource_param(key, index)?;
-        // Gate 2 — the minor pin: the stub was read at `PINNED_PHP` and says
-        // nothing about any other minor (ADR-0056 §2). Includes the live-engine /
-        // no-monkey-patching posture through `builtin_param_types` below.
+        // Gate 2 — the verified window: the row holds at every window tag's stub
+        // and says nothing about any other minor (ADR-0056 §2, issue #1160).
+        // Includes the live-engine / no-monkey-patching posture through
+        // `builtin_param_types` below.
         if !self.curated_rows_admitted() {
             return None;
         }

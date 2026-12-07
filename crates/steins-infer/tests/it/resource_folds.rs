@@ -578,14 +578,37 @@ fn a_migrated_producer_folds_nothing() {
 }
 
 #[test]
-fn a_php_off_the_catalog_pin_folds_nothing() {
+fn a_php_outside_the_verified_window_folds_nothing() {
     let src = in_fn(&format!("{OPEN}{}", folds_of("$h")));
-    // Off the pin `get_debug_type`'s curated row is refused too (ADR-0056 §2),
-    // so this one reads the bare reflected envelope rather than [`DECLARED`].
-    assert_eq!(
-        dumped(&src, Engine::pinned().on_php("8.4.12")),
-        ["string", "string", "string", "int"],
-    );
+    // Below the window's floor and above the pin `get_debug_type`'s curated row is
+    // refused too (ADR-0056 §2), so this one reads the bare reflected envelope
+    // rather than [`DECLARED`].
+    for version in ["8.3.30", "8.7.0"] {
+        assert_eq!(
+            dumped(&src, Engine::pinned().on_php(version)),
+            ["string", "string", "string", "int"],
+            "on {version}",
+        );
+    }
+}
+
+#[test]
+fn every_minor_of_the_verified_window_folds() {
+    // Issue #1160: the rows hold at the 8.4, 8.5 and 8.6 tags, so every window
+    // minor folds as the pin does.
+    let src = in_fn(&format!("{OPEN}{}", folds_of("$h")));
+    for version in ["8.4.12", "8.5.10", "8.6.0"] {
+        assert_eq!(
+            dumped(&src, Engine::pinned().on_php(version)),
+            [
+                "'resource'|'resource (closed)'",
+                "'resource (closed)'|'resource (stream)'",
+                "'Unknown'|'stream'",
+                "int<1, max>",
+            ],
+            "on {version}",
+        );
+    }
 }
 
 #[test]

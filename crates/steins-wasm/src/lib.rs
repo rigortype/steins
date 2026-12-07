@@ -663,8 +663,8 @@ mod replay {
     }
 
     /// The `env` answer php-wasm 0.1.0 actually gives: PHP 8.5.2 on a 32-bit
-    /// `embed` build. The width decides most of what is live; since the catalog
-    /// pin moved to 8.6 (issue #1153) the minor is a skew as well.
+    /// `embed` build. The width decides most of what is live; the minor lies inside
+    /// the catalog's verified window (issue #1160).
     fn php_wasm_env() -> serde_json::Value {
         serde_json::json!({
             "php_version": "8.5.2",
@@ -962,28 +962,32 @@ mod replay {
         assert!(boot.get("unverified_folds").is_none(), "…and nothing is unverified there either");
     }
 
-    /// The same 64-bit machine one minor below the pin (issue #1153): the folds and
-    /// the absence family do not depend on the pin, and the curated rows do. A
-    /// curated row is verified at `PINNED_PHP` and nowhere else, so an 8.5 engine
-    /// loses the refinements and, through the same gate, the resource lanes.
+    /// The same 64-bit machine on a minor of the catalog's verified window below the
+    /// pin, and on one below the window (issue #1160): the folds and the absence
+    /// family do not depend on the window, and the curated rows do. A curated row is
+    /// held on the window's minors and nowhere else, so an 8.5 engine keeps the
+    /// refinements and an 8.3 engine loses them and, through the same gate, the
+    /// resource lanes.
     #[test]
-    fn a_64_bit_engine_off_the_pinned_minor_loses_the_curated_rows() {
-        let mut table = answered_table();
-        table.insert(
-            ENV_KEY.to_owned(),
-            serde_json::json!({
-                "php_version": "8.5.8",
-                "extensions": ["Core", "standard"],
-                "sapi": "cli",
-                "int_size": 8,
-            }),
-        );
-        let v = check_replay(FLAGSHIP, table);
-        assert_eq!(pending_of(&v), Vec::<String>::new());
-        let boot = &v["boot"];
-        assert_eq!(boot["fold_lane"], "full", "a fold is the engine's own answer");
-        assert_eq!(boot["absence_family"], true, "existence is the engine's own answer");
-        assert_eq!(boot["curated_rows"], false, "8.5 is not the pinned minor");
+    fn a_64_bit_engine_outside_the_window_loses_the_curated_rows() {
+        for (version, curated) in [("8.5.8", true), ("8.4.12", true), ("8.3.30", false)] {
+            let mut table = answered_table();
+            table.insert(
+                ENV_KEY.to_owned(),
+                serde_json::json!({
+                    "php_version": version,
+                    "extensions": ["Core", "standard"],
+                    "sapi": "cli",
+                    "int_size": 8,
+                }),
+            );
+            let v = check_replay(FLAGSHIP, table);
+            assert_eq!(pending_of(&v), Vec::<String>::new());
+            let boot = &v["boot"];
+            assert_eq!(boot["fold_lane"], "full", "a fold is the engine's own answer");
+            assert_eq!(boot["absence_family"], true, "existence is the engine's own answer");
+            assert_eq!(boot["curated_rows"], curated, "on {version}");
+        }
     }
 
     /// Run `source` under `contracts` against `env`, answering every reflection
@@ -1019,15 +1023,15 @@ mod replay {
         findings.iter().map(|f| f["id"].as_str().expect("id").to_owned()).collect()
     }
 
-    /// What the playground's PHP 8.5 keeps and loses of the declared-receiver lane
-    /// beyond the curated rows, which its 32-bit width already turned off. A minor
-    /// other than the pin demotes an is-a verdict whose walk read the builtin catalog
-    /// (ADR-0049 A11, amended 2026-12-06), not the lane: a method missing on every
-    /// class that can pass an `instanceof` against a project interface is reported on
-    /// 8.5 as on the pin, and the same snippet beside one class over a builtin parent
-    /// is reported on the pin only.
+    /// What php-wasm 0.1.0's PHP 8.5 keeps of the declared-receiver lane beyond the
+    /// curated rows, which its 32-bit width turns off. 8.5 lies inside the catalog's
+    /// verified window (issue #1160), so a verdict whose walk read the builtin catalog
+    /// stands there as on the pin: a method missing on every class that can pass an
+    /// `instanceof` against a project interface is reported, and so is the same
+    /// snippet beside one class over a builtin parent. A minor below the window
+    /// demotes the catalog walk only (ADR-0049 A11, amended 2026-12-06).
     #[test]
-    fn the_playground_engine_off_the_pinned_minor_demotes_only_a_catalog_walk() {
+    fn the_playground_engine_reads_the_catalog_inside_the_window() {
         const SRC: &str = "<?php
 interface Named { public function name(): string; }
 class Account { public function id(): int { return 1; } }
@@ -1041,15 +1045,23 @@ function f(Account $a): void {
         let over_a_builtin = format!("{SRC}class Failure extends \\RuntimeException {{}}\n");
         let mut pinned = php_wasm_env();
         pinned["php_version"] = serde_json::json!("8.6.0");
+        let mut below = php_wasm_env();
+        below["php_version"] = serde_json::json!("8.3.30");
         let reported = vec!["call.undefined-method"];
         assert_eq!(contract_ids_at(SRC, php_wasm_env()), reported, "project edges only");
         assert_eq!(contract_ids_at(SRC, pinned.clone()), reported, "the pin reports it");
+        assert_eq!(contract_ids_at(SRC, below.clone()), reported, "below the window too");
         assert_eq!(
             contract_ids_at(&over_a_builtin, php_wasm_env()),
-            Vec::<String>::new(),
-            "8.5 is skewed, and the walk from `Failure` reads the catalog"
+            reported,
+            "8.5 is a window minor, so the walk from `Failure` stands"
         );
         assert_eq!(contract_ids_at(&over_a_builtin, pinned), reported, "the pin reports it");
+        assert_eq!(
+            contract_ids_at(&over_a_builtin, below),
+            Vec::<String>::new(),
+            "8.3 is skewed, and the walk from `Failure` reads the catalog"
+        );
     }
 
     /// A run that could not reach the engine describes nothing, and SAYS so:

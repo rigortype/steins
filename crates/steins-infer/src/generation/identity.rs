@@ -135,8 +135,12 @@ fn identity_inputs(
         analyzer_version: analyzer_version().to_owned(),
         packages: Vec::new(),
         composer_lock,
+        // The verified window, not the pin alone: moving its floor changes which runs
+        // the pin-gated lanes serve (issue #1160).
         catalog_pin: format!(
-            "php-{}.{}",
+            "php-{}.{}..{}.{}",
+            steins_catalog::WINDOW_FLOOR_PHP.0,
+            steins_catalog::WINDOW_FLOOR_PHP.1,
             steins_catalog::PINNED_PHP.0,
             steins_catalog::PINNED_PHP.1
         ),

@@ -78,8 +78,8 @@
 //! [`generation_check`]): the analyzer's own version (`CARGO_PKG_VERSION` —
 //! one workspace version, and it subsumes the generated catalog tables baked
 //! into the binary); per-package source fingerprints from the sealed capture;
-//! the `composer.lock` content hash; the catalog's declared PHP pin
-//! (`steins_catalog::PINNED_PHP`); the plugin channel's finding-relevant
+//! the `composer.lock` content hash; the catalog's verified PHP window
+//! (`steins_catalog::WINDOW_FLOOR_PHP` to `PINNED_PHP`); the plugin channel's finding-relevant
 //! content (registered labels + colorings, not package names); the engine
 //! posture off this run's own recorded boot surface (or `Off`); and the
 //! finding-relevant config — the `[effects]` policy (tolerance + attribution),

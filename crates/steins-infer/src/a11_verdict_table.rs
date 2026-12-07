@@ -157,6 +157,7 @@ fn with_cx<R>(src: &str, skewed: bool, f: impl FnOnce(&Cx) -> R) -> R {
         RuntimePostures::default(),
         None,
         skewed,
+        Some(steins_catalog::PINNED_PHP),
         None,
         None,
         None,
