@@ -113,19 +113,26 @@ pub(crate) fn analysis_floor_of(
 pub enum DeclaredPhp<'t> {
     /// Neither place declares a PHP version.
     Undeclared,
-    /// Every declared string was read; the target is the one issue #28 resolves.
+    /// The string that decides the target was read: `config.platform.php`, which
+    /// beats `require.php` (issue #28) and so is read even beside an unreadable
+    /// `require.php`, else `require.php` with no platform pin.
     Read(&'t steins_db::PhpTarget),
-    /// Some declared string could not be read, whether or not the other one was: the
-    /// project said which PHP it runs on, and part of what it said is unknown.
+    /// The string that decides could not be read: an unreadable platform pin (whether
+    /// or not `require.php` was read), or an unreadable `require.php` with no platform
+    /// pin. The project said which PHP it runs on, and what it said is unknown.
     Unreadable,
 }
 
 impl<'t> DeclaredPhp<'t> {
     /// The declaration a layout resolved: its target, and whether a declared string
-    /// was unreadable ([`steins_db::ProjectLayout::php_target_unreadable`]).
+    /// was unreadable ([`steins_db::ProjectLayout::php_target_unreadable`]). A target
+    /// read from the platform pin is the deciding string read, whatever the flag says
+    /// of `require.php`; any other target beside the flag stands in for a platform pin
+    /// that could not be read.
     #[must_use]
     pub fn of(target: Option<&'t steins_db::PhpTarget>, unreadable: bool) -> Self {
         match (target, unreadable) {
+            (Some(t), _) if t.source == steins_db::PhpTargetSource::Platform => Self::Read(t),
             (_, true) => Self::Unreadable,
             (Some(t), false) => Self::Read(t),
             (None, false) => Self::Undeclared,
@@ -549,12 +556,15 @@ mod php_view_tests {
         let ge81 = target((8, 1), open);
         let caret85 = target((8, 5), Some((8, u16::MAX)));
         let t = |floor, ceiling| Some(target(floor, ceiling));
+        // A readable platform pin decides the target beside an unreadable `require.php`.
+        let platform85 =
+            PhpTarget { source: PhpTargetSource::Platform, ..target((8, 5), Some((8, 5))) };
         /// A row: its name, the declared target, whether a declared string was
         /// unreadable, the window minor outside its declared range, and the five
         /// answers in column order.
         type Row<'t> =
             (&'static str, Option<PhpTarget>, bool, Option<(u16, u16)>, [CatalogWindow; 5]);
-        let rows: [Row; 14] = [
+        let rows: [Row; 15] = [
             ("undeclared", None, false, None, [U, O, I, O, U]),
             ("exact, below", t((8, 3), Some((8, 3))), false, Some((8, 5)), [O; 5]),
             ("exact, inside", t((8, 5), Some((8, 5))), false, Some((8, 4)), [I, O, O, O, O]),
@@ -569,6 +579,7 @@ mod php_view_tests {
             ("open, above", t((8, 7), open), false, Some((8, 6)), [O; 5]),
             ("unreadable", None, true, None, [O; 5]),
             ("unreadable beside `^8.5`", Some(caret85), true, Some((8, 4)), [O; 5]),
+            ("platform `8.5.0` beside it", Some(platform85), true, Some((8, 4)), [I, O, O, O, O]),
         ];
         for (name, t, unreadable, outside_range, want) in rows {
             let runtimes = [None, Some(below), Some(inside), Some(above), outside_range];

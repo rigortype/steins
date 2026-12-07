@@ -899,6 +899,15 @@ fn an_unreadable_declaration_judges_nothing_on_any_runtime() {
         };
         assert_eq!(judged_unreadable(Some(caret85), runtime), 0, "`^8.5` read, on {runtime}");
     }
+    // A readable platform pin decides the target beside an unreadable `require.php`
+    // (issue #28), so `8.5.0` judges on 8.5 as it does alone.
+    let platform85 = PhpTarget {
+        floor: (8, 5),
+        ceiling: Some((8, 5)),
+        source: PhpTargetSource::Platform,
+        raw: "8.5.0".to_owned(),
+    };
+    assert_eq!(judged_unreadable(Some(platform85), "8.5.10"), 1, "platform `8.5.0` on 8.5");
     // The same folder with the flag dropped judges again: the memo follows the flag.
     let mut folder = EngineFolder::with_engine(Engine::pinned().on_php("8.6.0"));
     folder.set_php_declaration(None, true);

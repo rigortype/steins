@@ -1503,6 +1503,10 @@ mod catalog_section_tests {
         // An unreadable platform pin beside a readable `require.php` `^8.5`.
         let caret85 = target((8, 5), Some((8, u16::MAX)));
         assert!(text(Some(&caret85), true, Some((8, 5))).starts_with("Outside"));
+        // A readable platform pin decides beside an unreadable `require.php` (#28).
+        let platform =
+            PhpTarget { source: PhpTargetSource::Platform, ..target((8, 5), Some((8, 5))) };
+        assert!(text(Some(&platform), true, Some((8, 5))).starts_with("Inside"));
     }
 
     #[test]
