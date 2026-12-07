@@ -658,7 +658,8 @@ impl<'a> Cx<'a> {
             // The tag's tail is raw text; a trailing description is tolerated (the
             // parser reports a consumed prefix), an unparseable one contributes
             // nothing and its siblings are unaffected (ADR-0029).
-            let Ok(parsed) = steins_phpdoc::parse_type(&tail) else { continue };
+            let Ok(mut parsed) = steins_phpdoc::parse_type(&tail) else { continue };
+            steins_contract::erase_key_templates(&mut parsed.ty);
             let PKind::Generic { base, args } = &parsed.ty.kind else { continue };
             if args.is_empty() {
                 continue;

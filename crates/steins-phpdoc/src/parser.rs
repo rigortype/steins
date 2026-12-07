@@ -934,10 +934,35 @@ impl Parser {
         } else if self.try_consume_value("covariant") {
             Variance::Covariant
         } else {
+            // Only an argument without a variance keyword may declare a template.
+            if let Some(decl) = self.try_parse_template_declaration()? {
+                return Ok(GenericArg { variance: Variance::Invariant, ty: decl });
+            }
             Variance::Invariant
         };
         let ty = self.parse()?;
         Ok(GenericArg { variance, ty })
+    }
+
+    /// `TypeParser::tryParseTemplateDeclaration` (phpdoc-parser 2.5): an
+    /// identifier followed by `of` or `as` declares a template bounded by the
+    /// type after it. Anything else is not one, and the cursor is left where it
+    /// was — so `Foo<of, of>` still reads two identifiers named `of`.
+    fn try_parse_template_declaration(&mut self) -> PResult<Option<Type>> {
+        if !self.is_kind(TokenKind::Identifier) {
+            return Ok(None);
+        }
+        let start = self.cur_offset();
+        let name = self.cur_value().to_owned();
+        let sp = self.save();
+        self.next();
+        if !self.try_consume_value("of") && !self.try_consume_value("as") {
+            self.restore(sp);
+            return Ok(None);
+        }
+        let bound = self.parse()?;
+        let decl = TypeKind::TemplateDeclaration { name, bound: Box::new(bound) };
+        Ok(Some(self.spanned(start, decl)))
     }
 
     /// `TypeParser::tryParseArrayOrOffsetAccess`. Each `[…]` iteration is
@@ -1122,10 +1147,23 @@ impl Parser {
     fn parse_array_shape_unsealed(&mut self) -> PResult<UnsealedType> {
         self.consume(TokenKind::OpenAngle)?;
         self.skip_ws_comments();
-        let mut value = self.parse()?;
+        // A template may be declared by the key, as in `…<K of key-of<Config>,
+        // Config[K]>`, so a declaration has to be followed by the value type.
+        let declaration = self.try_parse_template_declaration()?;
+        let declared = declaration.is_some();
+        let mut value = match declaration {
+            Some(decl) => decl,
+            None => self.parse()?,
+        };
         self.skip_ws_comments();
         let mut key = None;
-        if self.try_consume(TokenKind::Comma) {
+        if declared {
+            self.consume(TokenKind::Comma)?;
+            self.skip_ws_comments();
+            key = Some(Box::new(value));
+            value = self.parse()?;
+            self.skip_ws_comments();
+        } else if self.try_consume(TokenKind::Comma) {
             self.skip_ws_comments();
             key = Some(Box::new(value));
             value = self.parse()?;

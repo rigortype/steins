@@ -468,7 +468,10 @@ pub(crate) fn type_aliases_of(docblock: Option<&str>, file: usize, off: u32) -> 
                 steins_phpdoc::TypeAliasBody::Local(text) => steins_phpdoc::parse_type(text)
                     .ok()
                     .filter(|p| p.at_end && !type_has_unsupported(&p.ty))
-                    .map_or(AliasBody::Floor, |p| AliasBody::Local(p.ty)),
+                    .map_or(AliasBody::Floor, |mut p| {
+                        steins_contract::erase_key_templates(&mut p.ty);
+                        AliasBody::Local(p.ty)
+                    }),
                 steins_phpdoc::TypeAliasBody::Imported { owner, name } if !owner.is_empty() => {
                     AliasBody::Imported { owner: owner.clone(), name: name.clone() }
                 }
@@ -508,10 +511,11 @@ const ALIAS_DEPTH: u32 = 2;
 /// never manufacture one.
 fn vocabulary_bound(text: &str) -> Option<PType> {
     use steins_contract::ContractTy as C;
-    let parsed = steins_phpdoc::parse_type(text).ok()?;
+    let mut parsed = steins_phpdoc::parse_type(text).ok()?;
     if !parsed.at_end {
         return None; // trailing garbage — the no-envelope outcome (ADR-0029).
     }
+    steins_contract::erase_key_templates(&mut parsed.ty);
     let lowered = steins_contract::lower(&parsed.ty);
     if matches!(lowered, C::Opaque | C::Mixed | C::ObjectAny) || contract_touches_class(&lowered) {
         return None;
@@ -539,8 +543,9 @@ fn vocabulary_bound(text: &str) -> Option<PType> {
 /// element, the union and intersection members, the generic arguments, an
 /// offset access's base and offset, an array shape's values and its unsealed
 /// tail's value and key, an object shape's values, a callable's parameter and
-/// return types, and a conditional's subject (when the subject is a type rather
-/// than a `$param` name), target and both branches.
+/// return types, a conditional's subject (when the subject is a type rather
+/// than a `$param` name), target and both branches, and a template
+/// declaration's bound (`K of B`, issue #1169).
 ///
 /// **Not** the strings that merely *name* something: a [`PKind::Generic`]'s base
 /// and a callable's identifier are references written as text, not child nodes, so
@@ -596,6 +601,7 @@ pub(crate) fn for_each_child_type(ty: &PType, f: &mut dyn FnMut(&PType)) {
             f(&c.if_type);
             f(&c.else_type);
         }
+        PKind::TemplateDeclaration { bound, .. } => f(bound),
         PKind::Identifier(_) | PKind::This | PKind::Const(_) | PKind::Unsupported(_) => {}
     }
 }
@@ -649,6 +655,7 @@ fn for_each_child_type_mut(ty: &mut PType, f: &mut dyn FnMut(&mut PType)) {
             f(&mut c.if_type);
             f(&mut c.else_type);
         }
+        PKind::TemplateDeclaration { bound, .. } => f(bound),
         PKind::Identifier(_) | PKind::This | PKind::Const(_) | PKind::Unsupported(_) => {}
     }
 }
@@ -791,7 +798,20 @@ fn parse_envelopes_under(
 /// seen here — were the order the other way round, extending the shadow into a
 /// callable signature (issue #374) would have started dropping every
 /// `\Closure(): T` envelope instead of merely silencing the class named `T`.
+///
+/// A template an array declares for its key (`array<K of B, V>`, issue #1169) is
+/// read here as the plain array containing it ([`steins_contract::erase_key_templates`]),
+/// *after* the opaque-node test: a mention of `K` becomes an opaque node at its
+/// position, as an unbounded `@template` name does, rather than dropping the tag.
 pub(crate) fn parse_tag_type(text: &str) -> Option<PType> {
+    let mut ty = parse_tag_type_as_written(text)?;
+    steins_contract::erase_key_templates(&mut ty);
+    Some(ty)
+}
+
+/// [`parse_tag_type`] without the dependent-array reading: the type as its
+/// author spelled it, for a walk that reports on spellings rather than meanings.
+pub(crate) fn parse_tag_type_as_written(text: &str) -> Option<PType> {
     let parsed = parse_type(text).ok()?;
     (!type_has_unsupported(&parsed.ty)).then_some(parsed.ty)
 }
@@ -1834,7 +1854,9 @@ pub(crate) fn accepts(cx: &Cx, cfile: usize, coff: u32, ty: &PType, v: &CVal) ->
         PKind::Const(c) => accepts_const(c, v),
         // Callables, offset-access, conditionals, object-shapes → silent.
         PKind::Callable(_) | PKind::OffsetAccess { .. } | PKind::Conditional(_)
-        | PKind::ObjectShape(_) | PKind::Unsupported(_) => Tri::Maybe,
+        | PKind::ObjectShape(_) | PKind::TemplateDeclaration { .. } | PKind::Unsupported(_) => {
+            Tri::Maybe
+        }
     }
 }
 

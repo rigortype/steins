@@ -2,3 +2,4 @@
 
 mod doc_tags;
 mod reference_corpus;
+mod template_declarations;
