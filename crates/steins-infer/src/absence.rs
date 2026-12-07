@@ -1475,7 +1475,7 @@ pub(crate) fn callable_class_absent(
 ) -> bool {
     let lname = name.trim_start_matches('\\').to_ascii_lowercase();
     if !matches!(cx.index.resolve_class(&lname), Res::Absent)
-        || steins_catalog::builtin_class_supers(&lname).is_some()
+        || cx.catalog_class_holds(&lname)
         || store.vouches_class(&lname)
     {
         return false;
@@ -1545,8 +1545,11 @@ pub(crate) fn check_undefined_class(cx: &Cx, folder: &mut dyn Folder, r: &NameRe
         return; // Unique (defined / aliased) or Ambiguous ⇒ silence.
     }
     // Extra silence (a subset of the sidecar's answer, never a firing license): a class
-    // the catalog knows as a builtin/extension class-like in its hierarchy.
-    if steins_catalog::builtin_class_supers(&lname).is_some() {
+    // the catalog knows as a builtin/extension class-like in its hierarchy. A row newer
+    // than the analysis floor is no subset of an older engine's answer (`StreamException`
+    // is 8.6's, and an 8.5 engine throws `Class "StreamException" not found`), so the
+    // sidecar leg decides it, as it did before the catalog read 8.6 (issue #1160).
+    if cx.catalog_class_holds(&lname) {
         return;
     }
     // Dam leg (A5, header above).

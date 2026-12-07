@@ -87,8 +87,9 @@ pub(crate) struct Cx<'a> {
     /// [`effective_php_view`]: crate::fold_args::effective_php_view
     pub(crate) catalog_skew: bool,
     /// The lowest minor the analysis is about (issue #1160): the declared target's
-    /// floor, else the runtime minor, `None` when neither is known. Computed once per
-    /// run by [`effective_php_view`].
+    /// floor, else the runtime minor, `None` when neither is known. A builtin catalog
+    /// row newer than it is a claim about a PHP the project may not run
+    /// ([`Self::row_newer_than_floor`]). Computed once per run by [`effective_php_view`].
     ///
     /// [`effective_php_view`]: crate::fold_args::effective_php_view
     pub(crate) analysis_floor: Option<(u16, u16)>,
@@ -213,10 +214,31 @@ impl<'a> Cx<'a> {
     /// Whether a **catalog-backed** is-a verdict used for arm deletion must be
     /// demoted to `Unknown` (ADR-0049 A11): some version the analysis is about lies
     /// outside the catalog's verified window (issue #1160). When no version is known,
-    /// or every one is a window minor, catalog verdicts stand. The run-wide input of
+    /// or every one is a window minor, catalog verdicts stand, short of a row newer
+    /// than the floor ([`Self::row_newer_than_floor`]). The run-wide input of
     /// [`Cx::deletion_verdict`], which every deleting consumer reads instead.
     pub(crate) fn a11_demote_catalog(&self) -> bool {
         self.catalog_skew
+    }
+
+    /// Whether a builtin catalog row first declared at window minor `since`
+    /// ([`steins_catalog::builtin_class_since`]) is newer than the analysis floor, so
+    /// that some PHP the analysis is about lacks the class and a project may declare
+    /// its own of that name (issue #1160, R-row). `None` (every window minor declares
+    /// it) is never newer. With no floor known, any `since` is: nothing says the
+    /// project runs a PHP that has the class.
+    pub(crate) fn row_newer_than_floor(&self, since: Option<(u16, u16)>) -> bool {
+        since.is_some_and(|since| self.analysis_floor.is_none_or(|floor| floor < since))
+    }
+
+    /// Whether the builtin catalog has a hierarchy row for `name` that holds on every
+    /// minor the analysis is about: the row exists and is not newer than the analysis
+    /// floor ([`Self::row_newer_than_floor`]). A membership reader that takes a row as
+    /// "PHP declares this class" asks this; a row newer than the floor says so of a PHP
+    /// the project may not run, where the name is free for a polyfill or unbound.
+    pub(crate) fn catalog_class_holds(&self, name: &str) -> bool {
+        steins_catalog::builtin_class_supers(name).is_some()
+            && !self.row_newer_than_floor(steins_catalog::builtin_class_since(name))
     }
 
     /// Whether the class-likes declared in `file` are **member-incomplete**

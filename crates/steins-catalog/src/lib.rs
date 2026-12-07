@@ -27,14 +27,16 @@
 /// its extension is built in, and the reported hierarchy edges are those of the `8.6`
 /// line. Membership is the pin's, not the running engine's: `new \SNMPException` is
 /// answered by its row on a build without ext-snmp, and `new \Uri\InvalidUriException`
-/// on an 8.4 runtime, exactly as the function rows are. `steins doctor` reports the skew
-/// and `require catalog-pin-match` refuses it.
+/// on an 8.4 runtime, exactly as the function rows are. `steins doctor` reports whether
+/// the run lies in the verified window, and `require catalog-pin-match` refuses a run
+/// outside it.
 ///
-/// ADR-0052 amendment A11: a catalog-backed is-a verdict used for **arm
-/// deletion** is trustworthy only when the project's own PHP is on this same
-/// minor line. On a skew, the narrowing engine demotes such a verdict to
-/// `Unknown` (FP-safe). Only `(major, minor)` is pinned — builtin type edges
-/// are stable within a minor line.
+/// ADR-0049 A11: a catalog-backed is-a verdict used for **arm deletion** is trustworthy
+/// only when every PHP the analysis is about lies in the verified window
+/// `[WINDOW_FLOOR_PHP, PINNED_PHP]` and the walk read no row newer than the analysis
+/// floor ([`builtin_class_since`]). Otherwise the narrowing engine demotes such a verdict
+/// to `Unknown` (FP-safe). Only `(major, minor)` is pinned — builtin type edges are
+/// stable within a minor line.
 pub const PINNED_PHP: (u16, u16) = (8, 6);
 
 /// The oldest PHP minor the catalog is held against: the bottom of the **verified
@@ -59,8 +61,8 @@ pub const WINDOW_FLOOR_PHP: (u16, u16) = (8, 4);
 /// newest tag read, so `^8.5` is read as 8.5 to 8.6. What decides is then the floor,
 /// which has to be a window minor. A single runtime minor `m` is the range `(m, Some(m))`.
 ///
-/// The one place the window's ends are compared; nothing calls it yet (slice 3 of #1160
-/// moves the pin-gated lanes onto it).
+/// The one place the window's ends are compared. `steins_infer::catalog_window` reads a
+/// declared target and a runtime through it, and the pin-gated lanes follow its answer.
 #[must_use]
 pub fn in_verified_window(floor: (u16, u16), ceiling: Option<(u16, u16)>) -> bool {
     let ceiling = ceiling.map_or(PINNED_PHP, |c| c.min(PINNED_PHP));

@@ -98,7 +98,7 @@ impl Frame<'_> {
                 continue;
             }
             let Some((file, cd)) = cx.find_class(&cur) else {
-                if cx.class_absent(&cur) && steins_catalog::builtin_class_supers(&cur).is_some() {
+                if cx.class_absent(&cur) && cx.catalog_class_holds(&cur) {
                     return true;
                 }
                 return false;
