@@ -1756,9 +1756,12 @@ measurement, so the window ends at 8.4.
   (`DeclaredPhp`: none, a readable target, or a string the parser cannot read) and the
   runtime, and answers `Inside`, `Outside` or `Unconfirmed`. A readable target is read as a
   range through `steins_catalog::in_verified_window` and the runtime as the one-minor range
-  it is; the runtime must also lie in the declared range. A declaration the parser cannot
-  read (`">= 8.1"`, `"^8.1 | ^8.2"`, issue #1112), alone or beside a readable one, is
-  `Outside` on every runtime: it may reach below the window, and nothing says it does not.
+  it is; the runtime must also lie in the declared range. A declaration whose deciding
+  string the parser cannot read (`">= 8.1"`, `"^8.1 | ^8.2"`, issue #1112) is `Outside` on
+  every runtime: it may reach below the window, and nothing says it does not. The deciding
+  string is the one issue #28 reads: a readable `config.platform.php` decides beside an
+  unreadable `require.php`, and an unreadable platform pin is unreadable whatever
+  `require.php` says.
   Nothing declared and no runtime is `Unconfirmed`. A11's skew is `Outside`; the
   curated rows are admitted on `Inside` (with the 64-bit engine, as before); doctor's Catalog
   section and its `catalog-pin-match` assertion print and test the same answer. A ceiling
@@ -1770,7 +1773,10 @@ measurement, so the window ends at 8.4.
   floor (`builtin_class_since`, slice 2) answers `Unknown` for every reader of the walk
   (`Cx::versioned_verdict`): arm deletion through `Cx::deletion_verdict`, contract
   acceptance and the other readers of `Cx::is_a`, and the throw lane (D2). With no floor
-  known, any such row counts as newer.
+  known, any such row counts as newer. Every context carries the run's floor, the
+  auxiliary passes' included: `Cx::new` and `Fixpoints::new` take it, so the effect and
+  throw fixpoints, the persisted own rows and the sweeps cannot read a walk at another
+  floor than the file walk does.
 - **R-verdict** is the 2026-12-06 amendment, unchanged.
 
 A runtime outside the declared range is `Outside`. Issue #28's gate (the absence family's
