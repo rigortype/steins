@@ -102,7 +102,7 @@ pub fn sweep_free_functions(db: &dyn Db, project: Project) -> FreeFnSweep {
             let call_site = SweepSite::new(path, cp.line, cp.column);
 
             for arg in &call.args {
-                collect_value_names(&arg.value, &call_site, &mut out.value_referenced_names);
+                collect_value_names(&cx, &arg.value, &call_site, &mut out.value_referenced_names);
             }
 
             // An opaque `call_user_func*` argument could hold ANY free function
@@ -152,13 +152,13 @@ pub fn sweep_free_functions(db: &dyn Db, project: Project) -> FreeFnSweep {
             }
         }
 
-        scan_scope_values(tree, path, &mut out.value_referenced_names);
+        scan_scope_values(&cx, path, &mut out.value_referenced_names);
         // A partial application with placeholders (PHP 8.6) calls nothing where it is
         // written: the `Closure` it builds is called wherever it goes (issue #1154).
         for name in tree.partial_function_refs() {
             let p = tree.position(name.offset);
             let site = SweepSite::new(path, p.line, p.column);
-            insert_function_ref(name, &site, &mut out.value_referenced_names);
+            insert_function_ref(&cx, name, &site, &mut out.value_referenced_names);
         }
     }
     out
@@ -166,31 +166,26 @@ pub fn sweep_free_functions(db: &dyn Db, project: Project) -> FreeFnSweep {
 
 /// Scan every scope for function-name-shaped values escaping through
 /// assignment/return, recursing into every sub-trace.
-fn scan_scope_values(tree: &SourceTree, path: &str, map: &mut HashMap<String, Vec<SweepSite>>) {
-    for scope in tree.scopes() {
-        scan_stmts(&scope.stmts, tree, path, map);
+fn scan_scope_values(cx: &Cx, path: &str, map: &mut HashMap<String, Vec<SweepSite>>) {
+    for scope in cx.tree().scopes() {
+        scan_stmts(cx, &scope.stmts, path, map);
     }
 }
 
-fn scan_stmts(
-    stmts: &[Stmt],
-    tree: &SourceTree,
-    path: &str,
-    map: &mut HashMap<String, Vec<SweepSite>>,
-) {
+fn scan_stmts(cx: &Cx, stmts: &[Stmt], path: &str, map: &mut HashMap<String, Vec<SweepSite>>) {
     for s in stmts {
         match &s.kind {
             StmtKind::Assign { value, .. }
             | StmtKind::PropAssign { value, .. }
             | StmtKind::Return { value, .. } => {
-                let p = tree.position(s.span.start);
-                collect_value_names(value, &SweepSite::new(path, p.line, p.column), map);
+                let p = cx.tree().position(s.span.start);
+                collect_value_names(cx, value, &SweepSite::new(path, p.line, p.column), map);
             }
             // Every sub-trace, loop and `try` bodies included (issue #943's
             // review): a name escaping as a value anywhere blocks the promotion.
             kind => {
                 for trace in kind.sub_traces() {
-                    scan_stmts(trace, tree, path, map);
+                    scan_stmts(cx, trace, path, map);
                 }
             }
         }
@@ -199,7 +194,12 @@ fn scan_stmts(
 
 /// Recursively collect function-name-shaped values into `map` (full spelling +
 /// last segment, lowercased), keyed by `site`.
-fn collect_value_names(v: &ArgValue, site: &SweepSite, map: &mut HashMap<String, Vec<SweepSite>>) {
+fn collect_value_names(
+    cx: &Cx,
+    v: &ArgValue,
+    site: &SweepSite,
+    map: &mut HashMap<String, Vec<SweepSite>>,
+) {
     match v {
         // A byte string is no PHP symbol name (ADR-0080 §2.5).
         ArgValue::Str(s) => {
@@ -207,10 +207,10 @@ fn collect_value_names(v: &ArgValue, site: &SweepSite, map: &mut HashMap<String,
                 insert_name_forms(s, site, map);
             }
         }
-        ArgValue::Closure(ClosureRef::FunctionName(name)) => insert_function_ref(name, site, map),
+        ArgValue::Closure(ClosureRef::FunctionName(name)) => insert_function_ref(cx, name, site, map),
         ArgValue::Array(items) => {
             for (_, e) in items {
-                collect_value_names(e, site, map);
+                collect_value_names(cx, e, site, map);
             }
         }
         _ => {}
@@ -218,14 +218,20 @@ fn collect_value_names(v: &ArgValue, site: &SweepSite, map: &mut HashMap<String,
 }
 
 /// Record a function named as a value — a first-class callable or a partial
-/// application — under its spelling and its simple name.
+/// application — under its spelling, its simple name and the FQN of the project
+/// declaration it resolves to.
 fn insert_function_ref(
+    cx: &Cx,
     name: &NameRef,
     site: &SweepSite,
     map: &mut HashMap<String, Vec<SweepSite>>,
 ) {
     insert_name_forms(&name.raw, site, map);
     push_name(map, name.simple().to_ascii_lowercase(), site);
+    // A `use function A\f as h` alias spells another name than the declaration's.
+    if let FnResolution::User(decl) = cx.resolve_function(name) {
+        insert_name_forms(&cx.fn_decl(decl).fqn, site, map);
+    }
 }
 
 fn insert_name_forms(raw: &str, site: &SweepSite, map: &mut HashMap<String, Vec<SweepSite>>) {
