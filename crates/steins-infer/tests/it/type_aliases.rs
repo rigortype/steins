@@ -453,9 +453,10 @@ fn a_bracket_inside_a_shape_key_does_not_decide_where_the_body_ends() {
 
 #[test]
 fn a_template_name_is_not_captured_by_a_same_named_alias() {
-    // The ordering claim, from the outside: aliases expand *after* both `@template`
-    // shadow stages, so by then a declared template name is no longer an identifier
-    // for the table to match. Class-level template…
+    // Upstream reads the alias here; Steins floors. The class-like's aliases
+    // expand *after* both `@template` shadow stages, so by then a declared
+    // template name is no longer an identifier for the table to match.
+    // Class-level template…
     assert_eq!(
         one_dump(&probe(" * @template T\n * @phpstan-type T array{x: int}", "T")),
         "dumped phpdoc type: no declared contract"
@@ -751,9 +752,10 @@ fn an_argument_binds_only_under_a_bound_it_provably_meets() {
 
 #[test]
 fn a_parameter_is_the_aliass_own_name() {
-    // Neither a class-level template nor a sibling alias of the same spelling
-    // captures it: the arguments are substituted first.
-    let src = "<?php\n/**\n * @template T\n * @phpstan-type T string\n\
+    // Neither a class-level template nor a class of the same spelling captures
+    // it: `TypeAlias::resolveWithMap` merges the parameters over the declaring
+    // scope's templates.
+    let src = "<?php\nclass T {}\n/**\n * @template T of string\n\
         * @phpstan-type Box<T> list<T>\n */\nclass Probe {\n\
         /** @param Box<int> $v */\n\
         public function m($v): void { \\PHPStan\\dumpPhpDocType($v); }\n}\n";
@@ -845,8 +847,9 @@ fn a_methods_alias_shadows_its_class_likes_and_may_name_it() {
 }
 
 #[test]
-fn a_functions_own_template_still_wins_a_same_named_alias() {
-    // The silent side, as at class level: the shadow runs first.
+fn a_functions_own_template_beside_a_same_named_alias_floors() {
+    // Upstream reads the alias; Steins keeps the opaque template, as at class
+    // level (section 7 pins the bounded case).
     assert_eq!(
         one_dump(&function_probe(" * @template T\n * @phpstan-type T int", "T")),
         "dumped phpdoc type: no declared contract"
@@ -877,4 +880,218 @@ fn a_comment_inside_a_wrapped_shape_is_trivia() {
         )),
         "dumped phpdoc type: array{id: int, name: string} (asserted)"
     );
+}
+
+// 7. The resolution order, cell by cell (issue #1192's review).
+//
+// Upstream's `TypeNodeResolver::resolveIdentifierTypeNode` asks, for a bare name:
+// the vocabulary, then the alias resolver (global, then the function's or the
+// method's own aliases, then the class-like's, a local alias over an import),
+// then the template map, then a class in the docblock's namespace. An alias body
+// resolves in its declaring docblock's scope with its parameters merged over
+// that scope's templates; the arguments are use-site types. Where Steins does
+// not reproduce a reading, the cell floors.
+
+/// A class-like declaring `$class_tags`, whose method declares `$method_tags`
+/// and dumps its `@param $ty`.
+fn method_probe(class_tags: &str, method_tags: &str, ty: &str) -> String {
+    format!(
+        "<?php\n/**\n{class_tags}\n */\nclass Probe {{\n\
+         /**\n{method_tags}\n * @param {ty} $v\n */\n\
+         public function m($v): void {{ \\PHPStan\\dumpPhpDocType($v); }}\n}}\n"
+    )
+}
+
+#[test]
+fn use_site_a_bounded_template_beside_an_alias_of_its_name_floors() {
+    // Upstream reads the alias; the bound is no answer Steins may give. The
+    // function's own pair, the class-like's own pair, and a method's template
+    // beside its class-like's alias.
+    assert_eq!(
+        one_dump(&function_probe(" * @template T of int\n * @phpstan-type T string", "T")),
+        "dumped phpdoc type: no declared contract"
+    );
+    assert_eq!(
+        one_dump(&probe(" * @template T of int\n * @phpstan-type T string", "T")),
+        "dumped phpdoc type: no declared contract"
+    );
+    assert_eq!(
+        one_dump(&method_probe(" * @phpstan-type T string", " * @template T of int", "T")),
+        "dumped phpdoc type: no declared contract"
+    );
+    let src = "<?php\n/** @phpstan-type T string */\nclass C {\n\
+        /**\n * @template T of int\n * @param T $v\n */\n public function m($v): void {}\n}\n";
+    assert_eq!(param_count(&format!("{src}(new C)->m('s');")), 0);
+}
+
+#[test]
+fn use_site_a_methods_alias_wins_its_class_likes_template() {
+    // The function's own aliases resolve before the class-like's template map.
+    assert_eq!(
+        one_dump(&method_probe(" * @template T of int", " * @phpstan-type T string", "T")),
+        "dumped phpdoc type: string (asserted)"
+    );
+}
+
+#[test]
+fn use_site_a_closures_docblock_declares_no_alias() {
+    // `FileTypeMapper` reads alias tags above a function, a method and a property
+    // hook only (review witness w16): a closure's `@phpstan-type` binds nothing,
+    // so `R` and `Money` keep whatever they named without it.
+    let src = "<?php\nfinal class Money {}\n\
+        /** @phpstan-type R string */\nfunction outer(): void {\n\
+        $f = /**\n * @phpstan-type R int\n * @return R\n */\n function () { return 'x'; };\n\
+        $g = /**\n * @phpstan-type Money int\n * @return Money\n */\n function () { return new Money(); };\n\
+        $f(); $g();\n}\nouter();\n";
+    assert_eq!(ids(src, steins_infer::RETURN_MISMATCH_ID), 0);
+    // The alias is still read above the function itself.
+    let src = "<?php\n/**\n * @phpstan-type R int\n * @return R\n */\nfunction f() { return 'x'; }\n";
+    assert_eq!(ids(src, steins_infer::RETURN_MISMATCH_ID), 1);
+}
+
+#[test]
+fn body_a_parameter_named_like_an_alias_in_force_floors() {
+    // Upstream reads such a parameter as the alias inside the body (review
+    // witnesses w02, w28): a class-like's sibling alias, a class-like's alias
+    // under a method's generic alias, and a function's sibling alias.
+    let class = "<?php\n/**\n * @phpstan-type Row int\n * @phpstan-type Box<Row> array{v: Row}\n */\n\
+        final class C {\n /** @param Box<string> $b */\n public function take(array $b): void {}\n}\n";
+    assert_eq!(param_count(&format!("{class}(new C)->take(['v' => 1]);")), 0);
+    assert_eq!(param_count(&format!("{class}(new C)->take(['v' => 's']);")), 0);
+    assert_eq!(
+        one_dump(&probe(" * @phpstan-type Row int\n * @phpstan-type Box<Row> array{v: Row}", "Box<string>")),
+        "dumped phpdoc type: no declared contract"
+    );
+    let method = "<?php\n/** @phpstan-type Row int */\nfinal class C {\n\
+        /**\n * @phpstan-type Box<Row> array{v: Row}\n * @param Box<string> $b\n */\n\
+        public function take(array $b): void {}\n}\n";
+    assert_eq!(param_count(&format!("{method}(new C)->take(['v' => 1]);")), 0);
+    let function = "<?php\n/**\n * @phpstan-type Id int\n * @phpstan-type Wrap<Id> list<Id>\n\
+        * @param Wrap<string> $w\n */\nfunction wrap(array $w): void {}\n";
+    assert_eq!(param_count(&format!("{function}wrap([1, 2]);")), 0);
+}
+
+#[test]
+fn body_a_parameter_named_like_a_class_is_the_parameter() {
+    assert_eq!(
+        one_dump(&format!(
+            "<?php\nclass A {{}}\n{}",
+            probe(" * @phpstan-type Box<A> list<A>", "Box<int>").trim_start_matches("<?php\n")
+        )),
+        "dumped phpdoc type: list<int> (asserted)"
+    );
+}
+
+/// The review's witness w08: one owner's generic alias, imported above a
+/// method, above a function and above a class-like, used with an argument
+/// naming the importer's own class.
+const IMPORTED_ARGUMENT: &str = "<?php\n\
+    namespace Lib {\n final class Money {}\n /** @phpstan-type Box<T> array{v: T} */\n final class Owner {}\n}\n\
+    namespace App {\n final class Money {}\n\
+    final class User {\n /**\n * @phpstan-import-type Box from \\Lib\\Owner\n * @param Box<Money> $b\n */\n\
+    public function take(array $b): void { \\PHPStan\\dumpPhpDocType($b); }\n}\n\
+    /**\n * @phpstan-import-type Box from \\Lib\\Owner\n * @param Box<Money> $b\n */\n\
+    function take(array $b): void { \\PHPStan\\dumpPhpDocType($b); }\n\
+    /** @phpstan-import-type Box from \\Lib\\Owner */\n\
+    final class User2 {\n /** @param Box<Money> $b */\n\
+    public function take(array $b): void { \\PHPStan\\dumpPhpDocType($b); }\n}\n";
+
+#[test]
+fn argument_an_imported_aliass_argument_names_the_use_sites_class() {
+    let src = format!("{IMPORTED_ARGUMENT}}}\n");
+    assert_eq!(dumps(&src), vec!["dumped phpdoc type: array{v: App\\Money} (asserted)"; 3]);
+    let calls = "function t(): void {\n (new User)->take(['v' => new Money()]);\n\
+        take(['v' => new Money()]);\n (new User2)->take(['v' => new Money()]);\n}\n}\n";
+    assert_eq!(param_count(&format!("{IMPORTED_ARGUMENT}{calls}")), 0);
+    let wrong = "function t(): void {\n (new User)->take(['v' => new \\Lib\\Money()]);\n\
+        take(['v' => new \\Lib\\Money()]);\n (new User2)->take(['v' => new \\Lib\\Money()]);\n}\n}\n";
+    assert_eq!(param_count(&format!("{IMPORTED_ARGUMENT}{wrong}")), 3);
+}
+
+#[test]
+fn argument_a_class_likes_template_stays_a_template_through_a_methods_import() {
+    // The method's own stage runs before the class-like's template shadow, so
+    // the argument must reach that stage unqualified.
+    let src = "<?php\nnamespace Lib { /** @phpstan-type Box<T> array{v: T} */ final class Owner {} }\n\
+        namespace App {\n class T {}\n /** @template T */\nfinal class User {\n\
+        /**\n * @phpstan-import-type Box from \\Lib\\Owner\n * @param Box<T> $b\n */\n\
+        public function take(array $b): void { \\PHPStan\\dumpPhpDocType($b); }\n} }\n";
+    assert_eq!(one_dump(src), "dumped phpdoc type: array{v: mixed} (asserted)");
+}
+
+#[test]
+fn argument_a_default_naming_an_earlier_parameter_takes_the_use_sites_argument() {
+    let src = "<?php\n\
+        namespace Lib { final class Money {}\n /** @phpstan-type Pair<A, B = A> array{A, B} */ final class Geo {} }\n\
+        namespace App { final class Money {}\n\
+        /** @phpstan-import-type Pair from \\Lib\\Geo */\nclass Probe {\n\
+        /** @param Pair<Money> $v */\n\
+        public function m($v): void { \\PHPStan\\dumpPhpDocType($v); }\n} }\n";
+    assert_eq!(one_dump(src), "dumped phpdoc type: array{App\\Money, App\\Money} (asserted)");
+}
+
+#[test]
+fn argument_naming_a_class_steins_does_not_know_floors_under_a_bound() {
+    let src = |arg: &str| {
+        format!(
+            "<?php\nclass Item {{}}\n{}",
+            probe(" * @phpstan-type Box<T of object> list<T>", arg).trim_start_matches("<?php\n")
+        )
+    };
+    assert_eq!(one_dump(&src("Box<Item>")), "dumped phpdoc type: list<Item> (asserted)");
+    assert_eq!(one_dump(&src("Box<Nowhere>")), "dumped phpdoc type: no declared contract");
+}
+
+#[test]
+fn expansion_a_nest_of_generic_uses_is_bounded_by_size_and_floors() {
+    // Review witness w04: each level quadruples, and the arguments nest at one
+    // depth. Unbounded, forty levels is 4^40 nodes; bounded, it finishes at once
+    // and floors whole.
+    let nest = |n: usize| format!("{}int{}", "X<".repeat(n), ">".repeat(n));
+    let body = " * @phpstan-type X<T> array{a: T, b: T, c: T, d: T}";
+    assert_eq!(one_dump(&probe(body, &nest(40))), "dumped phpdoc type: no declared contract");
+    let src = format!(
+        "<?php\n/** @phpstan-type X<T> array{{a: T, b: T, c: T, d: T}} */\nfinal class C {{\n\
+         /** @param {} $x */ public function a(array $x): void {{}}\n}}\n(new C)->a([]);\n",
+        nest(40)
+    );
+    assert_eq!(param_count(&src), 0);
+    // …a function's own alias the same…
+    assert_eq!(one_dump(&function_probe(body, &nest(40))), "dumped phpdoc type: no declared contract");
+    // …and a nest within the budget still expands.
+    assert_eq!(
+        one_dump(&probe(body, &nest(2))),
+        "dumped phpdoc type: array{a: array{a: int, b: int, c: int, d: int}, \
+         b: array{a: int, b: int, c: int, d: int}, c: array{a: int, b: int, c: int, d: int}, \
+         d: array{a: int, b: int, c: int, d: int}} (asserted)"
+    );
+    let list = " * @phpstan-type L<T> list<T>";
+    let deep = format!("{}int{}", "L<".repeat(50), ">".repeat(50));
+    assert!(one_dump(&probe(list, &deep)).starts_with("dumped phpdoc type: list<list<list<"));
+}
+
+#[test]
+fn expansion_a_recursive_generic_alias_floors_where_it_recurs_and_renders_its_name() {
+    // Review witness w05: the use inside the body floors at the depth bound
+    // while the body is still being finished, and its parameter is no
+    // character a message can print.
+    let dump = one_dump(&probe(" * @phpstan-type Tree<T> array{v: T, kids: list<Tree<T>>}", "Tree<int>"));
+    assert_eq!(
+        dump,
+        "dumped phpdoc type: array{kids: list<array{kids: list<mixed>, v: int}>, v: int} (asserted)"
+    );
+    // The finding's message spells the declared type as rewritten.
+    let src = "<?php\n/** @phpstan-type Tree<T> array{v: T, kids: list<Tree<T>>} */\nfinal class C {\n\
+        /** @param Tree<int> $x */ public function a(array $x): void {}\n}\n\
+        (new C)->a(['v' => 'x', 'kids' => []]);\n";
+    let tree = steins_syntax::SourceTree::parse(src);
+    let functions = tree.functions().to_vec();
+    let messages: Vec<String> = steins_infer::check(&tree, &functions, "t.php")
+        .into_iter()
+        .filter(|d| d.id == PARAM_MISMATCH_ID)
+        .map(|d| d.message)
+        .collect();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("list<Tree<…>>"), "{}", messages[0]);
+    assert!(!messages[0].contains('\u{1}'), "{}", messages[0]);
 }
