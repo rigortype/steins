@@ -1306,6 +1306,14 @@ impl<'a> Cx<'a> {
             let side = |ty: &PType, map: &[(String, PType)]| {
                 let mut ty = ty.clone();
                 substitute_alias_params(&mut ty, map);
+                // A parameter not yet bound (`Pair<A = B, B>`) is a template
+                // upstream leaves unresolved, never a class: opaque, as an
+                // unbounded `@template` name is.
+                let unbound: Vec<(String, PType)> = params[i..]
+                    .iter()
+                    .map(|q| (q.name.clone(), PType::new(span, PKind::Unsupported(q.name.clone()))))
+                    .collect();
+                substitute_alias_params(&mut ty, &unbound);
                 neutralize_templates(&mut ty, &owner.shadow);
                 if !owner.in_place {
                     self.qualify_class_names(&mut ty, owner.site.0, owner.site.1);

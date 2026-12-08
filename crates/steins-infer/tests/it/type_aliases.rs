@@ -724,6 +724,11 @@ fn a_missing_argument_takes_its_default_and_a_bare_generic_alias_needs_all_of_th
         one_dump(&probe(" * @phpstan-type Box<T = string> list<T>", "Box")),
         "dumped phpdoc type: list<string> (asserted)"
     );
+    // A default naming a parameter not yet bound is no class named after it.
+    assert_eq!(
+        one_dump(&probe(" * @phpstan-type Pair<A = B, B = int> array{A, B}", "Pair")),
+        "dumped phpdoc type: array{mixed, int} (asserted)"
+    );
     // Upstream's `ErrorType` — fewer arguments than the required parameters, or
     // more than there are — floors, never a class.
     for used in ["Pair", "Pair<int, int, int>"] {
