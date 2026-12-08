@@ -680,6 +680,7 @@ fn lower_function(
         span: to_span(f.name.span()),
         body_span: to_span(f.body.span()),
         effect_envelope: attrs_effect_envelope(&f.attribute_lists, aliases),
+        no_discard: attrs_name(&f.attribute_lists, rc, "NoDiscard"),
         sites,
         docblock: docs.preceding(to_span(f.span()).start),
         docblock_span: docs.preceding_span(to_span(f.span()).start),
@@ -1503,6 +1504,7 @@ fn lower_method(m: &Method<'_>, aliases: &SteinsAttrAliases, docs: &DocIndex, rc
             MethodBody::Abstract(_) => None,
         },
         effect_envelope: attrs_effect_envelope(&m.attribute_lists, aliases),
+        no_discard: attrs_name(&m.attribute_lists, rc, "NoDiscard"),
         sites,
         visibility,
         is_static: m.modifiers.iter().any(Modifier::is_static),
@@ -1691,6 +1693,25 @@ fn attrs_effect_envelope(
         return Some(EffectEnvelope { labels: Vec::new(), span });
     }
     effect.map(|(labels, span)| EffectEnvelope { labels, span })
+}
+
+/// Whether an attribute list carries the engine attribute `global` (`NoDiscard`,
+/// issue #1185): an attribute whose name resolves as a class name does — through the
+/// enclosing namespace and its `use` imports — to that global class. A namespaced
+/// `#[NoDiscard]` with no import names `Ns\NoDiscard` and is not it (PHP 8.6 runs
+/// such a call clean).
+fn attrs_name(
+    attribute_lists: &mago_syntax::cst::Sequence<'_, mago_syntax::cst::AttributeList<'_>>,
+    rc: &RefResolver,
+    global: &str,
+) -> bool {
+    attribute_lists.iter().any(|list| {
+        list.attributes.iter().any(|attr| {
+            rc.class_display_fqn(&name_ref(&attr.name))
+                .trim_start_matches('\\')
+                .eq_ignore_ascii_case(global)
+        })
+    })
 }
 
 /// The effect labels declared by a recognized `#[\Steins\Effect(...)]` attribute, or
