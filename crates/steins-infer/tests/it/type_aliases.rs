@@ -1095,3 +1095,35 @@ fn expansion_a_recursive_generic_alias_floors_where_it_recurs_and_renders_its_na
     assert!(messages[0].contains("list<Tree<…>>"), "{}", messages[0]);
     assert!(!messages[0].contains('\u{1}'), "{}", messages[0]);
 }
+
+/// `D<A, P1 = array{A, A}, …, Pn = array{Pn-1, Pn-1}>`: each default names the
+/// one before it twice, so the last one is 2^n nodes; or the same chain as
+/// bounds, with every argument given.
+fn chain(n: usize, sep: &str) -> String {
+    let mut params = vec!["A".to_owned()];
+    for i in 1..=n {
+        let prev = if i == 1 { "A".to_owned() } else { format!("P{}", i - 1) };
+        params.push(format!("P{i} {sep} array{{{prev}, {prev}}}"));
+    }
+    format!(" * @phpstan-type D<{}> array{{v: A}}", params.join(", "))
+}
+
+#[test]
+fn expansion_a_chain_of_defaults_or_bounds_is_charged_and_floors() {
+    // Review witness r1: the defaults are built while binding, before the body
+    // is filled, so the budget has to see them there. Unbounded, 40 parameters
+    // is 2^40 nodes; bounded, it finishes at once and floors whole.
+    assert_eq!(one_dump(&probe(&chain(40, "="), "D<int>")), "dumped phpdoc type: no declared contract");
+    let src = format!(
+        "<?php\n/**\n{}\n */\nfinal class C {{\n /** @param D<int> $x */ public function a(array $x): void {{}}\n}}\n\
+         (new C)->a(['v' => 's']);\n",
+        chain(40, "=")
+    );
+    assert_eq!(param_count(&src), 0);
+    // The same chain as bounds, every argument `mixed`: each bound is built to
+    // check its argument against.
+    let args = format!("D<int{}>", ", mixed".repeat(40));
+    assert_eq!(one_dump(&probe(&chain(40, "of"), &args)), "dumped phpdoc type: no declared contract");
+    // A short chain still binds.
+    assert_eq!(one_dump(&probe(&chain(2, "="), "D<int>")), "dumped phpdoc type: array{v: int} (asserted)");
+}

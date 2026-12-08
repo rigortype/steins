@@ -602,16 +602,114 @@ fn local_alias_body(text: &str, templates: Option<&str>) -> Option<AliasBody> {
 /// cycle.
 const ALIAS_DEPTH: u32 = 2;
 
-/// How many type nodes the alias rewrite may splice into one phpdoc type before
+/// How many type nodes the alias rewrite may build for one phpdoc type before
 /// every further use floors (issue #1192). Depth alone does not bound the
 /// result: a generic alias's argument is written at the use site, so
-/// `X<X<X<…>>>` nests at one depth and grows by the body's fan-out per level.
-/// Far above any shape written by hand; a use that would pass it floors whole.
+/// `X<X<X<…>>>` nests at one depth and grows by the body's fan-out per level,
+/// and a parameter's default may name the one before it twice, so
+/// `D<A, P1 = array{A, A}, P2 = array{P1, P1}, …>` doubles per parameter. Far
+/// above any shape written by hand; a use that would pass it floors whole.
 const ALIAS_BUDGET: usize = 4096;
+
+/// The node count of a phpdoc type — what cloning it builds.
+fn type_size(ty: &PType) -> usize {
+    let mut n: usize = 1;
+    for_each_child_type(ty, &mut |child| n = n.saturating_add(type_size(child)));
+    n
+}
+
+/// One alias rewrite's allowance of built nodes ([`ALIAS_BUDGET`]), and the
+/// **only** way alias text is copied or spliced: every node the rewrite builds
+/// is charged here *before* it is built, and a charge that does not fit spends
+/// the rest of the allowance, so every later use in the same type floors too.
+///
+/// The ways in, and what each charges:
+///
+/// - [`Self::copy`]: a declaration's text — a body, a parameter's bound or
+///   default — taken out of the table to be finished at its declaring site,
+///   and a use's arguments taken out of the use; its size.
+/// - [`Self::regrow`]: what finishing a copy at its declaring site added — a
+///   template replaced by its bound, a `template-type` node by the argument it
+///   names; the growth. Re-spelling class names and planting holes add none.
+/// - [`Self::fill`]: the values spliced into a finished text's
+///   [`alias_hole`]s — the arguments into a body, the earlier parameters'
+///   values into a default or a bound; each value's size per hole it fills.
+/// - A nested alias inside a body is one more use: [`Cx::expand_alias`] again,
+///   charged the same three ways.
+///
+/// An import's owner table is read once per rewrite ([`Self::imported`]), so a
+/// body naming an import many times parses the owner's docblock once.
+pub(crate) struct AliasWalk {
+    spent: std::cell::Cell<usize>,
+    imports: std::cell::RefCell<HashMap<String, std::rc::Rc<AliasTable>>>,
+}
+
+impl AliasWalk {
+    fn new() -> Self {
+        Self { spent: std::cell::Cell::new(0), imports: std::cell::RefCell::default() }
+    }
+
+    /// Whether the allowance is gone.
+    fn exhausted(&self) -> bool {
+        self.spent.get() >= ALIAS_BUDGET
+    }
+
+    /// Spend `n` nodes, or spend everything and answer `None` when they do not
+    /// fit.
+    fn charge(&self, n: usize) -> Option<()> {
+        let spent = self.spent.get().saturating_add(n);
+        if spent > ALIAS_BUDGET {
+            self.spent.set(ALIAS_BUDGET);
+            return None;
+        }
+        self.spent.set(spent);
+        Some(())
+    }
+
+    /// A copy of `ty`, charged by its size.
+    fn copy(&self, ty: &PType) -> Option<PType> {
+        self.charge(type_size(ty))?;
+        Some(ty.clone())
+    }
+
+    /// Charge what a copy grew by since it measured `before` nodes.
+    fn regrow(&self, ty: &PType, before: usize) -> Option<()> {
+        self.charge(type_size(ty).saturating_sub(before))
+    }
+
+    /// Fill `ty`'s [`alias_hole`]s with `values`, charged by every value's size
+    /// times the holes it fills — computed before anything is built.
+    fn fill(&self, ty: &mut PType, values: &[PType]) -> Option<()> {
+        fn cost(ty: &PType, sizes: &[usize], total: &mut usize) {
+            match alias_hole_index(ty).and_then(|i| sizes.get(i)) {
+                Some(n) => *total = total.saturating_add(*n),
+                None => for_each_child_type(ty, &mut |child| cost(child, sizes, total)),
+            }
+        }
+        let sizes: Vec<usize> = values.iter().map(type_size).collect();
+        let mut total = 0;
+        cost(ty, &sizes, &mut total);
+        self.charge(total)?;
+        fill_alias_holes(ty, values);
+        Some(())
+    }
+
+    /// The table `owner` declares, read once per rewrite.
+    fn imported(&self, cx: &Cx, owner_fqn: &str) -> Option<std::rc::Rc<AliasTable>> {
+        let key = owner_fqn.trim_start_matches('\\').to_ascii_lowercase();
+        if let Some(t) = self.imports.borrow().get(&key) {
+            return Some(t.clone());
+        }
+        let (ofile, od) = cx.find_class(owner_fqn)?;
+        let table = std::rc::Rc::new(type_aliases_of(od.docblock.as_deref(), ofile, od.span.start));
+        self.imports.borrow_mut().insert(key, table.clone());
+        Some(table)
+    }
+}
 
 /// The node a generic alias's parameter `i` is held as while the body is
 /// finished at its declaring site, before the use site's arguments fill it
-/// ([`fill_alias_holes`]). An opaque node, so no stage of that finishing — the
+/// ([`AliasWalk::fill`]). An opaque node, so no stage of that finishing — the
 /// declaring site's templates, aliases or class names — can capture the name.
 fn alias_hole(i: usize, span: steins_phpdoc::ast::Span) -> PType {
     PType::new(span, PKind::Unsupported(format!("\u{1}{i}")))
@@ -626,7 +724,8 @@ fn alias_hole_index(ty: &PType) -> Option<usize> {
 }
 
 /// Replace every [`alias_hole`] by the value its parameter stands for. What is
-/// filled in is not walked again: it was finished where it was written.
+/// filled in is not walked again: it was finished where it was written. Only
+/// [`AliasWalk::fill`] calls this, after charging for it.
 fn fill_alias_holes(ty: &mut PType, values: &[PType]) {
     if let Some(i) = alias_hole_index(ty) {
         if let Some(v) = values.get(i) {
@@ -635,29 +734,6 @@ fn fill_alias_holes(ty: &mut PType, values: &[PType]) {
         return;
     }
     for_each_child_type_mut(ty, &mut |child| fill_alias_holes(child, values));
-}
-
-/// The node count `ty` will have once [`fill_alias_holes`] has filled its
-/// [`alias_hole`]s with `values` — computed without building it.
-fn alias_fill_cost(ty: &PType, values: &[PType]) -> usize {
-    fn size(ty: &PType) -> usize {
-        let mut n = 1;
-        for_each_child_type(ty, &mut |child| n += size(child));
-        n
-    }
-    fn walk(ty: &PType, sizes: &[usize], total: &mut usize) {
-        match alias_hole_index(ty).and_then(|i| sizes.get(i)) {
-            Some(n) => *total = total.saturating_add(*n),
-            None => {
-                *total = total.saturating_add(1);
-                for_each_child_type(ty, &mut |child| walk(child, sizes, total));
-            }
-        }
-    }
-    let sizes: Vec<usize> = values.iter().map(size).collect();
-    let mut total = 0;
-    walk(ty, &sizes, &mut total);
-    total
 }
 
 /// A `@template` bound Steins is willing to substitute for the template: one whose
@@ -1291,8 +1367,7 @@ impl<'a> Cx<'a> {
     /// the oracle admits. It is not a silence and so it is not registrable: the
     /// order changed instead.
     pub(crate) fn resolve_aliases(&self, ty: &mut PType, table: &AliasTable) {
-        let budget = std::cell::Cell::new(0);
-        self.resolve_aliases_at(ty, table, 0, &budget);
+        self.resolve_aliases_at(ty, table, 0, &AliasWalk::new());
     }
 
     fn resolve_aliases_at(
@@ -1300,7 +1375,7 @@ impl<'a> Cx<'a> {
         ty: &mut PType,
         table: &AliasTable,
         depth: u32,
-        budget: &std::cell::Cell<usize>,
+        walk: &AliasWalk,
     ) {
         match &mut ty.kind {
             PKind::Identifier(name) => {
@@ -1317,7 +1392,7 @@ impl<'a> Cx<'a> {
                 let Some(body) = table.entries.get(name.as_str()) else { return };
                 // A bare generic alias is the alias with no arguments: each
                 // parameter takes its default, or floors without one.
-                match self.expand_alias(body, table, depth, &[], budget) {
+                match self.expand_alias(body, table, depth, Vec::new(), walk) {
                     Some(expanded) => ty.kind = expanded.kind,
                     None => ty.kind = PKind::Unsupported(std::mem::take(name)),
                 }
@@ -1338,11 +1413,11 @@ impl<'a> Cx<'a> {
                 // land, because the body they land in was finished at its own site
                 // first and is not walked again.
                 for a in args.iter_mut() {
-                    self.resolve_aliases_at(&mut a.ty, table, depth, budget);
+                    self.resolve_aliases_at(&mut a.ty, table, depth, walk);
                 }
-                let given: Vec<PType> = args.iter().map(|a| a.ty.clone()).collect();
+                let given: Option<Vec<PType>> = args.iter().map(|a| walk.copy(&a.ty)).collect();
                 let body = &table.entries[base.as_str()];
-                match self.expand_alias(body, table, depth, &given, budget) {
+                match given.and_then(|given| self.expand_alias(body, table, depth, given, walk)) {
                     Some(expanded) => ty.kind = expanded.kind,
                     None => {
                         // Over budget, the written spelling is not kept: it is the
@@ -1350,7 +1425,7 @@ impl<'a> Cx<'a> {
                         // again. Nor is one holding an [`alias_hole`] (a floored use
                         // inside a body being finished), which renders as nothing.
                         let short = format!("{base}<…>");
-                        let raw = if budget.get() >= ALIAS_BUDGET { short.clone() } else { ty.to_string() };
+                        let raw = if walk.exhausted() { short.clone() } else { ty.to_string() };
                         ty.kind = PKind::Unsupported(if raw.contains('\u{1}') { short } else { raw });
                     }
                 }
@@ -1358,7 +1433,7 @@ impl<'a> Cx<'a> {
             }
             _ => {}
         }
-        for_each_child_type_mut(ty, &mut |child| self.resolve_aliases_at(child, table, depth, budget));
+        for_each_child_type_mut(ty, &mut |child| self.resolve_aliases_at(child, table, depth, walk));
     }
 
     /// The type one [`AliasBody`] expands to, ready to be spliced in at a use site,
@@ -1390,10 +1465,10 @@ impl<'a> Cx<'a> {
         body: &AliasBody,
         table: &AliasTable,
         depth: u32,
-        args: &[PType],
-        budget: &std::cell::Cell<usize>,
+        args: Vec<PType>,
+        walk: &AliasWalk,
     ) -> Option<PType> {
-        if depth >= ALIAS_DEPTH || budget.get() >= ALIAS_BUDGET {
+        if depth >= ALIAS_DEPTH || walk.exhausted() {
             return None;
         }
         // The table the body is *written against* — the owner's for an import, this
@@ -1404,9 +1479,8 @@ impl<'a> Cx<'a> {
             AliasBody::Local { .. } => (table, body),
             AliasBody::Imported { owner, name } => {
                 let owner_fqn = self.resolve_pclass(table.site.0, table.site.1, owner);
-                let (ofile, od) = self.find_class(&owner_fqn)?;
-                imported = type_aliases_of(od.docblock.as_deref(), ofile, od.span.start);
-                (&imported, imported.entries.get(name)?)
+                imported = walk.imported(self, &owner_fqn)?;
+                (&*imported, imported.entries.get(name)?)
             }
         };
         // One hop across the class boundary, not a chain of imports: re-importing
@@ -1423,15 +1497,9 @@ impl<'a> Cx<'a> {
         }
         let holes: Vec<(String, PType)> =
             params.iter().enumerate().map(|(i, p)| (p.name.clone(), alias_hole(i, ty.span))).collect();
-        let values = self.bind_alias_params(params, args, (owner_table, table), ty.span, depth, budget)?;
-        let mut ty = self.finish_alias_text(ty, &holes, owner_table, depth, budget);
-        let cost = alias_fill_cost(&ty, &values);
-        if budget.get().saturating_add(cost) > ALIAS_BUDGET {
-            budget.set(ALIAS_BUDGET); // sticky: every later use in this type floors.
-            return None;
-        }
-        budget.set(budget.get() + cost);
-        fill_alias_holes(&mut ty, &values);
+        let values = self.bind_alias_params(params, args, (owner_table, table), ty.span, depth, walk)?;
+        let mut ty = self.finish_alias_text(ty, &holes, owner_table, depth, walk)?;
+        walk.fill(&mut ty, &values)?;
         Some(ty)
     }
 
@@ -1445,18 +1513,20 @@ impl<'a> Cx<'a> {
         subst: &[(String, PType)],
         owner: &AliasTable,
         depth: u32,
-        budget: &std::cell::Cell<usize>,
-    ) -> PType {
-        let mut ty = text.clone();
+        walk: &AliasWalk,
+    ) -> Option<PType> {
+        let mut ty = walk.copy(text)?;
+        let before = type_size(&ty);
         substitute_alias_params(&mut ty, subst);
         let (dfile, doff) = owner.site;
         neutralize_templates(&mut ty, &owner.shadow);
         self.resolve_template_types(&mut ty, dfile, doff);
-        self.resolve_aliases_at(&mut ty, owner, depth + 1, budget);
+        walk.regrow(&ty, before)?;
+        self.resolve_aliases_at(&mut ty, owner, depth + 1, walk);
         if !owner.in_place {
             self.qualify_class_names(&mut ty, dfile, doff);
         }
-        ty
+        Some(ty)
     }
 
     /// What each parameter of a generic alias stands for at one use, or `None`
@@ -1481,11 +1551,11 @@ impl<'a> Cx<'a> {
     fn bind_alias_params(
         &self,
         params: &[AliasParam],
-        args: &[PType],
+        args: Vec<PType>,
         (owner, table): (&AliasTable, &AliasTable),
         span: steins_phpdoc::ast::Span,
         depth: u32,
-        budget: &std::cell::Cell<usize>,
+        walk: &AliasWalk,
     ) -> Option<Vec<PType>> {
         let required = params.iter().filter(|p| p.default.is_none()).count();
         if args.len() < required || args.len() > params.len() {
@@ -1493,6 +1563,7 @@ impl<'a> Cx<'a> {
         }
         let (ufile, uoff) = table.site;
         let mut values: Vec<PType> = Vec::with_capacity(params.len());
+        let mut args = args.into_iter();
         for (i, p) in params.iter().enumerate() {
             // The parameters before this one are holes the values fill; the ones
             // from here on are templates upstream leaves unresolved, never a
@@ -1510,15 +1581,17 @@ impl<'a> Cx<'a> {
                         (q.name.clone(), node)
                     })
                     .collect();
-                let mut ty = self.finish_alias_text(text, &subst, owner, depth, budget);
-                fill_alias_holes(&mut ty, values);
-                ty
+                let mut ty = self.finish_alias_text(text, &subst, owner, depth, walk)?;
+                walk.fill(&mut ty, values)?;
+                Some(ty)
             };
-            let value = match (args.get(i), &p.bound) {
-                (Some(arg), None) => arg.clone(),
+            // A given argument is moved in: it was charged where it was copied
+            // out of the use.
+            let value = match (args.next(), &p.bound) {
+                (Some(arg), None) => arg,
                 (Some(arg), Some(bound)) => {
-                    let mut bound = side(bound, &values);
-                    let mut checked = arg.clone();
+                    let mut bound = side(bound, &values)?;
+                    let mut checked = walk.copy(&arg)?;
                     self.qualify_class_names(&mut bound, ufile, uoff);
                     self.qualify_class_names(&mut checked, ufile, uoff);
                     if self.names_an_unknown_class(&checked)
@@ -1527,10 +1600,10 @@ impl<'a> Cx<'a> {
                     {
                         return None;
                     }
-                    arg.clone()
+                    arg
                 }
                 (None, _) => match p.default.as_ref().or(p.bound.as_ref()) {
-                    Some(fallback) => side(fallback, &values),
+                    Some(fallback) => side(fallback, &values)?,
                     None => PType::new(span, PKind::Identifier("mixed".to_owned())),
                 },
             };
