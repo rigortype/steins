@@ -2257,6 +2257,46 @@ mod tests {
         assert!(is_unclosed("array{a: 'x"));
     }
 
+    /// A `//` comment runs to the end of its line and votes on nothing (issue
+    /// #1192): neither its apostrophe nor its brackets open anything.
+    #[test]
+    fn a_line_comment_does_not_vote_on_whether_a_bracket_is_open() {
+        assert!(is_unclosed("array{\nid: int, // the user's key"));
+        assert!(!is_unclosed("array{\nid: int, // see {this}\n}"));
+        assert!(!is_unclosed("array{id: int} // }"));
+        assert_eq!(
+            aliases("/**\n * @phpstan-type U array{\n *   id: int, // the user's key\n * }\n */"),
+            [("U".into(), local("array{\nid: int, // the user's key\n}"))]
+        );
+    }
+
+    /// A generic alias's own `<…>` list is split off the body (issue #1192), with
+    /// Psalm's `=` read after it, as `parseTypeAliasTagValue` reads them.
+    #[test]
+    fn a_generic_aliass_parameter_list_is_split_off_its_body() {
+        let one = |doc: &str| {
+            let d = scan_type_aliases(doc).pop().expect("one declaration");
+            (d.templates, d.body)
+        };
+        assert_eq!(
+            one("/** @phpstan-type Pair<A, B> array{A, B} */"),
+            (Some("<A, B>".into()), local("array{A, B}"))
+        );
+        assert_eq!(
+            one("/** @psalm-type Box<T of array<int, string> = list<int>> = list<T> */"),
+            (Some("<T of array<int, string> = list<int>>".into()), local("list<T>"))
+        );
+        assert_eq!(
+            one("/**\n * @phpstan-type Pair<\n *   A,\n *   B,\n * > array{A, B}\n */"),
+            (Some("<\nA,\nB,\n>".into()), local("array{A, B}"))
+        );
+        // A list that never closes keeps the whole tail and leaves no body, so
+        // the consumer floors rather than reading half a list as a type.
+        assert_eq!(one("/** @phpstan-type Pair<A, B array{A, B} */").1, local(""));
+        // A plain alias has none.
+        assert_eq!(one("/** @phpstan-type Row = int */"), (None, local("int")));
+    }
+
     #[test]
     fn alias_scan_reads_the_tail_the_magic_scanner_reads() {
         // One tag vocabulary, one notion of "the tail" — the closing `*/` on the
