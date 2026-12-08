@@ -30,6 +30,7 @@ use crate::progress::Progress;
 use crate::project::{Diagnostic, FileUnit, Index, LazyTree};
 use crate::purity::PurityOracle;
 use crate::compile_fatal_returns::check_compile_fatal_returns;
+use crate::property_defaults::check_property_defaults;
 use crate::return_missing::check_return_missing;
 use crate::undefined_var::{check_phpdoc_maybe_undefined, check_undefined_variables};
 use crate::unknown_vocabulary::{VocabularyAllowlist, unknown_vocabulary};
@@ -374,6 +375,10 @@ fn file_passes(
     // form, so no env, no folder and no dead-region filter: the compiler judges
     // dead code too. ----------------------------------------------------------
     check_compile_fatal_returns(cx, out);
+
+    // --- a property default the compiler refuses (issue #1154): a declaration
+    // judged alone, so no env, no folder and no dead-region filter either. -----
+    check_property_defaults(cx, out);
 
     // --- `variable.undefined` (ADR-0078 / issue #194): every read of a name
     // its scope never binds. A per-scope textual/structural pass over the

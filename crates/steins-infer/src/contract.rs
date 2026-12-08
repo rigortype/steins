@@ -2230,6 +2230,13 @@ fn cval_as_val(v: &CVal) -> Option<Val> {
 fn unrepresentable_verdict(cty: &steins_contract::ContractTy, v: &CVal) -> Tri {
     use steins_contract::ContractTy as C;
     use steins_contract::MixedCut;
+    // An intersection holds what every member holds, so each member answers for
+    // itself and the conjunction decides (issue #1191: `callable-array`'s pair
+    // shape beside its callable half). Read whole, it fell to the catch-all `No`
+    // below and convicted `[new Greeter(), 'greet']`.
+    if let C::Inter(members) = cty {
+        return members.iter().fold(Tri::Yes, |acc, m| acc.and(unrepresentable_verdict(m, v)));
+    }
     match v {
         CVal::Object(class, _) => match cty {
             C::Mixed | C::ObjectAny => Tri::Yes,
@@ -2413,10 +2420,9 @@ fn string_lit_value(lit: &StringLit) -> &str {
 /// with no *literal* initializer, a non-array constant, version-dependent runtime
 /// keys, or a non-scalar-literal element.
 ///
-/// Deliberately **not** covered: a backed **enum** operand (`value-of<Suit>`). Its
-/// backing values are recorded but never read — the const resolver returns an
-/// enum case as an *object* by design (ADR-0043 §2), so projecting backing
-/// scalars would be new semantics, a named ceiling.
+/// Not this resolver's: a backed **enum** operand (`value-of<Suit>`). The const
+/// resolver returns an enum case as an *object* by design (ADR-0043 §2), so the
+/// backing scalars are read off the declaration instead, by [`enum_value_of`].
 fn const_operand_shape(cx: &Cx, cfile: usize, coff: u32, ty: &PType) -> Option<ContractTy> {
     let PKind::Const(ConstExpr::Fetch { class, name }) = &ty.kind else { return None };
     let fqn = cx.resolve_pclass(cfile, coff, class);
@@ -2427,6 +2433,38 @@ fn const_operand_shape(cx: &Cx, cfile: usize, coff: u32, ty: &PType) -> Option<C
         fields.push((k, literal_contract(&v)?));
     }
     Some(sealed_shape(fields))
+}
+
+/// `value-of<E>` for an **enum** operand `E` (issue #1191): the union of its
+/// cases' backing values, as PHPStan's `ValueOfType::getResult` reads an enum —
+/// `'h'|'s'` for `enum Suit: string { case Hearts = 'h'; case Spades = 's'; }`.
+/// The type holds the scalars, never the case objects.
+///
+/// A **pure** enum backs no value, so the union is empty: `never`, as upstream
+/// (`count($valueTypes) === 0` → `NeverType`), which accepts nothing.
+///
+/// `None` — silence, the caller's floor — unless every step is read off a
+/// declaration: an operand that names no class (a template name has already
+/// become an opaque node), a class Steins cannot find, a class that is not an
+/// enum, and a case whose backing value is not a representable literal.
+fn enum_value_of(cx: &Cx, cfile: usize, coff: u32, ty: &PType) -> Option<ContractTy> {
+    let PKind::Identifier(name) = &ty.kind else { return None };
+    let (_, cd) = cx.find_class(&cx.resolve_pclass(cfile, coff, name))?;
+    if !cd.is_enum {
+        return None;
+    }
+    if cd.enum_backing.is_none() {
+        return Some(ContractTy::Never);
+    }
+    let mut arms = Vec::with_capacity(cd.enum_cases.len());
+    for case in &cd.enum_cases {
+        arms.push(literal_contract(case.value.as_ref()?)?);
+    }
+    Some(match arms.len() {
+        0 => ContractTy::Never,
+        1 => arms.pop().expect("one arm"),
+        _ => ContractTy::Union(arms),
+    })
 }
 
 /// The sealed [`ContractTy::Shape`] of an array whose every entry is known — the
@@ -2681,6 +2719,14 @@ fn accepts_generic(
         // read lowers to `Opaque`, `Maybe` for every value.
         "key-of" | "value-of" if args.len() == 1 => {
             let Some(val) = cval_as_val(v) else { return Tri::Maybe };
+            // An enum operand is the third resolver, `value-of` only: upstream's
+            // `key-of<Suit>` asks an enum object for its iterable keys, an
+            // `ErrorType` that accepts everything, which `Opaque` already is.
+            if base_lc == "value-of"
+                && let Some(ty) = enum_value_of(cx, cfile, coff, &args[0].ty)
+            {
+                return steins_contract::admits_val(&ty, &val);
+            }
             // Two resolvers, one projection rule (ADR-0030): `lower_generic`
             // resolves context-free operands (inline shape, `array<K, V>`,
             // `list<T>`); the const-fetch resolver below supplies the one operand

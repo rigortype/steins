@@ -808,6 +808,19 @@ pub fn lower_identifier(name: &str) -> ContractTy {
         | "static-pure-closure" => {
             ContractTy::CallableTy { sig: None, obl: callable_obl(&norm).unwrap_or_default() }
         }
+        // PHPStan's `array&callable` (`TypeNodeResolver`, issue #1191): an array
+        // PHP can call, which is only ever the pair `[$objectOrClass, 'method']`
+        // — exactly two entries, keyed `0` and `1` in any order, the first an
+        // object or a class name and the second a method name
+        // (`zend_is_callable_check_func`'s reading). The shape half decides what
+        // the value domain can prove (`[1, 2]` is no pair); whether the class has
+        // the method is the callable half's `Maybe`. Not `non-empty-list` as
+        // PHPStan describes it: `[1 => 'm', 0 => 'C']` is callable at runtime
+        // and no list, and the wider shape costs only that finding.
+        "callable-array" => ContractTy::Inter(vec![
+            lower_str("array{0: object|string, 1: string}").unwrap_or(ContractTy::Opaque),
+            ContractTy::CallableTy { sig: None, obl: CallableObl::default() },
+        ]),
         "object" => ContractTy::ObjectAny,
         "self" | "static" | "parent" => ContractTy::Opaque,
         // A derived operator spelled bare (`@param key-of`, `@param
@@ -2249,7 +2262,6 @@ mod known_unenforced_tests {
     }
 }
 
-/// `int-mask<…>` / `int-mask-of<…>` — PHPStan's `expandIntMaskToType`.
 #[cfg(test)]
 mod int_literal_tests {
     use super::int_literal_value as v;
@@ -2281,6 +2293,44 @@ mod int_literal_tests {
     }
 }
 
+#[cfg(test)]
+mod callable_array_tests {
+    use super::*;
+    use steins_domain::{Certainty, Val};
+
+    fn pair(a: Val, b: Val) -> Val {
+        Val::Array(vec![(DKey::Int(0), a), (DKey::Int(1), b)])
+    }
+
+    /// `callable-array` (issue #1191) is PHPStan's `array&callable`: only a
+    /// `[$objectOrClass, 'method']` pair can be one. What the value domain can
+    /// prove is the pair's shape; whether the method exists stays `Maybe`.
+    #[test]
+    fn only_a_pair_shaped_array_may_be_a_callable_array() {
+        let ty = lower_identifier("callable-array");
+        let s = |x: &str| Val::Str(PhpStr::from(x));
+        assert_eq!(admits_val(&ty, &pair(s("Foo"), s("bar"))), Certainty::Maybe);
+        // Keyed `0`/`1` in either order: PHP looks the two indices up.
+        let swapped = Val::Array(vec![(DKey::Int(1), s("bar")), (DKey::Int(0), s("Foo"))]);
+        assert_eq!(admits_val(&ty, &swapped), Certainty::Maybe);
+        for no in [
+            pair(Val::Int(1), Val::Int(2)),
+            pair(s("Foo"), Val::Int(2)),
+            Val::Array(vec![(DKey::Int(0), s("Foo"))]),
+            Val::Array(vec![
+                (DKey::Int(0), s("Foo")),
+                (DKey::Int(1), s("bar")),
+                (DKey::Int(2), s("baz")),
+            ]),
+            s("strlen"),
+            Val::Int(1),
+        ] {
+            assert_eq!(admits_val(&ty, &no), Certainty::No, "{no:?}");
+        }
+    }
+}
+
+/// `int-mask<…>` / `int-mask-of<…>` — PHPStan's `expandIntMaskToType`.
 #[cfg(test)]
 mod int_mask_tests {
     use super::*;
@@ -3518,6 +3568,7 @@ mod unknown_vocabulary_tests {
             "never-return",
             "no-return",
             "callable-object",
+            "callable-array",
             "pure-callable",
             "pure-closure",
             "static-closure",
