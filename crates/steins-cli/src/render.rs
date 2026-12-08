@@ -35,6 +35,7 @@ use std::collections::HashMap;
 use steins_infer::{Diagnostic, Layer};
 
 use crate::check::FixRun;
+use crate::policy::Reach;
 use crate::{profile, sarif};
 
 /// Which spelling of the displayed surface `check` emits.
@@ -71,6 +72,9 @@ impl CheckFormat {
 /// fourth suppression channel beside the three ADR-0023 already fixes).
 pub struct Accounting<'a> {
     pub vendor_suppressed: usize,
+    /// One row per applied `[[policy]]` entry with its reach, zero included
+    /// (ADR-0023): counts per entry, never the findings removed.
+    pub(crate) policy: &'a [Reach],
     pub suppressed: usize,
     pub baselined: usize,
     pub stale: usize,
@@ -238,14 +242,18 @@ fn plain_tail(out: &mut String, report: &CheckReport<'_>) {
             ));
         }
     }
-    // Suppression accounting (ADR-0022/0023/0015): each line prints only when
-    // nonzero; vendor (ADR-0015) prints first.
+    // Suppression accounting (ADR-0022/0023/0015), in pipeline order: each
+    // count prints only when nonzero, except a `[[policy]]` entry's reach,
+    // which prints for every entry — zero is the dead one (ADR-0023).
     let a = &report.accounting;
     if a.vendor_suppressed > 0 {
         out.push_str(&format!(
             "{} findings in vendor suppressed (--vendor-diagnostics to show)\n",
             a.vendor_suppressed
         ));
+    }
+    for (index, reach) in a.policy.iter().enumerate() {
+        out.push_str(&format!("{}\n", reach.line(index)));
     }
     if a.suppressed > 0 {
         out.push_str(&format!("{} diagnostics suppressed by inline ignores\n", a.suppressed));
@@ -318,6 +326,10 @@ fn json(report: &CheckReport<'_>) -> String {
         "suppressed": report.accounting.suppressed,
         "baselined": report.accounting.baselined,
     });
+    // Present only when the config declares a policy (ADR-0023).
+    if !report.accounting.policy.is_empty() {
+        doc["policy"] = serde_json::json!(report.accounting.policy);
+    }
     // `--fix` report, present only when the flag was passed (a plain run's
     // document is byte-identical to before).
     if let Some(run) = report.fix_run {

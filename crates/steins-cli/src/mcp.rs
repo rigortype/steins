@@ -754,14 +754,15 @@ fn tool_check(_session: &Session, args: &Value) -> Result<Reply, ToolError> {
         no_php,
         no_cache: false,
         vendor_diagnostics,
-        runtime_warnings_on_stderr: false,
+        warnings_on_stderr: false,
         progress: steins_infer::Progress::off(),
     })
     .map_err(|e| match e {
         SetupError::Config(e) => ToolError::new("config-error", e),
         SetupError::Profile(e) => ToolError::new("unknown-profile", e.to_string()),
     })?;
-    let CheckOutcome { surface, runtime_warnings, inline, vendor_suppressed, .. } = checked;
+    let CheckOutcome { surface, config_warnings, suppression, .. } = checked;
+    let crate::check::Suppression { inline, vendor_suppressed, policy } = suppression;
 
     let mut displayed = inline.kept;
     displayed.extend(inline.meta);
@@ -769,14 +770,19 @@ fn tool_check(_session: &Session, args: &Value) -> Result<Reply, ToolError> {
     let findings: Vec<Value> =
         displayed.iter().map(|d| crate::render::finding_json(d, &surface)).collect();
 
-    Ok(Reply::plain(json!({
+    let mut reply = json!({
         "findings": findings,
         "profile": surface.name,
         "vendor_suppressed": vendor_suppressed,
         "suppressed": inline.suppressed,
         "sound_subset": no_php,
-        "notices": runtime_warnings,
-    })))
+        "notices": config_warnings,
+    });
+    // As in `check --format json`: present only when a policy is declared.
+    if !policy.is_empty() {
+        reply["policy"] = json!(policy);
+    }
+    Ok(Reply::plain(reply))
 }
 
 /// A post-check diagnostic, spelled as `transform --format json` spells one.

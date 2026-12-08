@@ -23,6 +23,7 @@ mod effect_baseline;
 mod effect_diff;
 mod generation;
 mod mcp;
+mod policy;
 mod progress;
 mod project;
 mod render;
@@ -39,8 +40,8 @@ use std::process::ExitCode;
 
 pub(crate) use check::{CheckRequest, analyze_check, sort_displayed};
 pub(crate) use config::{
-    RuntimeConfig, allow_list_from_disk, effects_policy_from_disk, profiles_from_config,
-    read_steins_config, runtime_from_config,
+    RuntimeConfig, allow_list_from_disk, effects_policy_from_disk, policy_from_config,
+    profiles_from_config, read_steins_config, runtime_from_config,
 };
 pub(crate) use project::{
     collect_files, collect_sources, load_project, missing_paths, reject_missing_paths,

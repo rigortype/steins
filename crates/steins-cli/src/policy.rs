@@ -1,0 +1,414 @@
+//! Scoped policy (ADR-0023, issue #15): `[paths.sets]` and `[[policy]]`.
+//!
+//! A policy entry turns diagnostic ids off inside a set of paths. It is the
+//! third stage of the suppression pipeline (ADR-0050 §6: vendor → surface →
+//! **policy** → inline ignores → baseline), so it only ever removes findings
+//! the active surface would have displayed, and inference never sees it.
+//!
+//! Every entry reports its **reach** (ADR-0023, 2026-07-26 amendment): the
+//! number of findings its own scope removed in this run, zero included. Reach
+//! is counted by the filtering pass itself, never estimated from the entry.
+//!
+//! Validation fails toward more findings: a key that narrows an entry in the
+//! design but is not implemented (`where`), one that asks for something else
+//! (`enable`) and message matching are config errors; a key this build does not
+//! know warns and leaves the whole entry unapplied.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Component, Path, PathBuf};
+
+use steins_infer::{Diagnostic, Layer, pattern_is_known, pattern_matches};
+
+/// Keys that ask for selection by message wording, which ADR-0023 refuses.
+const MESSAGE_KEYS: &[&str] = &["message", "message-regex", "message_regex", "messages", "regex"];
+
+/// The resolved `[[policy]]` entries, in declaration order.
+#[derive(Default)]
+pub(crate) struct Policy {
+    entries: Vec<Entry>,
+}
+
+struct Entry {
+    disable: Vec<String>,
+    /// `in` as written, `@name` references unexpanded — what reports print.
+    scope: Vec<String>,
+    /// `in` with every `@name` expanded.
+    globs: Vec<Glob>,
+    reason: Option<String>,
+}
+
+/// One entry as a run reports it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Reach {
+    pub(crate) disable: Vec<String>,
+    #[serde(rename = "in")]
+    pub(crate) scope: Vec<String>,
+    pub(crate) reason: Option<String>,
+    /// Findings this entry's scope removed. Entries are counted independently,
+    /// so two that overlap each count the findings they share.
+    pub(crate) reach: usize,
+}
+
+impl Reach {
+    /// The one text spelling, for the entry at 0-based `index`.
+    pub(crate) fn line(&self, index: usize) -> String {
+        let mut line = format!(
+            "[[policy]] #{} suppressed {} finding(s): disable {} in {}",
+            index + 1,
+            self.reach,
+            one_line(&self.disable.join(", ")),
+            one_line(&self.scope.join(", ")),
+        );
+        if let Some(reason) = &self.reason {
+            line.push_str(&format!(" (reason: {})", one_line(reason)));
+        }
+        if self.reach == 0 {
+            line.push_str(" — matched nothing in this run");
+        }
+        line
+    }
+}
+
+/// Config text on one report line: a newline in a `reason` must not start a
+/// line of its own (a `::` there would be a GitHub workflow command).
+fn one_line(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+impl Policy {
+    /// Resolve `[paths.sets]` and `[[policy]]`. Returns the policy and the
+    /// warnings for keys left unread; `Err` is a config error (exit 2).
+    pub(crate) fn from_config(
+        sets: Option<toml::Value>,
+        policy: Option<toml::Value>,
+    ) -> Result<(Self, Vec<String>), String> {
+        let sets = parse_sets(sets)?;
+        let mut warnings = Vec::new();
+        let mut entries = Vec::new();
+        let tables = match policy {
+            None => Vec::new(),
+            Some(toml::Value::Array(tables)) => tables,
+            Some(_) => {
+                return Err("steins.toml: a scoped policy is written `[[policy]]`".to_owned());
+            }
+        };
+        for (index, table) in tables.into_iter().enumerate() {
+            let at = format!("steins.toml [[policy]] #{}", index + 1);
+            let toml::Value::Table(table) = table else {
+                return Err(format!("{at}: a scoped policy is written `[[policy]]`"));
+            };
+            if let Some(entry) = parse_entry(&at, table, &sets, &mut warnings)? {
+                entries.push(entry);
+            }
+        }
+        Ok((Self { entries }, warnings))
+    }
+
+    /// The pipeline stage: drop every finding some entry covers, and say how
+    /// many each entry covered. Mechanics ids and the debug lane are outside
+    /// every suppression channel (ADR-0050 §1, ADR-0053 §4), so no entry
+    /// reaches them.
+    pub(crate) fn apply(&self, findings: Vec<Diagnostic>) -> (Vec<Diagnostic>, Vec<Reach>) {
+        let mut reach: Vec<Reach> = self
+            .entries
+            .iter()
+            .map(|e| Reach {
+                disable: e.disable.clone(),
+                scope: e.scope.clone(),
+                reason: e.reason.clone(),
+                reach: 0,
+            })
+            .collect();
+        if self.entries.is_empty() {
+            return (findings, reach);
+        }
+        let base = std::env::current_dir().ok();
+        let mut relative: HashMap<String, Option<Vec<String>>> = HashMap::new();
+        let mut kept = Vec::with_capacity(findings.len());
+        for d in findings {
+            if matches!(steins_infer::layer(d.id), Some(Layer::Mechanics | Layer::Debug)) {
+                kept.push(d);
+                continue;
+            }
+            let segments = relative
+                .entry(d.path.clone())
+                .or_insert_with(|| base.as_deref().and_then(|b| config_relative(b, &d.path)));
+            let mut covered = false;
+            if let Some(segments) = segments {
+                for (entry, reach) in self.entries.iter().zip(&mut reach) {
+                    if entry.disable.iter().any(|p| pattern_matches(p, d.id))
+                        && entry.globs.iter().any(|g| g.matches(segments))
+                    {
+                        reach.reach += 1;
+                        covered = true;
+                    }
+                }
+            }
+            if !covered {
+                kept.push(d);
+            }
+        }
+        (kept, reach)
+    }
+}
+
+/// `path`'s segments relative to `base`, the directory `steins.toml` is read
+/// from. `None` for a file outside it, which no glob covers.
+///
+/// The spelling is tried first, so a glob names the tree as the user sees it,
+/// symlinked directories included; the canonical form covers an absolute
+/// spelling that reaches `base` through a link.
+fn config_relative(base: &Path, path: &str) -> Option<Vec<String>> {
+    let spelled = Path::new(path);
+    let climbs = spelled.components().any(|c| c == Component::ParentDir);
+    let lexical: PathBuf =
+        base.join(spelled).components().filter(|c| *c != Component::CurDir).collect();
+    let relative = match lexical.strip_prefix(base) {
+        Ok(relative) if !climbs => relative.to_path_buf(),
+        _ => {
+            let file = base.join(spelled).canonicalize().ok()?;
+            file.strip_prefix(base.canonicalize().ok()?).ok()?.to_path_buf()
+        }
+    };
+    Some(relative.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect())
+}
+
+/// `[paths.sets]`: name → non-empty array of globs. Every set is validated,
+/// referenced or not.
+fn parse_sets(sets: Option<toml::Value>) -> Result<BTreeMap<String, Vec<Glob>>, String> {
+    let Some(sets) = sets else { return Ok(BTreeMap::new()) };
+    let toml::Value::Table(sets) = sets else {
+        return Err("steins.toml [paths.sets]: want a table of name = [globs]".to_owned());
+    };
+    sets.into_iter()
+        .map(|(name, value)| {
+            let at = format!("steins.toml [paths.sets] {name}");
+            let globs = match value {
+                toml::Value::Array(items) if !items.is_empty() => strings(&at, items)?,
+                _ => return Err(format!("{at}: want a non-empty array of globs")),
+            };
+            let globs = globs.iter().map(|g| Glob::parse(&at, g)).collect::<Result<_, _>>()?;
+            Ok((name, globs))
+        })
+        .collect()
+}
+
+fn strings(at: &str, items: Vec<toml::Value>) -> Result<Vec<String>, String> {
+    items
+        .into_iter()
+        .map(|item| match item {
+            toml::Value::String(s) => Ok(s),
+            other => Err(format!("{at}: want a string, got {}", other.type_str())),
+        })
+        .collect()
+}
+
+/// One `[[policy]]` table. `Ok(None)`: left unapplied, with its warning.
+fn parse_entry(
+    at: &str,
+    table: toml::Table,
+    sets: &BTreeMap<String, Vec<Glob>>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<Entry>, String> {
+    let mut disable = None;
+    let mut scope = None;
+    let mut reason = None;
+    let mut unknown = Vec::new();
+    for (key, value) in table {
+        match key.as_str() {
+            "disable" => disable = Some(parse_disable(at, value)?),
+            "in" => scope = Some(parse_scope(at, value)?),
+            "reason" => match value {
+                toml::Value::String(s) => reason = Some(s),
+                _ => return Err(format!("{at}: `reason` must be a string")),
+            },
+            "where" => {
+                return Err(format!(
+                    "{at}: `where` is not implemented yet, and the entry would be wider without it; remove the entry or drop `where`"
+                ));
+            }
+            "enable" => {
+                return Err(format!("{at}: `enable` is not implemented yet; only `disable` is"));
+            }
+            k if MESSAGE_KEYS.contains(&k) => {
+                return Err(format!(
+                    "{at}: `{k}`: message matching is not supported (wording is not a contract); select by id and path"
+                ));
+            }
+            _ => unknown.push(key),
+        }
+    }
+    if !unknown.is_empty() {
+        for key in unknown {
+            warnings.push(format!("{at}: unknown key `{key}`; the entry is not applied"));
+        }
+        return Ok(None);
+    }
+    let disable = disable.ok_or_else(|| format!("{at}: `disable` is required"))?;
+    let scope = scope.ok_or_else(|| format!("{at}: `in` is required"))?;
+    let mut globs = Vec::new();
+    for item in &scope {
+        match item.strip_prefix('@') {
+            Some(name) => globs.extend_from_slice(sets.get(name).ok_or_else(|| {
+                let defined: Vec<&str> = sets.keys().map(String::as_str).collect();
+                let defined =
+                    if defined.is_empty() { "none".to_owned() } else { defined.join(", ") };
+                format!("{at}: unknown path set `@{name}` (defined: {defined})")
+            })?),
+            None => globs.push(Glob::parse(at, item)?),
+        }
+    }
+    Ok(Some(Entry { disable, scope, globs, reason }))
+}
+
+fn parse_disable(at: &str, value: toml::Value) -> Result<Vec<String>, String> {
+    let toml::Value::Array(items) = value else {
+        return Err(format!("{at}: `disable` must be an array of diagnostic ids"));
+    };
+    if items.is_empty() {
+        return Err(format!("{at}: `disable` must not be empty"));
+    }
+    let patterns = strings(at, items)?;
+    if let Some(bad) = patterns.iter().find(|p| !pattern_is_known(p)) {
+        return Err(format!("{at}: unknown diagnostic id `{bad}`"));
+    }
+    Ok(patterns)
+}
+
+fn parse_scope(at: &str, value: toml::Value) -> Result<Vec<String>, String> {
+    let items = match value {
+        toml::Value::String(s) => vec![s],
+        toml::Value::Array(items) => strings(at, items)?,
+        _ => return Err(format!("{at}: `in` must be a glob, a list of globs, or `@name`")),
+    };
+    if items.is_empty() {
+        return Err(format!("{at}: `in` must not be empty"));
+    }
+    Ok(items)
+}
+
+/// A path glob, split on `/`. A `**` segment spans any number of whole
+/// directories (at least one segment when it ends the glob); `*` matches any
+/// run of characters inside one segment. Nothing else is special, and the
+/// metacharacters of richer dialects are refused rather than matched literally.
+#[derive(Clone)]
+struct Glob(Vec<String>);
+
+impl Glob {
+    fn parse(at: &str, pattern: &str) -> Result<Self, String> {
+        let why = if pattern.is_empty() {
+            Some("it is empty")
+        } else if pattern.starts_with('@') {
+            Some("a path set cannot refer to another set")
+        } else if pattern.starts_with('!') {
+            Some("negation is not supported")
+        } else if pattern.contains(['?', '[', ']', '{', '}', '\\']) {
+            Some("only `*` and `**` are special, and the separator is `/`")
+        } else if pattern.starts_with('/') {
+            Some("paths are relative to the directory of steins.toml")
+        } else if pattern.ends_with('/') {
+            Some("a glob names files; write `dir/**` for everything under a directory")
+        } else if pattern.split('/').any(|s| matches!(s, "" | "." | "..")) {
+            Some("empty, `.` and `..` segments never match")
+        } else if pattern.split('/').any(|s| s != "**" && s.contains("**")) {
+            Some("`**` must be a whole segment")
+        } else {
+            None
+        };
+        match why {
+            Some(why) => Err(format!("{at}: malformed glob `{pattern}` ({why})")),
+            None => Ok(Self(pattern.split('/').map(str::to_owned).collect())),
+        }
+    }
+
+    fn matches(&self, path: &[String]) -> bool {
+        match_segments(&self.0, path)
+    }
+}
+
+fn match_segments(pattern: &[String], path: &[String]) -> bool {
+    let Some((first, rest)) = pattern.split_first() else { return path.is_empty() };
+    if first == "**" {
+        if rest.is_empty() {
+            return !path.is_empty();
+        }
+        return (0..=path.len()).any(|skip| match_segments(rest, &path[skip..]));
+    }
+    path.split_first().is_some_and(|(name, below)| {
+        match_name(first.as_bytes(), name.as_bytes()) && match_segments(rest, below)
+    })
+}
+
+/// `*` wildcards within one segment, by the two-pointer backtracking walk.
+fn match_name(pattern: &[u8], name: &[u8]) -> bool {
+    let (mut p, mut n) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while n < name.len() {
+        if pattern.get(p) == Some(&b'*') {
+            star = Some((p, n));
+            p += 1;
+        } else if pattern.get(p) == Some(&name[n]) {
+            p += 1;
+            n += 1;
+        } else if let Some((at, from)) = star {
+            (p, n) = (at + 1, from + 1);
+            star = Some((at, from + 1));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|&c| c == b'*')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn matches(pattern: &str, path: &str) -> bool {
+        let segments: Vec<String> = path.split('/').map(str::to_owned).collect();
+        Glob::parse("test", pattern).expect("well-formed").matches(&segments)
+    }
+
+    #[test]
+    fn the_glob_dialect() {
+        assert!(matches("tests/**", "tests/a.php"));
+        assert!(matches("tests/**", "tests/deep/a.php"));
+        assert!(!matches("tests/**", "tests"));
+        assert!(!matches("tests/**", "mytests/a.php"));
+        assert!(!matches("tests/**", "src/tests/a.php"), "anchored at the config directory");
+        assert!(matches("**/tests/**", "src/tests/a.php"));
+        assert!(matches("**/*Test.php", "ATest.php"), "`**/` may span nothing");
+        assert!(matches("**/*Test.php", "a/b/ATest.php"));
+        assert!(!matches("**/ATest.php", "a/BATest.php"));
+        assert!(matches("tests/*.php", "tests/a.php"));
+        assert!(!matches("tests/*.php", "tests/deep/a.php"));
+        assert!(matches("a/**/b.php", "a/b.php"));
+        assert!(matches("a/**/b.php", "a/x/y/b.php"));
+        assert!(matches("*a*a*.php", "xaya.php"));
+        assert!(!matches("*a*a*.php", "xay.php"));
+        assert!(matches("**", "any/file.php"));
+    }
+
+    #[test]
+    fn what_a_glob_refuses() {
+        for bad in
+            ["", "a/", "/a", "./a", "a/../b", "a//b", "a?", "[ab].php", "{a}", "a\\b", "!a", "a**"]
+        {
+            assert!(Glob::parse("test", bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_reason_stays_on_one_line() {
+        let reach = Reach {
+            disable: vec!["type".to_owned()],
+            scope: vec!["**".to_owned()],
+            reason: Some("a\n::error::b".to_owned()),
+            reach: 1,
+        };
+        assert_eq!(
+            reach.line(0),
+            "[[policy]] #1 suppressed 1 finding(s): disable type in ** (reason: a ::error::b)"
+        );
+    }
+}

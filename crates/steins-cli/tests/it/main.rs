@@ -17,6 +17,7 @@ mod license;
 mod mcp;
 mod output_seam;
 mod plugin_channel;
+mod policy;
 mod profile;
 mod progress;
 mod runtime_final_keyword;

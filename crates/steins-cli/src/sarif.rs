@@ -76,7 +76,7 @@ pub fn render(report: &CheckReport<'_>) -> String {
     let results: Vec<serde_json::Value> =
         report.displayed.iter().map(|d| result(d, &ids, report)).collect();
 
-    let doc = serde_json::json!({
+    let mut doc = serde_json::json!({
         "$schema": SCHEMA,
         "version": "2.1.0",
         "runs": [{
@@ -99,6 +99,10 @@ pub fn render(report: &CheckReport<'_>) -> String {
             },
         }],
     });
+    // The reach of each `[[policy]]` entry (ADR-0023), when there is one.
+    if !report.accounting.policy.is_empty() {
+        doc["runs"][0]["properties"]["policy"] = serde_json::json!(report.accounting.policy);
+    }
     match serde_json::to_string_pretty(&doc) {
         Ok(s) => format!("{s}\n"),
         Err(e) => {

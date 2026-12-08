@@ -124,8 +124,9 @@ pub(crate) fn run_annotate(args: &[String]) -> ExitCode {
         plugin_allow.as_deref(),
         effects_policy,
     );
-    // After the boundary notices, where `check` prints them.
-    for w in &runtime_warnings {
+    // After the boundary notices, where `check` prints them. `annotate` runs no
+    // suppression channel, so `[[policy]]` is neither applied nor validated.
+    for w in runtime_warnings.iter().chain(&config.unknown) {
         errln!("steins: {w}");
     }
 
