@@ -770,8 +770,10 @@ fn the_right_operand_of_a_short_circuit_is_shielded_by_the_names_the_left_tests(
 
 #[test]
 fn a_short_circuit_shield_names_only_what_the_left_tests() {
-    // `$other` is judged, and so is a read on the LEFT of the operator, before any guard.
-    fires("<?php\nfunction f(): void { isset($x) && print($other); }\n", "other");
+    // `$other` is judged where the right operand can run, and so is a read on the LEFT
+    // of the operator, before any guard. `$x` is a parameter: over a never-bound `$x`
+    // the right operand is dead (issue #1128).
+    fires("<?php\nfunction f(?int $x): void { isset($x) && print($other); }\n", "other");
     fires("<?php\nfunction f(): void { print($x) && isset($x); }\n", "x");
     // Polarity: the right operand is shielded only where the left proves the name bound.
     // php -r witness (8.5.11): each of these warns, `$x` never bound.
@@ -953,6 +955,169 @@ fn a_goto_in_the_scope_stands_the_outcome_rules_down() {
     }
     // The right operand is reached only through the left, whatever jumps elsewhere.
     silent("<?php\nfunction f(): void { goto L; L: !isset($x) || print($x); }\n");
+}
+
+// Issue #1120: an `elseif` body is reached by its own condition coming out true, on top
+// of every earlier condition coming out false. php -r witness (8.6), `$u`, `$a`, `$b`
+// and `$v` never bound, `f` called with both values of `$c`: each `silent` shape runs
+// clean, each `fires` shape warns.
+
+#[test]
+fn an_elseif_body_takes_the_side_its_own_condition_proves() {
+    for body in [
+        "if ($c) {} elseif (isset($u)) { echo $u; }",
+        "if ($c) {} elseif (isset($u) && $u) { echo $u; }",
+        "if ($c): elseif (isset($u)): echo $u; endif;",
+        // Later clauses accumulate the false side of every earlier condition.
+        "if ($c) {} elseif (!isset($u)) {} elseif (true) { echo $u; }",
+        "if (isset($a)) {} elseif (!isset($b)) {} else { echo $b; }",
+        "if (!isset($a)) {} elseif (!isset($b)) {} else { echo $a, $b; }",
+        // A dead `elseif` arm, as a dead `if` arm (issue #1108).
+        "if ($c) {} elseif (isset($v)) { echo $u; }",
+    ] {
+        silent(&format!("<?php\nfunction f(bool $c): void {{ {body} }}\n"));
+    }
+    for (body, name) in [
+        ("if ($c) {} elseif (!isset($u)) { echo $u; }", "u"),
+        ("if ($c) {} elseif (isset($u)) {} else { echo $u; }", "u"),
+        ("if ($c) {} elseif (isset($u)) {} elseif (!$c) { echo $u; }", "u"),
+        ("if ($c) {} elseif (isset($u)) { echo 1; } echo $u;", "u"),
+        // A false `isset` proves nothing, for an `else` as for an `elseif`.
+        ("if (isset($a)) {} elseif (isset($b)) {} else { echo $a; }", "a"),
+        ("if (isset($a)) {} elseif (isset($b)) {} else { echo $b; }", "b"),
+        // A guard name some statement binds leaves the arm reachable.
+        ("foreach ([1, 2] as $_) { if ($c) {} elseif (isset($v)) { echo $u; } $v = 1; }", "u"),
+    ] {
+        fires(&format!("<?php\nfunction f(bool $c): void {{ {body} }}\n"), name);
+    }
+    // Under a `goto` the sided rule stands down for the `elseif` too: the first shape
+    // runs clean in PHP and reports, as before (the boundary, not a goal); the second
+    // jumps into the arm and warns.
+    for body in [
+        "goto L; L: if ($c) {} elseif (isset($u)) { echo $u; }",
+        "goto L; if ($c) {} elseif (isset($u)) { L: echo $u; }",
+    ] {
+        fires(&format!("<?php\nfunction f(bool $c): void {{ {body} }}\n"), "u");
+    }
+}
+
+// Issue #1128: the guard spellings and positions the sided rule missed. php -r witness
+// (8.6), names never bound unless a statement binds them: each `silent` shape runs
+// clean, each `fires` shape warns.
+
+#[test]
+fn a_guard_compared_with_a_boolean_literal_is_the_guard_itself() {
+    for body in [
+        "if (isset($u) === true) { echo $u; }",
+        "if (isset($u) !== false) { echo $u; }",
+        "if (isset($u) == true) { echo $u; }",
+        "if (isset($u) != false) { echo $u; }",
+        "if (isset($u) <> false) { echo $u; }",
+        "if (isset($u) === TRUE) { echo $u; }",
+        "if (true === isset($u)) { echo $u; }",
+        "if (false == isset($u)) { } else { echo $u; }",
+        "if (isset($u) === false) { } else { echo $u; }",
+        "if (empty($u) === false) { echo $u; }",
+        "if (!isset($u) === false) { echo $u; }",
+        "if ((isset($u) && $c) === true) { echo $u; }",
+        "echo isset($u) === true ? $u : 0;",
+        "isset($u) === true && print($u);",
+        "if (isset($u) === false) { return; } echo $u;",
+        // The dead-arm rule reads through the comparison too.
+        "if (isset($v) === true) { echo $u; }",
+    ] {
+        silent(&format!("<?php\nfunction f(bool $c): void {{ {body} }}\n"));
+    }
+    for body in [
+        "if (isset($u) === false) { echo $u; }",
+        "if (isset($u) !== true) { echo $u; }",
+        "if (isset($u) == false) { echo $u; }",
+        "if (isset($u) === true) { } else { echo $u; }",
+        "if (empty($u) === true) { echo $u; }",
+        "if ((isset($u) || $c) === true) { echo $u; }",
+        "if (isset($u) === true) { return; } echo $u;",
+        "foreach ([1, 2] as $_) { if (isset($v) === true) { echo $u; } $v = 1; }",
+        "goto L; if (isset($u) === true) { L: echo $u; }",
+    ] {
+        fires(&format!("<?php\nfunction f(bool $c): void {{ {body} }}\n"), "u");
+    }
+}
+
+#[test]
+fn the_right_operand_a_guard_on_a_never_bound_name_makes_dead_reads_nothing() {
+    for body in [
+        "isset($v) && print($u);",
+        "isset($v) and print($u);",
+        "!isset($v) || print($u);",
+        "!isset($v) or print($u);",
+        "empty($v) || print($u);",
+        "$r = isset($v) && $u; var_dump($r);",
+        "if ($c && isset($v) && $u) {}",
+        "(isset($v) || isset($w)) && print($u);",
+        // A jump cannot land inside an expression, so a `goto` leaves the rule standing.
+        "goto L; L: isset($v) && print($u);",
+    ] {
+        silent(&format!("<?php\nfunction f(bool $c): void {{ {body} }}\n"));
+    }
+    for body in [
+        // The other side of the guard reaches the operand.
+        "isset($v) || print($u);",
+        "!isset($v) && print($u);",
+        "(isset($v) || $c) && print($u);",
+        // A read outside the operand, or in the `else` the conjunction reaches.
+        "isset($v) && print($u); echo $u;",
+        "if (isset($v) && $u) {} else { echo $u; }",
+        // A binding elsewhere in the scope, by assignment or through a by-ref argument,
+        // makes the guard satisfiable: on the second iteration PHP warns.
+        "foreach ([1, 2] as $_) { isset($v) && print($u); preg_match('/a/', 'a', $v); }",
+        "foreach ([1, 2] as $_) { (isset($v) && print($u)) || preg_match('/a/', 'a', $v); }",
+    ] {
+        fires(&format!("<?php\nfunction f(bool $c): void {{ {body} }}\n"), "u");
+    }
+    // A by-ref write inside the dead operand still counts as a binding: PHP runs this
+    // clean and it reports, as before (the boundary, not a goal).
+    fires(
+        "<?php\nfunction f(): void { isset($v) && preg_match('/a/', 'a', $v) && print($u); }\n",
+        "u",
+    );
+}
+
+#[test]
+fn an_isset_of_http_response_header_guards_nothing_in_a_scope_that_calls_nothing() {
+    // PHP mints `$http_response_header` only in a frame that called an HTTP stream read,
+    // so with no call in the scope the guard is false on every run (php -r, 8.6).
+    for body in [
+        "if (isset($http_response_header)) { echo $u; }",
+        "isset($http_response_header) && print($u);",
+        "if (isset($http_response_header) || isset($w)) { echo $u; }",
+    ] {
+        silent(&format!("<?php\nfunction f(): void {{ {body} }}\n"));
+    }
+    // Any call may be that read, so the guarded read is judged.
+    for body in [
+        "file_get_contents('http://localhost/'); if (isset($http_response_header)) { echo $u; }",
+        "$o = new SplFileObject('http://localhost/'); isset($http_response_header) && print($u);",
+        "$g = 'file_get_contents'; $g('http://h/'); isset($http_response_header) && print($u);",
+    ] {
+        fires(&format!("<?php\nfunction f(): void {{ {body} }}\n"), "u");
+    }
+}
+
+#[test]
+fn the_guards_left_open_still_report() {
+    // ADR-0078's left-open list (issue #1128): each runs clean in PHP 8.6 and reports.
+    for body in [
+        // A name bound only inside the arm its own guard makes dead.
+        "if (isset($v)) { $v = 1; echo $u; }",
+        // A static property's guard proves nothing about a local, and the arm runs
+        // whenever the property is non-null.
+        "if (isset(K::$q)) { echo $u; }",
+        // A boolean-valued ternary is not a comparison spelling.
+        "if (isset($u) ? true : false) { echo $u; }",
+    ] {
+        let class = "class K { public static $q = null; }";
+        fires(&format!("<?php\n{class}\nfunction f(): void {{ {body} }}\n"), "u");
+    }
 }
 
 #[test]
