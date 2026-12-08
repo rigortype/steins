@@ -158,6 +158,15 @@ pub(crate) fn walk(
         }
         // Reflection-driven invocation, recognized by method name alone (issue #30,
         // report-only guess — see [`ReflectionKind`]).
+        // A partial application with placeholders (PHP 8.6, issue #1154) references its
+        // function as a value; `f(...)` lowers to one already.
+        Node::FunctionPartialApplication(fpa) => {
+            if !fpa.argument_list.is_first_class_callable()
+                && let Expression::Identifier(id) = fpa.function
+            {
+                out.partial_function_refs.push(name_ref(id));
+            }
+        }
         Node::MethodCall(mc) => push_reflection_method(&mc.method, to_span(mc.span()), out),
         Node::NullSafeMethodCall(mc) => push_reflection_method(&mc.method, to_span(mc.span()), out),
         // Anonymous class (ADR-0049 A4): edge-only lowering — inheritance refs, no
