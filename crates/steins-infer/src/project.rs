@@ -318,6 +318,10 @@ pub(crate) struct Index {
     /// Which class-likes declare each property, and which import each trait: built on the
     /// first property drop that asks ([`Self::property_declarers`]).
     property_declarers: Lazy<PropertyDeclarers>,
+    /// The class-likes whose own body may declare `__clone`, and the anonymous
+    /// classes' parents: built on the first readonly entry that asks
+    /// ([`Self::clone_declarers`]).
+    clone_declarers: Lazy<Vec<String>>,
     /// The classes and interfaces the universe's anonymous classes extend or
     /// implement, as resolved in their files (ADR-0099 §4.4).
     anonymous_subclass_parents: HashSet<String>,
@@ -409,6 +413,7 @@ impl Index {
             destructor_classes: m.destructor_classes,
             destructor_ancestors: Lazy::default(),
             property_declarers: Lazy::default(),
+            clone_declarers: Lazy::default(),
             anonymous_subclass_parents: m.anonymous_subclass_parents,
             anonymous_classes: m.anonymous_classes.into_iter().collect(),
             constants: m.constants,
@@ -549,6 +554,13 @@ impl Index {
         build: impl FnOnce() -> PropertyDeclarers,
     ) -> &PropertyDeclarers {
         self.property_declarers.0.get_or_init(build)
+    }
+
+    /// The class-likes that may bring a `__clone` of their own (the readonly clone
+    /// window): a fact of the universe's declarations, built once, by whichever
+    /// caller asks first, with `build`.
+    pub(crate) fn clone_declarers(&self, build: impl FnOnce() -> Vec<String>) -> &[String] {
+        self.clone_declarers.0.get_or_init(build)
     }
 
     /// The per-universe trait-composition memo (ADR-0105).

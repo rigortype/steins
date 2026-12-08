@@ -743,8 +743,9 @@ fn a_poisoned_constructor_seeds_no_defaults_at_all() {
 fn readonly_bookkeeping_is_untouched_by_the_gate() {
     // The gate drops a *value*, never the record that the slot was written: a promoted
     // readonly prop is written at construction, so a later write is still a reassign.
-    // (PHP forbids a default on a readonly property outright, so the gate's clause and
-    // the readonly clause cannot even meet — pinned so a refactor cannot merge them.)
+    // (Before PHP 8.6 a readonly property could not have a default at all, so the
+    // gate's clause and the readonly clause did not meet — pinned so a refactor
+    // cannot merge them.)
     let src = "<?php\nclass Ro {\n\
         \x20 public $touched = 0;\n\
         \x20 public function __construct(public readonly int $id) { $this->touched = 1; }\n\

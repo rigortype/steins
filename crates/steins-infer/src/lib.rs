@@ -31,6 +31,7 @@ mod asserts;
 mod assign;
 mod branch;
 mod builtin_returns;
+mod clone_window;
 mod coerce;
 mod compare;
 mod compile_fatal_returns;

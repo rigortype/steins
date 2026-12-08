@@ -18,6 +18,7 @@ use crate::{
 };
 use crate::arg_check::is_type_error;
 use crate::value_tops::resolve_native_value;
+use crate::clone_window::clone_window_may_open;
 use crate::coerce::coerce_fact_to_native;
 use crate::contract::{
     CArg, CVal, GenericCarry, IsA, TemplateShadow, accepts, class_key, neutralize_templates,
@@ -174,8 +175,8 @@ pub(crate) fn new_heap_object(
             }
             // Readonly bookkeeping is untouched by the gate: it records that the slot
             // *was written*, which is no less true when the constructor writes it
-            // again. (PHP forbids a default on a readonly property outright, so the
-            // two clauses cannot even meet on valid input.)
+            // again — on PHP 8.6, which accepts a default on a readonly property,
+            // that second write is the `Error` `readonly.reassigned` reports.
             if p.readonly {
                 obj.ro_written.insert(p.name.clone());
             }
@@ -465,7 +466,12 @@ fn this_prop_mentions(text: &str, owner_fqn: &str, owner_name: &str) -> ThisReac
 /// exact `Receiver::Var` — `$this` is seeded from that receiver's copy in [`descend`]
 /// instead, and the props are the caller's own proven facts rather than an assumption
 /// about what some other method stored.
-pub(crate) fn seed_this_object(cx: &Cx, class_fqn: &str, class_exact: bool) -> Option<HeapObj> {
+pub(crate) fn seed_this_object(
+    cx: &Cx,
+    class_fqn: &str,
+    class_exact: bool,
+    entry: ThisEntry,
+) -> Option<HeapObj> {
     if cx.class_props(class_fqn).is_empty() {
         return None;
     }
@@ -475,28 +481,47 @@ pub(crate) fn seed_this_object(cx: &Cx, class_fqn: &str, class_exact: bool) -> O
     // caller proved the exact receiver (a binding descent) or the enclosing class
     // has no subclass (`final`/enum). The No-side consumers gate on this bit.
     obj.class_exact = class_exact;
-    seed_readonly_bookkeeping(cx, &mut obj, class_fqn);
+    let constructed = match entry {
+        ThisEntry::Constructor => true,
+        ThisEntry::Clone => false,
+        ThisEntry::Other => !clone_window_may_open(cx, class_fqn, class_exact),
+    };
+    seed_readonly_bookkeeping(cx, &mut obj, class_fqn, constructed);
     Some(obj)
 }
 
+/// Which body a `$this` seed enters, as the readonly clone window reads it
+/// ([`crate::clone_window`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThisEntry {
+    /// The constructor: a `new` runs no `__clone`, so the construction's writes count.
+    Constructor,
+    /// `__clone` itself: the window is open, so none of them count.
+    Clone,
+    /// Any other body of the class: they count where no `__clone` reaches.
+    Other,
+}
+
 /// The `readonly` bookkeeping a class's own property surface contributes to a
-/// **membership** seed (ADR-0036): the declared readonly set, plus the subset a
-/// construction provably wrote — a promoted readonly parameter, or a readonly
-/// property with a literal default — which is the first write `readonly.reassigned`
-/// counts from.
+/// **membership** seed (ADR-0036): the declared readonly set, plus, when
+/// `constructed`, the subset a construction provably wrote — a promoted readonly
+/// parameter, or a readonly property with a default (PHP 8.6) — which is the first
+/// write `readonly.reassigned` counts from. `constructed` is `false` where a
+/// `__clone` may be running, which accepts one more write of each
+/// ([`crate::clone_window`]).
 ///
 /// Shared by the two membership seeds, `$this` ([`seed_this_object`]) and a
 /// declared parameter ([`seed_declared_param_object`]), so the two can never
 /// disagree about what a class guarantees. A hooked property (PHP 8.4) is never
 /// readonly — readonly + hook is a PHP fatal — and holds no tracked value, so it
 /// contributes nothing (FP class 16).
-fn seed_readonly_bookkeeping(cx: &Cx, obj: &mut HeapObj, class_fqn: &str) {
+fn seed_readonly_bookkeeping(cx: &Cx, obj: &mut HeapObj, class_fqn: &str, constructed: bool) {
     for p in cx.class_props(class_fqn) {
         if p.hooked || !p.readonly {
             continue;
         }
         obj.readonly.insert(p.name.clone());
-        if p.promoted || p.default.is_some() {
+        if constructed && (p.promoted || p.default.is_some()) {
             obj.ro_written.insert(p.name.clone());
         }
     }
@@ -582,7 +607,9 @@ pub(crate) fn seed_declared_param_object(
     }
     let mut obj = HeapObj::new(class.clone());
     obj.escaped = true;
-    seed_readonly_bookkeeping(cx, &mut obj, &class);
+    // The object is a lower bound, so a subclass's `__clone` may be running on it.
+    let constructed = !clone_window_may_open(cx, &class, false);
+    seed_readonly_bookkeeping(cx, &mut obj, &class, constructed);
     // The carries: the `@param`'s own type arguments, owner-keyed to the class that
     // declares the templates and resolved where they were written. `CArg::Ty` by
     // provenance, which is what makes them sweep-immune (issue #295): a declaration
