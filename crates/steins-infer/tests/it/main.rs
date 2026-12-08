@@ -183,6 +183,7 @@ mod replay_fold;
 mod resource_folds;
 mod resource_params;
 mod resource_producers;
+mod result_discarded;
 mod resource_values;
 mod return_call_oneof;
 mod return_missing;

@@ -102,6 +102,7 @@ mod return_arms;
 mod oneof_guard;
 mod return_call;
 mod return_maybe;
+mod result_discarded;
 mod return_missing;
 mod shape_projection;
 mod shapes;
