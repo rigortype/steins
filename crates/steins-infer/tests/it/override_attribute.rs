@@ -52,7 +52,11 @@ fn table() -> Vec<ReflectedClass> {
     array_iterator.interfaces = vec!["Countable".to_owned()];
     array_iterator.constants =
         vec![ReflectedConst { name: "STD_PROP_LIST".to_owned(), visibility: Visibility::Public }];
-    let mut exception = reflected("Exception", Class, vec![method("getMessage", Visibility::Public)]);
+    let mut exception = reflected(
+        "Exception",
+        Class,
+        vec![method("__construct", Visibility::Public), method("getMessage", Visibility::Public)],
+    );
     exception.properties = vec![
         ReflectedProperty { name: "message".to_owned(), is_static: false, visibility: Visibility::Protected },
         ReflectedProperty { name: "previous".to_owned(), is_static: false, visibility: Visibility::Private },
@@ -140,6 +144,27 @@ fn a_constructor_with_no_parent_fires() {
 }
 
 #[test]
+fn a_constructor_over_a_concrete_parent_constructor_fires() {
+    // C::__construct() has #[\Override] attribute, but no matching parent method exists:
+    // a constructor overrides only an abstract or interface one
+    fires(
+        "class P { public function __construct() {} }\nclass C extends P { #[\\Override] public function __construct() {} }",
+        "C::__construct()",
+    );
+    // Q::__construct() has #[\Override] attribute, but no matching parent method exists
+    fires(
+        "class Q extends Exception { #[\\Override] public function __construct() {} }",
+        "Q::__construct()",
+    );
+}
+
+#[test]
+fn a_constructor_over_an_abstract_or_interface_constructor_is_silent() {
+    silent("abstract class R { abstract public function __construct(); }\nclass S extends R { #[\\Override] public function __construct() {} }");
+    silent("interface I { public function __construct(); }\nclass T implements I { #[\\Override] public function __construct() {} }");
+}
+
+#[test]
 fn a_method_over_a_private_parent_method_fires() {
     // a private method is not inherited: the same fatal
     fires(
@@ -207,9 +232,10 @@ fn the_attribute_name_resolves_like_a_class_name() {
 }
 
 #[test]
-fn a_project_class_named_override_declines() {
-    silent("#[Attribute] class Override {}\nclass C { #[\\Override] public function m(): void {} }");
-    // a conditional polyfill binds only where the engine lacks the class
+fn a_project_class_named_override_does_not_stand_in_the_way() {
+    // PHP 8.3+ refuses to declare it ("Cannot redeclare class Override"), so wherever
+    // the check runs the attribute is the engine's: a polyfill stub changes nothing
+    fires("#[Attribute] class Override {}\nclass C { #[\\Override] public function m(): void {} }", "C::m()");
     fires(
         "if (PHP_VERSION_ID < 80300) { #[Attribute] final class Override {} }\nclass C { #[\\Override] public function m(): void {} }",
         "C::m()",

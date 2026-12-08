@@ -1233,6 +1233,12 @@ fn visibility_of(modifiers: &mago_syntax::cst::Sequence<'_, Modifier<'_>>) -> Vi
     }
 }
 
+/// Whether a modifier sequence narrows a property's write side (`private(set)`,
+/// `protected(set)`).
+fn set_restricted(modifiers: &mago_syntax::cst::Sequence<'_, Modifier<'_>>) -> bool {
+    modifiers.iter().any(|m| m.is_private_set() || m.is_protected_set())
+}
+
 /// The classes a property's native hint names, which the drop sites read apart from
 /// the lowered type (ADR-0100 §7).
 fn held_by(hint: Option<&mago_syntax::cst::Hint<'_>>) -> HintClasses {
@@ -1274,6 +1280,7 @@ fn lower_plain_property(p: &PlainProperty<'_>, docs: &DocIndex, rc: &RefResolver
             readonly,
             is_static,
             visibility,
+            set_restricted: set_restricted(&p.modifiers),
             has_default,
             default,
             promoted: false,
@@ -1312,6 +1319,7 @@ fn lower_promoted_params(m: &Method<'_>, rc: &RefResolver, out: &mut Vec<Propert
             readonly,
             is_static: false,
             visibility,
+            set_restricted: set_restricted(&p.modifiers),
             has_default,
             default,
             promoted: true,

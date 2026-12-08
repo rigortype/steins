@@ -15,6 +15,8 @@
 //! | method an interface (or an engine interface) declares | silent                     |
 //! | method a parent holds through a trait               | silent                       |
 //! | `__toString` with no `Stringable` written           | decline: PHP adds it         |
+//! | `__construct` over a concrete parent constructor    | fire (engine parent too)     |
+//! | `__construct` over an abstract or interface one     | silent                       |
 //! | property (plain or promoted), none above            | fire, from 8.5               |
 //! | property over a private parent property only        | fire                         |
 //! | property an interface requires (`{ get; }`)         | silent                       |
@@ -36,9 +38,13 @@
 //! and the analysing PHP cannot answer (no live engine inside the target, or a class
 //! it lacks), an ancestor two files declare, a misshapen edge, a trait composition
 //! that declines, a property subject whose ancestry uses a trait (a trait's hooked
-//! property is not lowered), a project declaration of a class named `Override` that
-//! is not conditional, and a duplicate declaration of the subject. A conditional
+//! property is not lowered), and a duplicate declaration of the subject. A conditional
 //! declaration re-dams the claim as it does every declaration fatal (ADR-0049 A2i).
+//!
+//! A project class named `Override` (a polyfill stub for older PHP) does not stand in
+//! the way: every kind is judged from PHP 8.3, where the class is the engine's and a
+//! project declaration of it is itself a fatal ("Cannot redeclare class Override"),
+//! so the attribute is always the engine's wherever the check runs.
 
 use steins_sidecar::{ReflectedClass, Visibility as EngineVisibility};
 use steins_syntax::{ClassDecl, MethodDecl, Span, Visibility};
@@ -114,17 +120,6 @@ fn marked_members(cd: &ClassDecl) -> Vec<Marked<'_>> {
     out
 }
 
-/// Whether a project declaration of a class named `Override` could be the attribute's
-/// class: one that is not conditional. A conditional one is a polyfill that binds only
-/// where the engine lacks the class, which no PHP at or above the gate does.
-fn override_class_shadowed(cx: &Cx) -> bool {
-    match cx.index.resolve_class("override") {
-        Res::Absent => false,
-        Res::Unique(_) => cx.find_class("override").is_none_or(|(_, cd)| !cd.conditional),
-        _ => true,
-    }
-}
-
 /// Whether a reflected member visibility is inherited.
 fn engine_inherited(v: EngineVisibility) -> bool {
     v != EngineVisibility::Private
@@ -137,15 +132,19 @@ fn engine_sources<'a>(anc: &'a Ancestry) -> impl Iterator<Item = &'a ReflectedCl
 
 /// Whether some parent class or interface declares a method `name` that the subject
 /// inherits: any non-private one on the chain above the subject (a private one is not
-/// inherited, witnessed to fatal), or any interface method.
+/// inherited, witnessed to fatal), or any interface method. A constructor overrides
+/// only an abstract or interface constructor: over a concrete parent constructor,
+/// a project or an engine one (`Exception::__construct`), the attribute is fatal.
 fn method_found(anc: &Ancestry, name: &str) -> Found {
+    let ctor = name.eq_ignore_ascii_case("__construct");
     let mut chain = anc.chain[1..].iter().filter_map(|node| node.held(name));
     let named = |m: &&MethodDecl| m.name.eq_ignore_ascii_case(name);
-    if chain.any(|held| held.decl.visibility != Visibility::Private)
-        || anc.interfaces.iter().any(|i| i.methods.iter().any(|m| named(&m)))
+    if chain.any(|held| {
+        held.decl.visibility != Visibility::Private && (!ctor || held.decl.is_abstract)
+    }) || anc.interfaces.iter().any(|i| i.methods.iter().any(|m| named(&m)))
         || engine_sources(anc)
             .filter_map(|e| engine_method(e, name))
-            .any(|m| engine_inherited(m.visibility))
+            .any(|m| engine_inherited(m.visibility) && (!ctor || m.is_abstract))
     {
         return Found::Yes;
     }
@@ -240,7 +239,7 @@ pub(crate) fn check_override_attributes(
     if cd.is_interface || cd.is_trait || cd.uses_traits {
         return;
     }
-    if !matches!(cx.index.resolve_class(&cd.fqn), Res::Unique(_)) || override_class_shadowed(cx) {
+    if !matches!(cx.index.resolve_class(&cd.fqn), Res::Unique(_)) {
         return;
     }
     let Some(anc) = enumerate_ancestry(cx, folder, cd, Closure::Total) else { return };

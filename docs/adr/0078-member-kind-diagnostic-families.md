@@ -594,11 +594,13 @@ Each row was run with `php -n` on 8.2.33, 8.3.33, 8.4.25, 8.5.10 and 8.6.0.
 | a promoted constructor property; every item of `public int $x, $y` | judged as a property |
 | an enum method, constant or case | judged against the enum's interfaces |
 | `__toString` with no `Stringable` written | decline: PHP adds `Stringable` |
+| `__construct` over a concrete parent constructor, a project or an engine one (`Exception`) | fire: a constructor overrides only an abstract or interface constructor |
+| `__construct` over an abstract or interface constructor | silent |
 | a subject that uses a trait | decline: a trait's abstract method satisfies the attribute, and a trait method's own attribute is checked at the importer |
 | an interface or trait subject, an anonymous class | not judged in v1 |
 | a property subject whose ancestor uses a trait | decline: a trait's hooked property is not lowered |
 | an unknown or ambiguous ancestor, a misshapen edge, a declining trait composition, a duplicate subject | decline |
-| a project class named `Override` that is not conditional | decline; a conditional one is a polyfill that binds only where the engine lacks the class |
+| a project class named `Override` (a polyfill stub) | judged as without it: every kind is judged from 8.3, where the class is the engine's and declaring it is itself a fatal ("Cannot redeclare class Override") |
 | a namespaced `#[Override]` with no import | silent: it names `Ns\Override` (PHP runs it clean) |
 | a declaration in a proven-dead region | skipped, as the family skips it |
 
