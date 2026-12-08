@@ -19,7 +19,7 @@ use crate::ast::{
     DynamismKind, DynamismSite, EffectEnvelope, EnforcedTop, EnumCaseDecl, FunctionDecl,
     GlobalConstDecl,
     IncludePath, MethodDecl, NameRef, NativeType, Param, ParamTop, ParamTopKind, PropertyDecl,
-    ReflectionKind,
+    RefKind, ReflectionKind,
     ReflectionSite, RetBoundKeyword, RetBoundKind, ScalarType, Span, StaticClass, TypeMember,
     TraitProp, Visibility, normalize_const_fqn,
 };
@@ -156,6 +156,26 @@ pub(crate) fn walk(
                 out.preg_flag_const_aliased = true;
             }
         }
+        // A partial application with placeholders (PHP 8.6, issue #1154) references its
+        // function as a value; `f(...)` lowers to one already. A string callee
+        // (`'f'(?)`, `'f'(...)`) names a function as a string callable does: fully
+        // qualified, whatever the file imports.
+        Node::FunctionPartialApplication(fpa) => match fpa.function.unparenthesized() {
+            Expression::Identifier(id) if !fpa.argument_list.is_first_class_callable() => {
+                out.partial_function_refs.push(name_ref(id));
+            }
+            Expression::Literal(Literal::String(ls)) => {
+                if let Some(raw) = utf8_loss::restore_literal(ls)
+                    .and_then(|bytes| std::str::from_utf8(&bytes).ok().map(str::to_owned))
+                {
+                    let raw = raw.trim_start_matches('\\').to_owned();
+                    let offset = to_span(ls.span).start;
+                    let kind = RefKind::FullyQualified;
+                    out.partial_function_refs.push(NameRef { raw, kind, offset });
+                }
+            }
+            _ => {}
+        },
         // Reflection-driven invocation, recognized by method name alone (issue #30,
         // report-only guess — see [`ReflectionKind`]).
         Node::MethodCall(mc) => push_reflection_method(&mc.method, to_span(mc.span()), out),

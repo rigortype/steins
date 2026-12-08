@@ -160,6 +160,30 @@ fn a_constructor_over_a_concrete_parent_constructor_fires() {
 }
 
 #[test]
+fn the_message_names_the_concrete_parent_constructor() {
+    // inherited through a class that declares none (k07)
+    let d = fires(
+        "class G { public function __construct() {} }\nclass P extends G {}\nclass C extends P { #[\\Override] public function __construct() {} }",
+        "the concrete G::__construct()",
+    );
+    assert!(!d.message.contains("no parent class or interface"), "{}", d.message);
+    // an engine one reached through a project class (k10)
+    fires(
+        "class P extends Exception {}\nclass C extends P { #[\\Override] public function __construct() {} }",
+        "the concrete Exception::__construct()",
+    );
+    // with no parent constructor at all, the plain sentence
+    fires("class C { #[\\Override] public function __construct() {} }", "no parent class or interface");
+}
+
+#[test]
+fn a_final_parent_constructor_is_left_to_override_final() {
+    // Cannot override final method P::__construct() (k06): `override.final` reports it
+    silent("class P { final public function __construct() {} }\nclass C extends P { #[\\Override] public function __construct() {} }");
+    silent("class G { final public function __construct() {} }\nclass P extends G {}\nclass C extends P { #[\\Override] public function __construct() {} }");
+}
+
+#[test]
 fn a_constructor_over_an_abstract_or_interface_constructor_is_silent() {
     silent("abstract class R { abstract public function __construct(); }\nclass S extends R { #[\\Override] public function __construct() {} }");
     silent("interface I { public function __construct(); }\nclass T implements I { #[\\Override] public function __construct() {} }");

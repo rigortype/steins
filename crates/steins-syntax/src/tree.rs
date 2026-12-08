@@ -95,6 +95,9 @@ pub struct SourceTree {
     /// constant (issue #197, different namespace) and never appears here, nor do
     /// `true`/`false`/`null`/the magic `__LINE__` family.
     const_refs: Vec<NameRef>,
+    /// The named functions a partial application with placeholders references
+    /// (`f(1, ?)`, PHP 8.6), in source order: see [`Self::partial_function_refs`].
+    partial_function_refs: Vec<NameRef>,
     parse_errors: Vec<ParseError>,
     // unset pseudo-type (ADR-0087 §4, issue #396)
     /// The `phpdoc.maybe-undefined` candidate reads of the top-level script scope.
@@ -309,6 +312,7 @@ impl SourceTree {
             // end member absence (ADR-0078, issue #197)
             global_const_decls: lowered.global_const_decls,
             const_refs: lowered.const_refs,
+            partial_function_refs: lowered.partial_function_refs,
             parse_errors,
             unset_seed_facts,
             comments,
@@ -431,6 +435,16 @@ impl SourceTree {
     #[must_use]
     pub fn const_refs(&self) -> &[NameRef] {
         &self.const_refs
+    }
+
+    /// The named functions a partial application with placeholders references (`f(1, ?)`,
+    /// `f(x: ?)`, PHP 8.6), in source order (issue #1154). Creating one calls nothing: it
+    /// builds a `Closure` whose callers are wherever the value goes, so the name escapes
+    /// as a value just as `f(...)` does. A first-class callable `f(...)` is not listed;
+    /// it lowers to its own value.
+    #[must_use]
+    pub fn partial_function_refs(&self) -> &[NameRef] {
+        &self.partial_function_refs
     }
 
     /// Every `foreach` statement, in source order, lowered to the shape the loop→
@@ -788,6 +802,8 @@ pub(crate) struct Lowered {
     // end member absence (ADR-0078, issue #197)
     pub(crate) global_const_decls: Vec<GlobalConstDecl>,
     pub(crate) const_refs: Vec<NameRef>,
+    /// Issue #1154: see [`SourceTree::partial_function_refs`].
+    pub(crate) partial_function_refs: Vec<NameRef>,
 }
 
 // member absence (ADR-0078, issue #197)

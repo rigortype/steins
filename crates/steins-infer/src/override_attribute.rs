@@ -16,6 +16,7 @@
 //! | method a parent holds through a trait               | silent                       |
 //! | `__toString` with no `Stringable` written           | decline: PHP adds it         |
 //! | `__construct` over a concrete parent constructor    | fire (engine parent too)     |
+//! | `__construct` over a final parent constructor       | skip: `override.final`       |
 //! | `__construct` over an abstract or interface one     | silent                       |
 //! | property (plain or promoted), none above            | fire, from 8.5               |
 //! | property over a private parent property only        | fire                         |
@@ -90,8 +91,12 @@ struct Marked<'a> {
 enum Found {
     Yes,
     No,
-    /// A source the claim cannot read (a trait composition that declines).
+    /// A source the claim cannot read (a trait composition that declines), or a
+    /// final parent constructor, which `override.final` reports instead.
     Unknown,
+    /// No abstract or interface constructor, but a concrete parent one, which
+    /// `#[\Override]` cannot override: `owner` is the class that holds it.
+    ConcreteCtor { owner: String },
 }
 
 /// The members of `cd` that carry `#[\Override]`, in declaration order.
@@ -148,7 +153,36 @@ fn method_found(anc: &Ancestry, name: &str) -> Found {
     {
         return Found::Yes;
     }
+    if ctor {
+        return concrete_ctor(anc);
+    }
     Found::No
+}
+
+/// What stands above a constructor that overrides no abstract or interface one: a
+/// final parent constructor (`override.final` reports that fatal; PHP raises it
+/// first), the nearest concrete one, or none at all.
+fn concrete_ctor(anc: &Ancestry) -> Found {
+    let held: Vec<_> = anc.chain[1..]
+        .iter()
+        .filter_map(|node| node.held("__construct").map(|h| (node, h)))
+        .collect();
+    let engine = anc.engine.parent.as_ref().and_then(|e| {
+        engine_method(e, "__construct").map(|m| (e.name.clone(), m))
+    });
+    if held.iter().any(|(_, h)| h.decl.is_final) || engine.as_ref().is_some_and(|(_, m)| m.is_final)
+    {
+        return Found::Unknown;
+    }
+    let nearest = held
+        .iter()
+        .find(|(_, h)| h.decl.visibility != Visibility::Private)
+        .map(|(node, _)| decl_display(node.cd))
+        .or_else(|| engine.filter(|(_, m)| engine_inherited(m.visibility)).map(|(n, _)| n));
+    match nearest {
+        Some(owner) => Found::ConcreteCtor { owner },
+        None => Found::No,
+    }
 }
 
 /// Whether some parent class or interface declares a property `name` (case-sensitive,
@@ -196,8 +230,16 @@ fn constant_found(cx: &Cx, anc: &Ancestry, name: &str) -> Found {
 }
 
 /// The message for one marked member PHP refuses.
-fn message(cd: &ClassDecl, m: &Marked) -> String {
+fn message(cd: &ClassDecl, m: &Marked, found: &Found) -> String {
     let class = decl_display(cd);
+    if let Found::ConcreteCtor { owner } = found {
+        return format!(
+            "method {class}::{}() carries #[\\Override] but the only parent constructor is \
+             the concrete {owner}::__construct(), which #[\\Override] cannot override (only \
+             an abstract or interface constructor) — fatal when the class is loaded",
+            m.name
+        );
+    }
     let (what, member, sought) = match m.kind {
         Kind::Method => {
             ("method", format!("{class}::{}()", m.name), format!("a method {}()", m.name))
@@ -252,7 +294,7 @@ pub(crate) fn check_override_attributes(
             Kind::Property => property_found(&anc, m.name),
             Kind::Constant { .. } => constant_found(cx, &anc, m.name),
         };
-        if found != Found::No {
+        if !matches!(found, Found::No | Found::ConcreteCtor { .. }) {
             continue;
         }
         let pos = cx.tree().position(m.span.start);
@@ -261,7 +303,7 @@ pub(crate) fn check_override_attributes(
             path: cx.path().to_owned(),
             line: pos.line,
             column: pos.column,
-            message: message(cd, m),
+            message: message(cd, m, &found),
             facet: None,
             fix: None,
         });
