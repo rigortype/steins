@@ -482,3 +482,24 @@ fn unknown_tools_and_methods_are_protocol_errors() {
     let response = client.request("ping", json!({}));
     assert!(response["result"].is_object(), "ping: {response}");
 }
+
+/// The `check` tool runs `check`'s own suppression pipeline, so `[[policy]]`
+/// holds over MCP: the findings, the reach beside each entry, and the config
+/// error are the command line's.
+#[test]
+fn check_applies_scoped_policy_and_reports_its_reach() {
+    let proj = TempProject::new("policy");
+    proj.write("lib.php", DEFS);
+    proj.write("app.php", ONE_WRONG_CALL);
+    proj.write("steins.toml", "[nope]\n[[policy]]\ndisable = [\"type.*\"]\nin = \"app.php\"\n");
+    let mut client = Client::start(proj.path());
+    let args = json!({ "paths": [proj.path()], "no_php": true });
+    let reply = client.call_ok("check", args.clone());
+    assert_eq!(reply["findings"], json!([]));
+    assert_eq!(reply["policy"], json!([{ "disable": ["type.*"], "in": ["app.php"], "reason": null, "reach": 1 }]));
+    assert_eq!(reply["notices"], json!(["steins.toml: unknown table `[nope]`; ignored"]));
+
+    proj.write("steins.toml", "[[policy]]\ndisable = [\"type.*\"]\nin = \"@nope\"\n");
+    let error = client.call_err("check", args);
+    assert_eq!(error["reason"], "config-error", "{error}");
+}

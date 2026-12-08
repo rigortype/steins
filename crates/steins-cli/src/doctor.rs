@@ -425,6 +425,20 @@ fn section_config(contradiction: &mut bool) -> (Section, ConfigOutcome) {
     let (check_cfg, profile_tbl, runtime_cfg, vouch_sites, require) = match config {
         Some(c) => {
             line!(sec, "  steins.toml: found");
+            // Validated, never listed: an entry is printed only beside its
+            // reach (ADR-0023), which takes an analysis doctor does not run.
+            match crate::policy_from_config(c.paths, c.policy, c.unknown) {
+                Ok((_, warnings)) => {
+                    for w in warnings {
+                        line!(sec, "  warning: {w}");
+                    }
+                }
+                Err(e) => {
+                    line!(sec, "  scoped policy: ERROR — {e}");
+                    line!(sec, "  (configuration contradiction — doctor exits 1, ADR-0054 §10)");
+                    *contradiction = true;
+                }
+            }
             let vouch_sites = c.transform.as_ref().and_then(|t| t.vouch.as_ref()).map_or(0, |v| v.sites.len());
             let require = c.doctor.map(|d| d.require).unwrap_or_default();
             (c.check, c.profile, c.runtime, vouch_sites, require)

@@ -14,10 +14,11 @@ use steins_db::EffectsPolicy;
 use steins_edit::{PartitionMap, VouchSet};
 use steins_infer::{FinalKeyword, OsFamily, RuntimePostures};
 
+use crate::policy::Policy;
 use crate::profile;
 
-/// `steins.toml` — `[transform.vouch]` (ADR-0046 §2) and
-/// `[transform.partitions]` (ADR-0047 §7). Unknown keys ignored.
+/// `steins.toml`, one field per top-level table. A table this struct does not
+/// name is ignored with a warning ([`SteinsConfig::unknown`]).
 #[derive(serde::Deserialize, Default)]
 pub(crate) struct SteinsConfig {
     pub(crate) transform: Option<TransformConfig>,
@@ -28,16 +29,29 @@ pub(crate) struct SteinsConfig {
     pub(crate) profile: Option<std::collections::BTreeMap<String, ProfileEntryConfig>>,
     /// The `[plugins]` section (ADR-0039/0068): the explicit plugin listing.
     pub(crate) plugins: Option<PluginsConfig>,
-    /// The `[paths]` section (issue #181): the no-manifest vendor-dir config
-    /// channel.
-    paths: Option<PathsConfig>,
+    /// The `[paths]` section: vendor dirs (issue #181) and the named path sets.
+    pub(crate) paths: Option<PathsConfig>,
+    /// `[[policy]]` (ADR-0023, issue #15), validated by [`Policy::from_config`]
+    /// so a mistake in it stays out of the lenient readers below.
+    pub(crate) policy: Option<toml::Value>,
     /// The `[doctor]` section (ADR-0054 §14 deferred-with-design, issue #268):
     /// `require`'s named posture-to-failure assertions.
     pub(crate) doctor: Option<DoctorConfig>,
     /// The `[effects]` section (ADR-0084 §1): the tolerated-effects policy and
     /// the attribution table it grips.
     pub(crate) effects: Option<EffectsConfig>,
+    /// Warnings for the tables and `[paths]` keys nothing reads, filled by
+    /// [`read_steins_config`].
+    #[serde(skip)]
+    pub(crate) unknown: Vec<String>,
 }
+
+/// The top-level tables [`SteinsConfig`] reads.
+const TABLES: &[&str] =
+    &["transform", "runtime", "check", "profile", "plugins", "paths", "policy", "doctor", "effects"];
+
+/// The keys [`PathsConfig`] reads.
+const PATHS_KEYS: &[&str] = &["vendor-dirs", "sets"];
 
 /// The `[effects]` section (ADR-0084 §1) — tolerated-effects policy. NOT a
 /// `[profile.*]` field (ADR-0050 §10): this changes which findings exist.
@@ -63,14 +77,17 @@ pub(crate) struct DoctorConfig {
     pub(crate) require: Vec<String>,
 }
 
-/// The `[paths]` section (issue #181): config channel for a project with no
-/// `composer.json`, consulted only at the vendor floor.
+/// The `[paths]` section: `vendor-dirs` (issue #181) is the config channel for
+/// a project with no `composer.json`, consulted only at the vendor floor;
+/// `sets` names the path sets `[[policy]]` refers to (ADR-0023).
 #[derive(serde::Deserialize, Default)]
-struct PathsConfig {
+pub(crate) struct PathsConfig {
     /// Extra vendor directory-name sequences, `/`-separated, matched
     /// whole-component like `vendor` (`vendor_proj/` never matches).
     #[serde(rename = "vendor-dirs", default)]
     vendor_dirs: Vec<String>,
+    /// `[paths.sets]`, validated with the policy that reads it.
+    sets: Option<toml::Value>,
 }
 
 /// The `[plugins]` section (ADR-0039/ADR-0068 §2). `allow = [...]`
@@ -244,9 +261,47 @@ pub(crate) fn read_steins_config() -> Result<Option<SteinsConfig>, String> {
         Ok(t) => t,
         Err(_) => return Ok(None),
     };
-    toml::from_str::<SteinsConfig>(&text)
-        .map(Some)
-        .map_err(|e| format!("{}: parse error ({e})", path.display()))
+    let mut config = toml::from_str::<SteinsConfig>(&text)
+        .map_err(|e| format!("{}: parse error ({e})", path.display()))?;
+    config.unknown = unknown_tables(&text);
+    Ok(Some(config))
+}
+
+/// One warning per top-level entry, or `[paths]` key, that nothing reads: a
+/// misspelled table would otherwise be silently without effect.
+fn unknown_tables(text: &str) -> Vec<String> {
+    let Ok(table) = toml::from_str::<toml::Table>(text) else { return Vec::new() };
+    let mut warnings = Vec::new();
+    for (key, value) in &table {
+        if !TABLES.contains(&key.as_str()) {
+            let what = match value {
+                toml::Value::Table(_) => format!("table `[{key}]`"),
+                toml::Value::Array(a) if a.iter().all(toml::Value::is_table) => {
+                    format!("table `[[{key}]]`")
+                }
+                _ => format!("key `{key}`"),
+            };
+            warnings.push(format!("steins.toml: unknown {what}; ignored"));
+        }
+    }
+    if let Some(toml::Value::Table(paths)) = table.get("paths") {
+        for key in paths.keys().filter(|k| !PATHS_KEYS.contains(&k.as_str())) {
+            warnings.push(format!("steins.toml [paths]: unknown key `{key}`; ignored"));
+        }
+    }
+    warnings
+}
+
+/// Resolve `[paths.sets]` and `[[policy]]` from an already-parsed config
+/// (ADR-0023). Returns the policy and every warning about unread config, the
+/// unknown tables included; `Err` is a config error (exit 2).
+pub(crate) fn policy_from_config(
+    paths: Option<PathsConfig>,
+    policy: Option<toml::Value>,
+    unknown: Vec<String>,
+) -> Result<(Policy, Vec<String>), String> {
+    let (policy, warnings) = Policy::from_config(paths.and_then(|p| p.sets), policy)?;
+    Ok((policy, unknown.into_iter().chain(warnings).collect()))
 }
 
 /// Derive the `[runtime]` pseudo-constants (ADR-0037 §2) from the

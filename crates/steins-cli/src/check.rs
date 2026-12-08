@@ -31,9 +31,11 @@ use steins_infer::{
 use steins_syntax::SourceTree;
 
 use crate::config::{
-    allow_list, effects_from_config, profiles_from_config, read_steins_config, runtime_from_config,
+    allow_list, effects_from_config, policy_from_config, profiles_from_config, read_steins_config,
+    runtime_from_config,
 };
 use crate::generation::{consume_cached_run, try_generation_check};
+use crate::policy::{Policy, Reach};
 use crate::progress::progress_for;
 use crate::project::{
     BYTE_LOSSY_REASON, LoadedProject, byte_lossy_paths, collect_files, drop_byte_lossy_edits,
@@ -117,7 +119,7 @@ impl CheckArgs {
     }
 
     /// The analysis this command line asks for over `files`. `check` says the
-    /// `[runtime]` warnings on stderr, after the boundary notices.
+    /// config warnings on stderr, after the boundary notices.
     fn request<'a>(&'a self, files: &'a [PathBuf], progress: Progress) -> CheckRequest<'a> {
         CheckRequest {
             files,
@@ -127,7 +129,7 @@ impl CheckArgs {
             no_php: self.no_php,
             no_cache: self.no_cache,
             vendor_diagnostics: self.vendor_diagnostics,
-            runtime_warnings_on_stderr: true,
+            warnings_on_stderr: true,
             progress,
         }
     }
@@ -183,7 +185,7 @@ pub(crate) fn run_check(args: &[String]) -> ExitCode {
         errln!("{SOUND_SUBSET_NOTICE}");
     }
 
-    let CheckOutcome { surface, loaded, inline, vendor_suppressed, .. } =
+    let CheckOutcome { surface, loaded, suppression, .. } =
         match analyze_check(&args.request(&files, progress.clone())) {
             Ok(outcome) => outcome,
             Err(e) => {
@@ -192,6 +194,7 @@ pub(crate) fn run_check(args: &[String]) -> ExitCode {
             }
         };
     let (db, project, texts) = (&loaded.db, loaded.project, &loaded.texts);
+    let Suppression { inline, vendor_suppressed, policy } = suppression;
 
     // Files whose walk panicked (issue #895 D3). Their findings are missing, so
     // the run's verdict is the tool's failure rather than the code's.
@@ -208,6 +211,11 @@ pub(crate) fn run_check(args: &[String]) -> ExitCode {
                 "steins: not writing the baseline: {panicked} file(s) panicked in analysis, so their findings are missing from this run"
             );
             return ExitCode::from(2);
+        }
+        // What policy removed is not captured, and the reach says how much
+        // that was (ADR-0023).
+        for (index, reach) in policy.iter().enumerate() {
+            errln!("steins: {}", reach.line(index));
         }
         return write_baseline(&file, &inline.kept, texts, &surface);
     }
@@ -244,6 +252,7 @@ pub(crate) fn run_check(args: &[String]) -> ExitCode {
         surface: &surface,
         accounting: render::Accounting {
             vendor_suppressed,
+            policy: &policy,
             suppressed: inline.suppressed,
             baselined,
             stale,
@@ -287,24 +296,32 @@ pub(crate) struct CheckRequest<'a> {
     /// Skip the generation lifecycle and run the cold pipeline.
     pub(crate) no_cache: bool,
     pub(crate) vendor_diagnostics: bool,
-    /// Whether the `[runtime]` warnings are said on stderr, after the boundary
+    /// Whether the config warnings are said on stderr, after the boundary
     /// notices. `check` says them there; the MCP tool carries them in its reply
     /// document instead, and saying them on stderr too would say them twice.
-    pub(crate) runtime_warnings_on_stderr: bool,
+    pub(crate) warnings_on_stderr: bool,
     /// The opt-in progress channel (issue #885); off for the MCP surface, whose
     /// stderr is a log rather than a progress display.
     pub(crate) progress: Progress,
 }
 
-/// What a check hands its report: the surface it displays under, the
-/// `[runtime]` warnings, the salsa view (for `--fix` and the baseline
-/// machinery), the inline outcome and the vendor count.
+/// What a check hands its report: the surface it displays under, the config
+/// warnings, the salsa view (for `--fix` and the baseline machinery) and what
+/// the suppression channels made of the findings.
 pub(crate) struct CheckOutcome {
     pub(crate) surface: profile::Surface,
-    pub(crate) runtime_warnings: Vec<String>,
+    pub(crate) config_warnings: Vec<String>,
     pub(crate) loaded: LoadedProject,
+    pub(crate) suppression: Suppression,
+}
+
+/// The findings after the vendor, surface, policy and inline channels, with
+/// each channel's accounting.
+pub(crate) struct Suppression {
     pub(crate) inline: InlineOutcome,
     pub(crate) vendor_suppressed: usize,
+    /// One row per applied `[[policy]]` entry, in declaration order.
+    pub(crate) policy: Vec<Reach>,
 }
 
 /// Why a check could not start: exit 2 on the command line, a named refusal
@@ -331,7 +348,7 @@ impl std::fmt::Display for SetupError {
 /// The analysis comes through the generation lifecycle unless the request says
 /// `no_cache`, and falls back to the cold pipeline in silence. Either arm
 /// prints the same boundary notices in the same order — plugin refusals, the
-/// effect label vocabulary, attribution hygiene, then the `[runtime]` warnings
+/// effect label vocabulary, attribution hygiene, then the config warnings
 /// when the request wants them on stderr — and runs the `[runtime]` postures
 /// whole: every posture is part of the generation's identity, so declaring
 /// some of them on one arm and all of them on the other would key two stores
@@ -340,10 +357,12 @@ pub(crate) fn analyze_check(req: &CheckRequest<'_>) -> Result<CheckOutcome, Setu
     // Parse `./steins.toml` once, up front (ADR-0050 §7/ADR-0052 §5 N2): a
     // malformed file (incl. an unknown `[runtime]` key) is exit 2, never warn-and-proceed.
     let config = read_steins_config().map_err(SetupError::Config)?;
-    let (check_cfg, profile_tbl, runtime_cfg, plugin_allow, effects_cfg) = match config {
-        Some(c) => (c.check, c.profile, c.runtime, allow_list(c.plugins), c.effects),
-        None => (None, None, None, None, None),
-    };
+    let c = config.unwrap_or_default();
+    let (check_cfg, profile_tbl, runtime_cfg) = (c.check, c.profile, c.runtime);
+    let (plugin_allow, effects_cfg) = (allow_list(c.plugins), c.effects);
+    // `[[policy]]` (ADR-0023), resolved up front: a bad entry is exit 2 too.
+    let (policy, unread) =
+        policy_from_config(c.paths, c.policy, c.unknown).map_err(SetupError::Config)?;
     let effects_policy = effects_from_config(effects_cfg, req.no_tolerated_effects);
 
     // Active display surface (ADR-0050 §5), resolved before analysis (config
@@ -355,8 +374,9 @@ pub(crate) fn analyze_check(req: &CheckRequest<'_>) -> Result<CheckOutcome, Setu
     // `[runtime]` pseudo-constants (ADR-0037 §2), resolved up front (pure;
     // an unknown value on a known key warns — printed in each arm below at
     // the same point it always was — and keeps the safe default).
-    let (postures, runtime_warnings) = runtime_from_config(runtime_cfg);
-    let said: &[String] = if req.runtime_warnings_on_stderr { &runtime_warnings } else { &[] };
+    let (postures, mut config_warnings) = runtime_from_config(runtime_cfg);
+    config_warnings.extend(unread);
+    let said: &[String] = if req.warnings_on_stderr { &config_warnings } else { &[] };
 
     // The frozen-generation lifecycle (ADR-0092 §5): how a check runs unless
     // `--no-cache` says otherwise (ADR-0020 amendment, issue #525). Silent in
@@ -373,8 +393,11 @@ pub(crate) fn analyze_check(req: &CheckRequest<'_>) -> Result<CheckOutcome, Setu
     // inline). Baseline stays out: it's the CI ratchet, this command's own
     // argument. The cached arm supplies the orchestrator's own trees so the
     // inline scan re-parses nothing; the cold arm reads the salsa parse memo.
-    let (loaded, inline, vendor_suppressed) = match cached {
-        Some(run) => consume_cached_run(run, &surface, req.vendor_diagnostics),
+    // Both run the channels after the analysis, so a stored generation holds
+    // findings no policy has touched.
+    let channels = Channels { surface: &surface, policy: &policy, vendor: req.vendor_diagnostics };
+    let (loaded, suppression) = match cached {
+        Some(run) => consume_cached_run(run, &channels),
         None => {
             // One folder for the whole run: owns the sidecar + fold memo, so repeated
             // calls across files never re-spawn or re-fold.
@@ -400,13 +423,12 @@ pub(crate) fn analyze_check(req: &CheckRequest<'_>) -> Result<CheckOutcome, Setu
                 postures,
                 &req.progress,
             );
-            let (inline, vendor_suppressed) =
-                suppression_pipeline(&loaded, findings, &surface, req.vendor_diagnostics);
-            (loaded, inline, vendor_suppressed)
+            let suppression = suppression_pipeline(&loaded, findings, &channels);
+            (loaded, suppression)
         }
     };
     req.progress.phase("suppress");
-    Ok(CheckOutcome { surface, runtime_warnings, loaded, inline, vendor_suppressed })
+    Ok(CheckOutcome { surface, config_warnings, loaded, suppression })
 }
 
 /// The one order a check displays findings in: path, line, column, id.
@@ -632,12 +654,6 @@ fn write_fixes(
     FixRun { applied: true, files_written: written, refusal: None, skipped: Vec::new() }
 }
 
-/// The `[[policy]]` scoped enable/disable stage (ADR-0050 §6): currently an
-/// identity, keeping the vendor→surface→policy→inline→baseline order real.
-fn apply_policy_stage(findings: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    findings
-}
-
 /// Write a baseline file from inline-surviving findings (ADR-0022
 /// `--set-baseline`); never affects exit code. Header records capture surface (ADR-0050 §8).
 fn write_baseline(
@@ -769,14 +785,21 @@ fn match_baseline(
     (reported, baselined, stale, surface_notice)
 }
 
+/// What the channels before the inline scan are configured with.
+pub(crate) struct Channels<'a> {
+    pub(crate) surface: &'a profile::Surface,
+    pub(crate) policy: &'a Policy,
+    /// `--vendor-diagnostics`: show what the vendor filter would drop.
+    pub(crate) vendor: bool,
+}
+
 /// Suppression channels, ADR-0050 §6 order: vendor → surface → policy →
 /// inline. Baseline deliberately NOT here — a per-invocation argument.
 pub(crate) fn suppression_pipeline(
     loaded: &LoadedProject,
     findings: Vec<Diagnostic>,
-    surface: &profile::Surface,
-    vendor_diagnostics: bool,
-) -> (steins_infer::InlineOutcome, usize) {
+    channels: &Channels<'_>,
+) -> Suppression {
     let db = &loaded.db;
     let trees: Vec<&SourceTree> = loaded.inputs.iter().map(|&sf| parse_tree(db, sf)).collect();
     let file_pairs: Vec<(String, &SourceTree)> = loaded
@@ -785,7 +808,7 @@ pub(crate) fn suppression_pipeline(
         .zip(trees.iter())
         .map(|(&sf, &t)| (sf.path(db).to_owned(), t))
         .collect();
-    suppression_over(&loaded.layout, file_pairs, findings, surface, vendor_diagnostics)
+    suppression_over(&loaded.layout, file_pairs, findings, channels)
 }
 
 /// The pipeline proper, over trees the caller already holds — the seam the
@@ -795,9 +818,8 @@ pub(crate) fn suppression_over(
     layout: &steins_db::ProjectLayout,
     file_pairs: Vec<(String, &SourceTree)>,
     findings: Vec<Diagnostic>,
-    surface: &profile::Surface,
-    vendor_diagnostics: bool,
-) -> (steins_infer::InlineOutcome, usize) {
+    channels: &Channels<'_>,
+) -> Suppression {
     // `internal.panic` (issue #895 D3) is a claim about the tool, not the code:
     // it rides outside every channel below — vendor, surface, policy, inline —
     // and joins the meta-diagnostics, which the baseline never sees either.
@@ -807,7 +829,7 @@ pub(crate) fn suppression_over(
     // Vendor filtering FIRST (ADR-0015): suppressed by default, must not eat a
     // baseline entry. `--vendor-diagnostics` opts back in.
     let mut vendor_suppressed = 0usize;
-    if !vendor_diagnostics {
+    if !channels.vendor {
         let before = findings.len();
         findings.retain(|d| !layout.is_vendor(&d.path));
         vendor_suppressed = before - findings.len();
@@ -815,10 +837,10 @@ pub(crate) fn suppression_over(
 
     // Profile surface (ADR-0050 §6): bare `check` shows proof + mechanics;
     // named profiles opt into contracts. Mechanics ids stay on always (§1).
-    findings.retain(|d| surface.is_surfaced(d));
+    findings.retain(|d| channels.surface.is_surfaced(d));
 
-    // Scoped policy, third stage (ADR-0050 §6); currently an identity.
-    let findings = apply_policy_stage(findings);
+    // Scoped policy, third stage (ADR-0050 §6; ADR-0023).
+    let (findings, policy) = channels.policy.apply(findings);
 
     // Inline `@steins-ignore` next (ADR-0023): suppressed findings skip the baseline.
     let mut inline = apply_inline_ignores(findings, &file_pairs);
@@ -829,7 +851,7 @@ pub(crate) fn suppression_over(
         d.id != SUPPRESS_UNMATCHED_ID || !panics.iter().any(|p| p.path == d.path)
     });
     inline.meta.extend(panics);
-    (inline, vendor_suppressed)
+    Suppression { inline, vendor_suppressed, policy }
 }
 
 #[cfg(test)]

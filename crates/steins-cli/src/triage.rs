@@ -32,6 +32,7 @@ use std::process::{Command, ExitCode, Stdio};
 use serde::{Deserialize, Serialize};
 
 use crate::Format;
+use crate::policy::Reach;
 
 // The check document (input)
 
@@ -52,6 +53,9 @@ struct CheckDocument {
     suppressed: usize,
     #[serde(default)]
     baselined: usize,
+    /// The `[[policy]]` entries with their reach; absent without a policy.
+    #[serde(default)]
+    policy: Vec<Reach>,
 }
 
 /// One finding of the stream. `layer` and `level` are the ADR-0050 additive
@@ -125,6 +129,9 @@ pub struct HeldBack {
     pub vendor_suppressed: usize,
     pub suppressed: usize,
     pub baselined: usize,
+    /// One row per `[[policy]]` entry with its `reason` and reach (ADR-0023).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) policy: Vec<Reach>,
 }
 
 /// One diagnostic id's row in the distribution.
@@ -297,6 +304,7 @@ fn aggregate(doc: &CheckDocument, source: Source, hotspot_limit: usize) -> Triag
             vendor_suppressed: doc.vendor_suppressed,
             suppressed: doc.suppressed,
             baselined: doc.baselined,
+            policy: doc.policy.clone(),
         },
     };
 
@@ -545,6 +553,9 @@ pub fn render_text(r: &TriageReport) -> String {
         "  held back: vendor {}, inline ignores {}, baseline {}\n",
         h.vendor_suppressed, h.suppressed, h.baselined
     ));
+    for (index, reach) in h.policy.iter().enumerate() {
+        out.push_str(&format!("  {}\n", reach.line(index)));
+    }
 
     out.push_str("\nDistribution\n");
     if r.distribution.is_empty() {

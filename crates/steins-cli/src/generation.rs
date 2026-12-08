@@ -49,8 +49,7 @@ use steins_infer::{
 };
 use steins_syntax::{SourceTree, Utf8Loss};
 
-use crate::check::{CheckRequest, suppression_over};
-use crate::profile;
+use crate::check::{Channels, CheckRequest, Suppression, suppression_over};
 use crate::project::{LoadedProject, assemble_loaded, resolve_layout};
 
 /// What the cached path hands the downstream pipeline: the same
@@ -173,9 +172,8 @@ pub(crate) fn try_generation_check(
 /// degraded run says them once, from the cold path.
 pub(crate) fn consume_cached_run(
     run: CachedRun,
-    surface: &profile::Surface,
-    vendor_diagnostics: bool,
-) -> (LoadedProject, steins_infer::InlineOutcome, usize) {
+    channels: &Channels<'_>,
+) -> (LoadedProject, Suppression) {
     let CachedRun { loaded, findings, trees, directive_files, notices } = run;
     for notice in &notices {
         errln!("steins: {notice}");
@@ -191,9 +189,8 @@ pub(crate) fn consume_cached_run(
         .filter(|(path, _)| named.contains(path.as_str()) || directive_files.contains(path))
         .map(|(path, tree)| (path.clone(), &**tree))
         .collect();
-    let (inline, vendor_suppressed) =
-        suppression_over(&loaded.layout, pairs, findings, surface, vendor_diagnostics);
-    (loaded, inline, vendor_suppressed)
+    let suppression = suppression_over(&loaded.layout, pairs, findings, channels);
+    (loaded, suppression)
 }
 
 /// Where a run's store lives: the outermost governing root, or — manifest-less
