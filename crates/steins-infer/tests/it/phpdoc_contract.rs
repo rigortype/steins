@@ -1071,3 +1071,27 @@ fn a_class_named_resource_does_not_shadow_the_docblock_type() {
     // object of no migrated class (ADR-0097 §2.6) and a docblock violation.
     assert_eq!(param_count(&format!("{src}f(new Resource());")), 1);
 }
+
+/// An integer literal in a type means its value, whatever base spells it:
+/// phpdoc-parser 2.6 normalizes `0x10`, `0b11`, `0o17` and `017` to decimal
+/// before PHPStan reads them. Read as decimal they were no number at all, and
+/// the literal check took that for "unequal" and rejected `16` against
+/// `@param 0x10`.
+#[test]
+fn a_non_decimal_integer_literal_admits_its_value() {
+    let src = "<?php\n/** @param 0x10|0b11|0o17|017|-0x1_0 $x */\nfunction f(int $x): void {}\n";
+    for ok in ["16", "3", "15", "-16"] {
+        assert_eq!(param_count(&format!("{src}f({ok});\n")), 0, "{ok}");
+    }
+    // The values the literals do not spell are still rejected.
+    assert_eq!(param_count(&format!("{src}f(10);\n")), 1);
+    // A shape key and an int range bound read the same way.
+    let key = "<?php\n/** @param array{0x1: string} $a */\nfunction k(array $a): void {}\n";
+    assert_eq!(param_count(&format!("{key}k([1 => 'x']);\n")), 0);
+    let range = "<?php\n/** @param int<0, 0xff> $b */\nfunction b(int $b): void {}\n";
+    assert_eq!(param_count(&format!("{range}b(255);\n")), 0);
+    assert_eq!(param_count(&format!("{range}b(256);\n")), 1);
+    // A literal past `i64` says nothing, rather than "unequal".
+    let big = "<?php\n/** @param 18446744073709551616 $x */\nfunction g(int $x): void {}\n";
+    assert_eq!(param_count(&format!("{big}g(1);\n")), 0);
+}

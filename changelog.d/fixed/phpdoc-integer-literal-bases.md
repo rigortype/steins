@@ -1,0 +1,1 @@
+- **An integer literal written in hex, binary or octal in a phpdoc type now means its value, as phpdoc-parser 2.6 reads it.** `@param 0x10|0b11 $x` used to reject `16` and `3` with `phpdoc.param-mismatch` under the strict profile; those findings disappear, and an array-shape key or `int<…>` bound spelled that way now checks by its value instead of declaring nothing.

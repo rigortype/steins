@@ -2362,12 +2362,16 @@ fn accepts_const(c: &ConstExpr, v: &CVal) -> Tri {
     };
     let yes_no = |b: bool| if b { Tri::Yes } else { Tri::No };
     match c {
-        ConstExpr::Int(s) => match (s.parse::<i64>().ok(), scalar) {
+        // A literal Steins cannot read as a number (one past `i64`) says nothing
+        // about the value: `Maybe`, never the `No` that "unequal" would be.
+        ConstExpr::Int(s) => match (steins_contract::int_literal_value(s), scalar) {
             (Some(n), ArgValue::Int(i)) => yes_no(*i == n),
+            (None, _) => Tri::Maybe,
             _ => Tri::No,
         },
-        ConstExpr::Float(s) => match (s.parse::<f64>().ok(), scalar) {
+        ConstExpr::Float(s) => match (s.replace('_', "").parse::<f64>().ok(), scalar) {
             (Some(n), ArgValue::Float(f)) => yes_no(*f == n),
+            (None, _) => Tri::Maybe,
             _ => Tri::No,
         },
         ConstExpr::Str(lit) => match scalar {

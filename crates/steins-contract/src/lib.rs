@@ -1480,7 +1480,7 @@ fn lower_int_range(args: &[steins_phpdoc::ast::GenericArg]) -> ContractTy {
         match &ty.kind {
             TypeKind::Identifier(id) if id.eq_ignore_ascii_case("min") => Some(i64::MIN),
             TypeKind::Identifier(id) if id.eq_ignore_ascii_case("max") => Some(i64::MAX),
-            TypeKind::Const(ConstExpr::Int(s)) => s.replace('_', "").parse().ok(),
+            TypeKind::Const(ConstExpr::Int(s)) => int_literal_value(s),
             _ => {
                 let _ = default;
                 None
@@ -1507,9 +1507,7 @@ fn lower_float_range(args: &[steins_phpdoc::ast::GenericArg]) -> ContractTy {
             TypeKind::Identifier(id) if id.eq_ignore_ascii_case("max") => Some(f64::INFINITY),
             TypeKind::Const(ConstExpr::Float(s)) => s.replace('_', "").parse::<f64>().ok(),
             #[allow(clippy::cast_precision_loss)]
-            TypeKind::Const(ConstExpr::Int(s)) => {
-                s.replace('_', "").parse::<i64>().ok().map(|n| n as f64)
-            }
+            TypeKind::Const(ConstExpr::Int(s)) => int_literal_value(s).map(|n| n as f64),
             _ => None,
         }
     };
@@ -1541,7 +1539,7 @@ pub fn shape_keys(shape: &steins_phpdoc::ast::ArrayShape) -> Option<Vec<CKey>> {
     for item in &shape.items {
         let key = match &item.key {
             None => CKey::Int(next_int.next()?),
-            Some(ShapeKey::Int(s)) => CKey::Int(s.replace('_', "").parse::<i64>().ok()?),
+            Some(ShapeKey::Int(s)) => CKey::Int(int_literal_value(s)?),
             Some(ShapeKey::Str(lit)) => norm_shape_key(&string_lit_value(lit)),
             Some(ShapeKey::Ident(name)) => norm_shape_key(name),
             Some(ShapeKey::ConstFetch { .. }) => return None,
@@ -1927,11 +1925,48 @@ fn contract_key_class(ty: &ContractTy) -> KeyClass {
     }
 }
 
+/// The value of a phpdoc integer literal as written — decimal, `0x`/`0b`/`0o`,
+/// or a leading-`0` octal, with an optional sign and `_` separators — or
+/// `None` when it does not fit an `i64`.
+///
+/// phpstan/phpdoc-parser 2.6 normalizes every integer literal to decimal before
+/// PHPStan reads it (`IntegerLiteralNormalizer::normalizeToDecimal`), so `0x10`
+/// in a type means `16`. Parsing the spelling as decimal read it as no number at
+/// all, and a value check that took "no number" for "not equal" rejected `16`
+/// against `@param 0x10`. Every consumer reads the value through here; the AST
+/// keeps the spelling, which is what the 2.3 oracle's canonical form prints.
+#[must_use]
+pub fn int_literal_value(literal: &str) -> Option<i64> {
+    let literal = literal.replace('_', "");
+    let (negative, digits) = match literal.as_bytes().first() {
+        Some(b'-') => (true, &literal[1..]),
+        Some(b'+') => (false, &literal[1..]),
+        _ => (false, literal.as_str()),
+    };
+    let prefix = digits.get(..2).map(str::to_ascii_lowercase);
+    let (radix, body) = match prefix.as_deref() {
+        Some("0x") => (16, &digits[2..]),
+        Some("0b") => (2, &digits[2..]),
+        Some("0o") => (8, &digits[2..]),
+        _ if digits.len() > 1
+            && digits.starts_with('0')
+            && digits.bytes().all(|b| (b'0'..=b'7').contains(&b)) =>
+        {
+            (8, &digits[1..])
+        }
+        _ => (10, digits),
+    };
+    if body.is_empty() || body.starts_with(['+', '-']) {
+        return None;
+    }
+    // Through `i128` so `-0x8000000000000000` (`PHP_INT_MIN`) still fits.
+    let magnitude = i128::from_str_radix(body, radix).ok()?;
+    i64::try_from(if negative { -magnitude } else { magnitude }).ok()
+}
+
 fn lower_const(c: &ConstExpr) -> ContractTy {
     match c {
-        ConstExpr::Int(s) => {
-            s.replace('_', "").parse().map_or(ContractTy::Opaque, ContractTy::LitInt)
-        }
+        ConstExpr::Int(s) => int_literal_value(s).map_or(ContractTy::Opaque, ContractTy::LitInt),
         ConstExpr::Float(s) => {
             s.replace('_', "").parse().map_or(ContractTy::Opaque, ContractTy::LitFloat)
         }
@@ -2215,6 +2250,37 @@ mod known_unenforced_tests {
 }
 
 /// `int-mask<…>` / `int-mask-of<…>` — PHPStan's `expandIntMaskToType`.
+#[cfg(test)]
+mod int_literal_tests {
+    use super::int_literal_value as v;
+
+    /// `IntegerLiteralNormalizer::normalizeToDecimal`, case for case.
+    #[test]
+    fn every_base_reads_its_value() {
+        assert_eq!(v("16"), Some(16));
+        assert_eq!(v("0x10"), Some(16));
+        assert_eq!(v("0X1f"), Some(31));
+        assert_eq!(v("0b101"), Some(5));
+        assert_eq!(v("0o17"), Some(15));
+        assert_eq!(v("017"), Some(15));
+        assert_eq!(v("08"), Some(8)); // not all octal digits: decimal
+        assert_eq!(v("0"), Some(0));
+        assert_eq!(v("-0x10"), Some(-16));
+        assert_eq!(v("+0b11"), Some(3));
+        assert_eq!(v("1_000"), Some(1000));
+        assert_eq!(v("0x7fff_ffff_ffff_ffff"), Some(i64::MAX));
+        assert_eq!(v("-0x8000000000000000"), Some(i64::MIN));
+    }
+
+    #[test]
+    fn what_does_not_fit_or_is_no_number_is_none() {
+        assert_eq!(v("18446744073709551616"), None);
+        assert_eq!(v("0x"), None);
+        assert_eq!(v("0x-1"), None);
+        assert_eq!(v(""), None);
+    }
+}
+
 #[cfg(test)]
 mod int_mask_tests {
     use super::*;
