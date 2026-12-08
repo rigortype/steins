@@ -555,3 +555,54 @@ off under a `goto` like the sided shields, and can only remove findings. It also
 a default-floor false positive that predates the slice: `if (isset($v)) { echo $u; }` and
 `isset($v) ? $u : 1` over a never-bound `$v` reported `$u`. The `&&`/`||` right operand
 does not take the rule, so `isset($v) && print($u)` over a never-bound `$v` still reports.
+
+## Amendment (2026-12-08): `#[\Override]` with nothing to override is `override.no-parent-member` (issues #1184, #1154) — PENDING ratification
+
+**Status: PENDING ratification.** PHP checks its own `#[\Override]` when it links a
+class: a method from 8.3, a property from 8.5 and a class constant or enum case from
+8.6 that carries the attribute while no parent class or interface declares a member
+of that name is a fatal ("C::m() has #[\Override] attribute, but no matching parent
+method exists", "… parent property …", "… parent constant …"). These were silent.
+One new id, `override.no-parent-member`, proof layer, `Default` floor, the same
+consequence and the same declaration graph as the rest of the `override.*` family.
+One implementation serves the three member kinds; #1154's constant and enum-case
+form lands here.
+
+**Version gate.** The run's analysis floor (ADR-0049's window amendment) decides:
+the member kind is judged only when the floor is at or above the minor that checks
+it. Below it PHP 8.2 ignores the attribute and 8.3 to 8.5 refuse an unknown target
+with a different fatal ("Attribute "Override" cannot target property (allowed
+targets: method)"), which this id would misname. A floor that is unknown (no
+declared target and no engine, or a declaration the parser cannot read) is silence.
+
+**Closure.** The requirement walks drop an interface nothing declares, since it can
+only add a requirement. An `#[\Override]` asks whether any ancestor declares the
+member, so this id enumerates under a total closure (`overrides::Closure::Total`):
+an interface that no project file declares and the analysing PHP cannot answer ends
+the claim, as an unknown parent does for every id of the family. Engine ancestors
+are read through `reflected_class` under the 2026-10-11 amendment's gate; a
+reflected member counts unless it is private.
+
+Each row was run with `php -n` on 8.2.33, 8.3.33, 8.4.25, 8.5.10 and 8.6.0.
+
+| subject | verdict |
+| --- | --- |
+| method, property or constant no ancestor declares | fire from 8.3 / 8.5 / 8.6 |
+| the same over a **private** parent member only | fire: not inherited |
+| a public, protected, static or abstract parent member; an interface member; an engine parent's or interface's member; a member a parent holds through a trait | silent |
+| a property an interface requires (`public int $x { get; }`) or a parent declares hooked | silent: the interface's property names are now lowered (`ClassDecl::interface_properties`) |
+| a promoted constructor property; every item of `public int $x, $y` | judged as a property |
+| an enum method, constant or case | judged against the enum's interfaces |
+| `__toString` with no `Stringable` written | decline: PHP adds `Stringable` |
+| a subject that uses a trait | decline: a trait's abstract method satisfies the attribute, and a trait method's own attribute is checked at the importer |
+| an interface or trait subject, an anonymous class | not judged in v1 |
+| a property subject whose ancestor uses a trait | decline: a trait's hooked property is not lowered |
+| an unknown or ambiguous ancestor, a misshapen edge, a declining trait composition, a duplicate subject | decline |
+| a project class named `Override` that is not conditional | decline; a conditional one is a polyfill that binds only where the engine lacks the class |
+| a namespaced `#[Override]` with no import | silent: it names `Ns\Override` (PHP runs it clean) |
+| a declaration in a proven-dead region | skipped, as the family skips it |
+
+The attribute is read at lowering: a member's `override_attr` is set when an
+attribute name resolves, as a class name does through the namespace and its `use`
+imports, to the global `Override`. The finding sits at the member's name (a
+property's at its declaration) and the message names the member as PHP does.

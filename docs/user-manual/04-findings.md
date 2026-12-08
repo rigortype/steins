@@ -148,11 +148,11 @@ is the authoritative answer for a given binary — two lines out of its
 ```
 $ steins doctor --no-php .
   active profile: `default` (from built-in default)
-  surface: layers [mechanics, proof], 49 checked id(s)
+  surface: layers [mechanics, proof], 50 checked id(s)
 ```
 
-Today that count runs 49 ids at `default`, 50 at `throws-direct`, 67 at
-`contracts`, 77 at `strict` and 68 at `pedantic`. The profiles, the baseline
+Today that count runs 50 ids at `default`, 51 at `throws-direct`, 68 at
+`contracts`, 78 at `strict` and 69 at `pedantic`. The profiles, the baseline
 ratchet that makes raising one survivable, and user-defined profiles all live in
 [chapter 5](05-profiles-and-baseline.md). The normative rules for layers,
 facets, and suppression are in
