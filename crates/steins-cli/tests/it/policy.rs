@@ -189,6 +189,7 @@ fn json_and_sarif_carry_the_reach() {
     assert_eq!(
         doc["policy"],
         serde_json::json!([{
+            "entry": 1,
             "disable": ["type.*"],
             "in": ["@tests"],
             "reason": "tests pass wrong types on purpose",
@@ -211,6 +212,52 @@ fn triage_shows_each_entry_with_its_reach() {
         "{}",
         r.stdout
     );
+}
+
+/// Reach rows carry the entry's position in the file, so an unapplied entry
+/// above does not renumber the ones below it.
+#[test]
+fn a_skipped_entry_keeps_the_numbering_of_the_declared_ones() {
+    let dir = project(
+        "ordinal",
+        "[[policy]]\ndisable = [\"type.*\"]\nin = \"src/**\"\ntypo = 1\n\n\
+         [[policy]]\ndisable = [\"type.*\"]\nin = \"tests/**\"\n",
+    );
+    let r = run_in(&dir, CHECK);
+    assert!(r.stderr.contains("[[policy]] #1: unknown key `typo`"), "{}", r.stderr);
+    assert!(r.stdout.contains("[[policy]] #2 suppressed 1 finding(s)"), "{}", r.stdout);
+    assert!(!r.stdout.contains("[[policy]] #1"), "{}", r.stdout);
+
+    let r = run_in(&dir, &["check", "--no-php", "--no-cache", "--format", "json", "src", "tests"]);
+    let doc: serde_json::Value = serde_json::from_str(&r.stdout).expect("json");
+    assert_eq!(doc["policy"][0]["entry"], 2, "{}", r.stdout);
+    let r = run_in(&dir, &["triage", "--no-php", "src", "tests"]);
+    assert!(r.stdout.contains("[[policy]] #2 suppressed 1 finding(s)"), "{}", r.stdout);
+}
+
+/// An absolute argument that enters the project through a symlink is followed up
+/// to the project directory only: below it, paths keep their spelling, so a
+/// symlinked file or directory inside the tree stays where the glob names it.
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_project_keeps_in_tree_symlinks_as_spelled() {
+    use std::os::unix::fs::symlink;
+    let dir = project("linked", TESTS_SET);
+    write(&dir, "lib/L.php", &bad_call("width_lib"));
+    symlink("../src/A.php", dir.join("tests/linkfile.php")).expect("file link");
+    symlink("../lib", dir.join("tests/linkdir")).expect("dir link");
+    let link = dir.with_extension("link");
+    let _ = std::fs::remove_file(&link);
+    symlink(&dir, &link).expect("project link");
+    for tail in ["tests/linkfile.php", "tests/linkdir/L.php", "src/../tests/linkfile.php"] {
+        for root in [&link, &dir] {
+            let arg = root.join(tail).to_string_lossy().into_owned();
+            let r = run_in(&dir, &["check", "--no-php", "--no-cache", &arg]);
+            assert!(finding_lines(&r.stdout).is_empty(), "{arg}:\n{}", r.stdout);
+            assert!(r.stdout.contains("[[policy]] #1 suppressed 1"), "{arg}:\n{}", r.stdout);
+        }
+    }
+    std::fs::remove_file(&link).expect("unlink");
 }
 
 /// Every output format of a project that declares neither table is the output

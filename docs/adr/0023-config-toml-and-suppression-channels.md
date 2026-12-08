@@ -145,5 +145,8 @@ body's example, which narrows by `where`, does not load yet.
 
 **Left.** The `where` matchers; `enable` and its later-entry-wins precedence
 (ADR-0050 §6); the opt-in `suppress.missing-reason`; applying a policy to
-`annotate`, which today runs no suppression channel.
+`annotate`, which today runs no suppression channel. Also open: a scope is
+matched against the one spelling the walk reports, and the walk keeps the first
+spelling of a file it reaches twice, so a symlink in an earlier-sorting
+directory moves the real file's findings into that directory's scope.
 
