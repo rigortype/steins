@@ -1,0 +1,1 @@
+- **`steins check` uses much less memory.** Parsed files no longer keep unused buffer capacity: on the public corpus (6,670 files, `--no-php`) the peak memory footprint fell by about 40% with `--no-cache` and by about 36% on a cold store. A warm run is unchanged, and findings are unchanged (issue #890).
