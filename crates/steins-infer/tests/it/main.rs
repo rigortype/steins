@@ -176,6 +176,7 @@ mod property_defaults;
 mod property_hook_bodies;
 mod property_maybe_undefined;
 mod pure_expr_stmt;
+mod readonly_clone_window;
 mod reference_suite_pins;
 mod reflected_class_world;
 mod region_purity;

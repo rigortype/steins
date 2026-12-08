@@ -11,6 +11,7 @@ use steins_syntax::{CatchClause, NativeType, Param, Span, Stmt, StmtKind, TypeMe
 
 use crate::annotate::LineFact;
 use crate::assert_harness::{MuteObservers, observers_muted};
+use crate::clone_window::Entry;
 use crate::contract::IsA;
 use crate::env::{Descent, Known, Store, join_envs};
 use crate::fold::Folder;
@@ -316,7 +317,8 @@ fn bind_caught(
         store.contract.insert(var.to_owned(), arms);
     }
     let shadow = cx.scope_template_shadow(w.scope);
-    if let Some(obj) = seed_declared_param_object(cx, &param, None, &shadow) {
+    let entry = Entry::of_param(&w.scope.owner);
+    if let Some(obj) = seed_declared_param_object(cx, &param, None, &shadow, entry) {
         let id = w.fresh_id();
         store.heap.insert(id, obj);
         store.refs.insert(var.to_owned(), id);

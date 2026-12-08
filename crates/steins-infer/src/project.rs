@@ -318,6 +318,9 @@ pub(crate) struct Index {
     /// Which class-likes declare each property, and which import each trait: built on the
     /// first property drop that asks ([`Self::property_declarers`]).
     property_declarers: Lazy<PropertyDeclarers>,
+    /// Every `__clone` of the universe with what it reaches: built on the first
+    /// readonly entry that asks ([`Self::clone_hooks`]).
+    clone_hooks: Lazy<Vec<crate::clone_window::CloneHook>>,
     /// The classes and interfaces the universe's anonymous classes extend or
     /// implement, as resolved in their files (ADR-0099 §4.4).
     anonymous_subclass_parents: HashSet<String>,
@@ -409,6 +412,7 @@ impl Index {
             destructor_classes: m.destructor_classes,
             destructor_ancestors: Lazy::default(),
             property_declarers: Lazy::default(),
+            clone_hooks: Lazy::default(),
             anonymous_subclass_parents: m.anonymous_subclass_parents,
             anonymous_classes: m.anonymous_classes.into_iter().collect(),
             constants: m.constants,
@@ -549,6 +553,16 @@ impl Index {
         build: impl FnOnce() -> PropertyDeclarers,
     ) -> &PropertyDeclarers {
         self.property_declarers.0.get_or_init(build)
+    }
+
+    /// Every `__clone` of the universe with what it reaches (the readonly clone
+    /// window): a fact of the universe's declarations, built once, by whichever
+    /// caller asks first, with `build`.
+    pub(crate) fn clone_hooks(
+        &self,
+        build: impl FnOnce() -> Vec<crate::clone_window::CloneHook>,
+    ) -> &[crate::clone_window::CloneHook] {
+        self.clone_hooks.0.get_or_init(build)
     }
 
     /// The per-universe trait-composition memo (ADR-0105).

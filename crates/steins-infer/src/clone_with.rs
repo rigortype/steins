@@ -50,7 +50,7 @@ use crate::contract::IsA;
 use crate::cx::Cx;
 use crate::env::{HeapObj, Known, PropFact, Store, Stratum, singleton_fact};
 use crate::fold::Folder;
-use crate::heap::{simple_class, write_misses_declared_slot};
+use crate::heap::{lock_construction_set, simple_class, write_misses_declared_slot};
 use crate::project::Diagnostic;
 use crate::walk::WalkCx;
 
@@ -273,6 +273,9 @@ pub(crate) fn clone_with_copy(
     let src_obj = store.heap.get(&store.id_of(src)?)?;
     let mut copy = src_obj.clone();
     copy.escaped = false;
+    // The window closes when the clone returns, so the copy's construction set is
+    // written whatever the source's entry counted.
+    lock_construction_set(cx, &mut copy);
     // A written property may change what a class-level template carries.
     copy.targs.clear();
     if clone_hook_may_run(cx, &copy) {
