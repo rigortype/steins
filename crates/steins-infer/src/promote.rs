@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 
 use steins_db::{Db, Project, SourceFile, parse, project_index};
 use steins_syntax::{
-    ArgValue, Callee, ClassDecl, ClosureRef, MethodDecl, Scope, ScopeOwner, SourceTree, Stmt,
-    StmtKind, Visibility,
+    ArgValue, Callee, ClassDecl, ClosureRef, MethodDecl, NameRef, Scope, ScopeOwner, SourceTree,
+    Stmt, StmtKind, Visibility,
 };
 
 use crate::cx::Cx;
@@ -153,6 +153,13 @@ pub fn sweep_free_functions(db: &dyn Db, project: Project) -> FreeFnSweep {
         }
 
         scan_scope_values(tree, path, &mut out.value_referenced_names);
+        // A partial application with placeholders (PHP 8.6) calls nothing where it is
+        // written: the `Closure` it builds is called wherever it goes (issue #1154).
+        for name in tree.partial_function_refs() {
+            let p = tree.position(name.offset);
+            let site = SweepSite::new(path, p.line, p.column);
+            insert_function_ref(name, &site, &mut out.value_referenced_names);
+        }
     }
     out
 }
@@ -200,10 +207,7 @@ fn collect_value_names(v: &ArgValue, site: &SweepSite, map: &mut HashMap<String,
                 insert_name_forms(s, site, map);
             }
         }
-        ArgValue::Closure(ClosureRef::FunctionName(name)) => {
-            insert_name_forms(&name.raw, site, map);
-            push_name(map, name.simple().to_ascii_lowercase(), site);
-        }
+        ArgValue::Closure(ClosureRef::FunctionName(name)) => insert_function_ref(name, site, map),
         ArgValue::Array(items) => {
             for (_, e) in items {
                 collect_value_names(e, site, map);
@@ -211,6 +215,17 @@ fn collect_value_names(v: &ArgValue, site: &SweepSite, map: &mut HashMap<String,
         }
         _ => {}
     }
+}
+
+/// Record a function named as a value — a first-class callable or a partial
+/// application — under its spelling and its simple name.
+fn insert_function_ref(
+    name: &NameRef,
+    site: &SweepSite,
+    map: &mut HashMap<String, Vec<SweepSite>>,
+) {
+    insert_name_forms(&name.raw, site, map);
+    push_name(map, name.simple().to_ascii_lowercase(), site);
 }
 
 fn insert_name_forms(raw: &str, site: &SweepSite, map: &mut HashMap<String, Vec<SweepSite>>) {

@@ -102,6 +102,33 @@ fn clean_free_project_records_no_obstacle_sites() {
     assert!(sweep.unresolved_simple_names.is_empty());
 }
 
+#[test]
+fn a_partial_application_records_its_function_as_a_value() {
+    // `viaPfa(?)` (PHP 8.6, issue #1154) calls nothing where it is written: the
+    // `Closure` it builds is called wherever it is returned to, so `viaPfa`'s
+    // callers are not enumerable — keyed as a value at the application's site, in
+    // every position, named placeholders included.
+    let src = "<?php\nfunction viaPfa($x, $y = 0) { return $x; }\nviaPfa(1);\n\
+        function make(): \\Closure {\n  return viaPfa(?);\n}\n\
+        array_map(viaPfa(y: 2, x: ?), ['a']);\n";
+    let sweep = free_sweep(&[("pfa.php", src)]);
+    let sites = sweep.value_referenced_names.get("viapfa").expect("`viaPfa` keyed as a value");
+    let mut lines: Vec<u32> = sites.iter().map(|s| s.line).collect();
+    lines.dedup();
+    assert_eq!(lines, vec![5, 7]);
+}
+
+#[test]
+fn a_first_class_callable_still_records_one_site_through_its_value() {
+    // `f(...)` lowers to a closure value of its own (keyed under its spelling and its
+    // simple name, one site each); the partial-application list adds none.
+    let src = "<?php\nfunction foo($x) { return $x; }\nfunction make() {\n  return foo(...);\n}\n";
+    let sweep = free_sweep(&[("fcc.php", src)]);
+    let sites = sweep.value_referenced_names.get("foo").expect("`foo` keyed as a value");
+    let lines: Vec<u32> = sites.iter().map(|s| s.line).collect();
+    assert_eq!(lines, vec![4, 4]);
+}
+
 // ---- Method producers ------------------------------------------------------
 
 #[test]
