@@ -594,7 +594,8 @@ Each row was run with `php -n` on 8.2.33, 8.3.33, 8.4.25, 8.5.10 and 8.6.0.
 | a promoted constructor property; every item of `public int $x, $y` | judged as a property |
 | an enum method, constant or case | judged against the enum's interfaces |
 | `__toString` with no `Stringable` written | decline: PHP adds `Stringable` |
-| `__construct` over a concrete parent constructor, a project or an engine one (`Exception`) | fire: a constructor overrides only an abstract or interface constructor |
+| `__construct` over a concrete parent constructor, a project or an engine one (`Exception`) | fire: a constructor overrides only an abstract or interface constructor; the message names the concrete constructor rather than saying no parent declares one |
+| `__construct` over a final parent constructor | skipped: PHP raises "Cannot override final method" first, which `override.final` reports |
 | `__construct` over an abstract or interface constructor | silent |
 | a subject that uses a trait | decline: a trait's abstract method satisfies the attribute, and a trait method's own attribute is checked at the importer |
 | an interface or trait subject, an anonymous class | not judged in v1 |
