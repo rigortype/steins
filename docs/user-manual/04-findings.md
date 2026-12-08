@@ -148,11 +148,11 @@ is the authoritative answer for a given binary — two lines out of its
 ```
 $ steins doctor --no-php .
   active profile: `default` (from built-in default)
-  surface: layers [mechanics, proof], 49 checked id(s)
+  surface: layers [mechanics, proof], 50 checked id(s)
 ```
 
-Today that count runs 49 ids at `default`, 50 at `throws-direct`, 67 at
-`contracts`, 77 at `strict` and 68 at `pedantic`. The profiles, the baseline
+Today that count runs 50 ids at `default`, 51 at `throws-direct`, 68 at
+`contracts`, 78 at `strict` and 69 at `pedantic`. The profiles, the baseline
 ratchet that makes raising one survivable, and user-defined profiles all live in
 [chapter 5](05-profiles-and-baseline.md). The normative rules for layers,
 facets, and suppression are in
@@ -1089,7 +1089,7 @@ baseline entry — which is what a codebase halfway through a rename needs.
 
 ### `statement.*` — a statement that does nothing
 
-One id, proof layer, on the default surface.
+Two ids, proof layer, on the default surface.
 
 **`statement.no-effect`** reports a call written as a statement whose result is
 unused and whose callee, *at that call*, is proven to do nothing anyone can
@@ -1167,6 +1167,18 @@ Shapes that are silent, each for a reason you can check:
 
 Being proof layer it is red on sight, and like every proof id it is
 suppressable — `@steins-ignore statement.no-effect`, or a baseline entry.
+
+**`statement.result-discarded`** is the mirror case: a call written as a
+statement whose callee carries PHP 8.5's `#[\NoDiscard]`, so PHP warns that its
+return value is thrown away. It reports only when every PHP the analysis is about
+is 8.5 or newer, and only where the call reaches one declaration: your own
+function, a static call, or a method on an object whose exact class is known
+(`$d = new DateTimeImmutable(); $d->modify('+1 day');` reports, from the running
+PHP's own reflection). The attribute is not inherited, so a call through a
+parameter typed with a non-final class stays silent. `(void) f();` is PHP's
+opt-out and is silent, and so is an assigned, echoed or returned result. Under
+`warning-handler = "null"` the warning changes nothing, so the id is silent there
+(ADR-0096's 2026-12-08 amendment).
 
 ### `untyped.*` — the type declarations you have not written yet
 

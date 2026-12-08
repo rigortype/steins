@@ -272,3 +272,52 @@ it is a cost question, not a soundness one.
   set is a policy change and wants a measured corpus pass behind it, exactly as
   ADR-0084's `tolerated` does; shrinking the refusal list wants the runner to
   report diagnostics first.
+
+## Amendment (2026-12-08): a discarded `#[\NoDiscard]` result is `statement.result-discarded` (issue #1185) — PENDING ratification
+
+**Status: PENDING ratification.** PHP 8.5's `#[\NoDiscard]` makes a call whose
+result is unused raise a warning ("The return value of function f() should either
+be used or intentionally ignored by casting it as (void)"). The attribute is the
+author's own statement that the result matters, so a discarded one is not a dead
+statement in this ADR's sense but its mirror: the call does something, and the
+statement throws away the part it was made for. One new id,
+`statement.result-discarded`, proof layer, `Default` floor. It rides the same
+statement-position judgment as `statement.no-effect` (§5): the statement is the
+call, and a `match` arm body (`value_position`) is excluded. `(void) f();` and
+`@f();` lower to no call statement, so the cast (the documented opt-out) and the
+silence operator (witnessed: no warning) stay silent.
+
+**Posture.** The consequence is an E_WARNING that reaches `set_error_handler`, so
+the id takes ADR-0049 §7's gate as the absence ids' warning-grade findings do: it
+reports under the default `warning-handler = "abort"` and is silent under
+`"null"`.
+
+**Version gate.** The analysis floor must be 8.5 or newer; PHP 8.2 to 8.4 ignore
+the attribute. An engine method's attribute is read off the analysing PHP's
+reflection (`ReflectedMethod::no_discard`, a new runner field an older runner
+leaves `false`), admitted only with a live engine inside the declared target and a
+runtime minor in 8.5 to 8.6, where the engine's set was witnessed to be the same
+nine `DateTimeImmutable` methods (`modify`, `add`, `sub`, `setTimezone`,
+`setTime`, `setDate`, `setISODate`, `setTimestamp`, `setMicrosecond`). No internal
+function carries it on either minor, so engine functions are not asked.
+
+**Targets.** PHP does not inherit the attribute: an override without it, and an
+implementation of an interface method that has it, do not warn (witnessed). So a
+target counts only where the call reaches exactly one declaration:
+
+| call | verdict |
+| --- | --- |
+| a unique, unconditional project function with the attribute | judge |
+| `C::m()` to a static method with it, through the arity family's exact chain walk | judge |
+| `$o->m()` where `$o` is exactly a `C` (`new C`, `$v = new C`), or the method or class is final | judge |
+| the same on an engine class (`$d = new DateTimeImmutable(); $d->modify(…);`) | judge, from reflection |
+| a declared (non-exact) receiver, `$this->m()`, `self::`, `parent::`, `static::`, `?->`, a property receiver | decline |
+| a variable callee, a closure, `call_user_func` | decline (PHP warns; the target is not resolved here) |
+| a conditional or duplicate declaration; a class used above a declaration PHP does not bind early | decline |
+| an arm of `?:`, an operand of `&&`/`\|\|`/`??`, `?:`'s condition, an arrow function's body | silent: the construct uses the value (witnessed) |
+| a `for` header's step expression | not judged: PHP warns, but the lowering keeps no statement there |
+
+The attribute is read at lowering into `FunctionDecl::no_discard` and
+`MethodDecl::no_discard`, resolving the attribute name as a class name, so a
+namespaced `#[NoDiscard]` with no import (which names `Ns\NoDiscard`, and runs
+clean) is not it.
