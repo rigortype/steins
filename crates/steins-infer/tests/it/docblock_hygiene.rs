@@ -84,6 +84,50 @@ fn a_line_wrapped_array_shape_is_not_rot() {
     );
 }
 
+/// A type alias whose body the parser rejects declares nothing, and every use
+/// of the name floors in silence — so the declaration says so (issue #1192),
+/// above a class-like, a function and a method alike.
+#[test]
+fn a_type_alias_whose_body_does_not_parse_is_reported() {
+    for head in ["class C {}", "function f(): void {}"] {
+        let msg = one(
+            &format!("<?php\n/**\n * @phpstan-type Row int|string|\n */\n{head}\n"),
+            PHPDOC_UNPARSABLE_ID,
+        );
+        assert!(msg.contains("type alias `Row`") && msg.contains("declares nothing"), "{msg}");
+    }
+    let method = "<?php\nclass C {\n/**\n * @psalm-type Row = array{a: int,,}\n */\n\
+        public function m(): void {}\n}\n";
+    assert!(one(method, PHPDOC_UNPARSABLE_ID).contains("type alias `Row`"));
+    // A generic alias's own list is half of the declaration too.
+    let list = one(
+        "<?php\n/**\n * @phpstan-type Pair<A, B of> array{A, B}\n */\nclass C {}\n",
+        PHPDOC_UNPARSABLE_ID,
+    );
+    assert!(list.contains("parameter list of type alias `Pair`"), "{list}");
+}
+
+/// What stays silent: the well-formed forms PHPStan 2.4 reads, and the cases
+/// the `@param` calibration leaves alone — a remainder after a parsed prefix,
+/// an empty body, a body the tag does not declare (a statement's docblock),
+/// and the declarations another id or no id owns.
+#[test]
+fn a_type_alias_that_parses_or_is_not_a_declaration_is_silent() {
+    for tags in [
+        " * @phpstan-type Pair<A, B = A> array{first: A, second: B}",
+        " * @phpstan-type U array{\n *   id: int, // the user's key\n *   name: string,\n * }",
+        " * @phpstan-type Row int the row",
+        " * @phpstan-type Row",
+        " * @phpstan-type Row array{a: int",
+        " * @phpstan-type foo-bar int|",
+        " * @phpstan-type int string|",
+        " * @phpstan-import-type Row from |",
+    ] {
+        silent(&format!("<?php\n/**\n{tags}\n */\nclass C {{}}\n"), PHPDOC_UNPARSABLE_ID);
+    }
+    silent("<?php\n/**\n * @phpstan-type Row int|\n */\n$x = 1;\n", PHPDOC_UNPARSABLE_ID);
+}
+
 /// Pins the read-set rule from the module doc directly.
 #[test]
 fn an_unknown_vendor_tag_never_reports() {

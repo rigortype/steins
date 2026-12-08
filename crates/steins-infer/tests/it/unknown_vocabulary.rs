@@ -309,20 +309,25 @@ fn an_alias_body_is_a_type_position_too() {
     assert!(
         vocab("<?php\n/**\n * @phpstan-import-type Row from Geo\n */\nclass C {}\n").is_empty()
     );
-    // And the body half sits behind #668's gate, like the name half.
-    assert!(
-        vocab("<?php\n/**\n * @phpstan-type Row foo-bar\n */\nfunction f(): void {}\n").is_empty()
+    // And the body half sits behind #668's gate, like the name half — which a
+    // function's docblock passes since PHPStan 2.4 (issue #1192), and a
+    // statement's does not.
+    assert_eq!(
+        vocab("<?php\n/**\n * @phpstan-type Row foo-bar\n */\nfunction f(): void {}\n").len(),
+        1
     );
+    assert!(vocab("<?php\n/**\n * @phpstan-type Row foo-bar\n */\n$x = 1;\n").is_empty());
 }
 
-/// Where the refusal speaks (issue #668): a class-like's docblock, which is the
-/// only place PHPStan reads `@phpstan-type` at all.
+/// Where the refusal speaks (issue #668): a docblock where PHPStan reads
+/// `@phpstan-type` at all — a class-like's, and since PHPStan 2.4 a function's
+/// and a method's (issue #1192).
 ///
-/// A refusal is a claim about a *declaration that was attempted*. On a function
-/// or a method the tag declares nothing upstream and nothing here, so reporting
-/// it was a finding about a comment rather than about the program — not what
-/// ADR-0091 §6 is calibrated for. Divergence-registry entry 17 is narrowed to
-/// match.
+/// A refusal is a claim about a *declaration that was attempted*. Where the tag
+/// declares nothing upstream and nothing here — a statement's docblock, a
+/// closure's — reporting it would be a finding about a comment rather than
+/// about the program, which is not what ADR-0091 §6 is calibrated for.
+/// Divergence-registry entry 17 is scoped to match.
 #[test]
 fn the_refusal_speaks_only_where_the_tag_declares_something() {
     for head in ["class C {}", "interface C {}", "trait C {}", "enum C {}"] {
@@ -345,16 +350,25 @@ fn the_refusal_speaks_only_where_the_tag_declares_something() {
             "{head}"
         );
     }
-    // Nowhere else. The tag binds no alias on any of these, upstream or here.
-    assert!(vocab("<?php\n/**\n * @phpstan-type foo-bar int\n */\nfunction f(): void {}\n").is_empty());
-    assert!(
+    // A function and a method declare since PHPStan 2.4 (issue #1192).
+    assert_eq!(
+        vocab("<?php\n/**\n * @phpstan-type foo-bar int\n */\nfunction f(): void {}\n").len(),
+        1
+    );
+    assert_eq!(
         vocab(
             "<?php\nclass C {\n/**\n * @phpstan-type foo-bar int\n */\n\
              public function m(): void {}\n}\n"
         )
-        .is_empty()
+        .len(),
+        1
     );
+    // Nowhere else. The tag binds no alias on these, upstream or here.
     assert!(vocab("<?php\n/**\n * @phpstan-type foo-bar int\n */\n$x = 1;\n").is_empty());
+    assert!(
+        vocab("<?php\n$f = /**\n * @phpstan-type foo-bar int\n */\nfunction (): void {};\n")
+            .is_empty()
+    );
     // The *use* site is untouched by any of this: a hyphenated name in a type
     // position denotes nothing wherever it is written.
     assert_eq!(

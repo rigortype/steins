@@ -668,17 +668,26 @@ declares no member) and stopped being unread with issue #472, below.
 **Type aliases: the positions that stay dark** (issue #472). A
 `@phpstan-type` / `@psalm-type` declaration on a **class-like** is in force over
 that class-like's own member docblocks, and `@phpstan-import-type Name from
-Other` resolves through `Other`'s table — the whole of #472's scope, and the
-whole of what the alias table is applied to. Six positions therefore stay dark,
-each a bounded gap rather than an oversight:
+Other` resolves through `Other`'s table — the whole of #472's scope. Since
+issue #1192 the same declarations above a **function or a method** are in force
+over that declaration's own `@param`/`@return`/assert tags, as PHPStan 2.4
+reads them (a method's alias shadows its class-like's of the same name), and a
+**generic** alias (`@phpstan-type Pair<A, B = A> …`, phpdoc-parser 2.6) is
+substituted at each use, one level, with an argument binding only under a
+bound it provably meets. Where upstream's resolution order gives a reading
+Steins does not reproduce, the name floors instead: a generic alias's parameter
+named like an alias in force, and a bounded `@template` beside an alias of its
+name (upstream reads both as the alias). A use that would splice more than a
+fixed node budget into one type floors whole, so a nest of generic uses cannot
+grow by its fan-out per level. Six positions stay dark, each a bounded gap
+rather than an oversight:
 
-- **A free function's `@param`/`@return`.** The alias table is owned by a
-  class-like and applied at the four sites that already apply the class-level
-  `@template` shadow, all of which have the enclosing class-like in hand. A
-  function declaration has none, and "which class-like encloses this offset"
-  is an index question no seam answers today.
-- **A closure's adopted docblock**, for the same reason the class-level
-  `@template` shadow already stops there (issue #128's known limitation).
+- **A closure's adopted docblock** reads no alias at all. Upstream reads no
+  alias tag above a closure either, but it does put the enclosing function's
+  or method's aliases in force inside one; Steins does not, for the same reason
+  the class-level `@template` shadow already stops there (issue #128's known
+  limitation). A property hook's docblock is in the same position: Steins
+  builds no envelopes for one.
 - **A property's `@var`**, which is a different lane: `parse_envelopes` reads
   `@param`/`@return`/assert tags, and the property lane resolves its own
   `@var` against the class shadow alone.
@@ -689,15 +698,18 @@ each a bounded gap rather than an oversight:
 - **The assertion lane.** `Envelopes::resolve_aliases` rewrites the parsed
   assert specs along with `@param`/`@return`, but the two consumers that read
   them (`asserts.rs`) call `Cx::envelopes_of` directly and run neither
-  class-level stage — not the `@template` shadow either — so an alias in
-  `@phpstan-assert Row $x` is not resolved. Silence, and the same silence the
-  shadow's absence already produces there.
-- **An alias used as a generic base** (`@param Row<int>`). The walk descends
-  into a generic's *arguments*, not its base identifier, so the name reaches
-  `lower_generic`'s class catch-all. PHPStan rejects the spelling outright; what
-  Steins does with it is unchanged from before #472, and it is the one place the
-  "an alias name never reaches the class machinery" invariant is not enforced
-  structurally.
+  class-level stage — not the `@template` shadow either — so a class-like's
+  alias in `@phpstan-assert Row $x` is not resolved. Silence, and the same
+  silence the shadow's absence already produces there. An alias the function's
+  or the method's own docblock declares does resolve there, since
+  `Cx::envelopes_of` applies that table itself.
+- **A plain alias used as a generic base** (`@param Row<int>` where `Row`
+  declares no parameters). Upstream answers `null` there and reads the name as
+  a generic class, and so does Steins; an imported alias spelled with
+  arguments floors instead, since only the owner knows whether it is generic.
+- **A docblock statement's `@var`** inside a function or a method: the
+  function-level table is applied where envelopes are built, not to the
+  statement docblocks of the body, as the class-level table never was either.
 
 In every dark position the name lowers as it did before #472 — as a class, if
 it names one, and otherwise through the unknown-name path. Inside the alias
@@ -716,6 +728,18 @@ A **hyphenated** alias name is refused whole rather than truncated at the hyphen
 (ADR-0091 §4.1; divergence-registry entry 17), and the refusal is **reported** —
 `phpdoc.unknown-vocabulary` fires on the declaration line, not only where the
 name is later used.
+
+A declaration whose body — or whose generic parameter list — the parser
+**rejects** is reported as `phpdoc.unparsable` (issue #1192), with the `@param`
+calibration: a remainder after a parsed prefix (`@phpstan-type Row int the
+row`), an empty body and an unbalanced one floor in silence, though upstream
+reports the first (`typeAlias.invalidType`). What is **not** reported is a use
+that resolves to no alias: a name no alias, template or class answers, an
+import of a name the owner does not declare, and a generic alias applied with
+the wrong number of arguments or outside a bound all floor to `Opaque` in
+silence. Upstream reports each (`class.notFound`, `typeAlias.notFound`, an
+unresolvable-type error); Steins has no phpdoc unknown-class surface to report
+them on, and a new default-surface id is a separate, measured decision.
 
 A name the vocabulary already owns binds nothing: `@phpstan-type integer …`
 leaves `@param integer` reading `int`. The predicate is
