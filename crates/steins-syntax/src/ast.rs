@@ -1571,6 +1571,9 @@ pub struct PropertyDecl {
     /// `true` for a `static` property — lowered but never heap-tracked.
     pub is_static: bool,
     pub visibility: Visibility,
+    /// `true` when PHP 8.4's asymmetric visibility narrows the write side:
+    /// `private(set)` or `protected(set)`. `visibility` is the read side.
+    pub set_restricted: bool,
     /// `true` when the declaration (or promoted param) carries a default value (`= …`).
     pub has_default: bool,
     /// Lowered default value when representable (literal/array/…); non-representable defaults are `None` (starts unknown).
