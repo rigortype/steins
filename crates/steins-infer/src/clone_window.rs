@@ -8,22 +8,25 @@
 //! default. That entry is a proof only where no `__clone` can be on the stack. The
 //! window is not lexical: a method `__clone` calls writes through it too, and a
 //! subclass's `__clone` may call a method of its parent. Every cell below was run on
-//! PHP 8.6.0:
+//! PHP 8.6.0 and 8.3.33 (promoted rows; a default needs 8.6), and on 8.2.33, where
+//! the window does not exist:
 //!
 //! ```text
-//! write to a readonly property that a default or promotion initialized    result
-//! ----------------------------------------------------------------------- --------
-//! first write in `__clone`                                                 accepted
-//! second write in the same `__clone`                                       Error
-//! first write in a private method `__clone` calls                          accepted
-//! write in the constructor (`new`, no clone running)                       Error
-//! write in any method of a class no `__clone` reaches                      Error
+//! write to a readonly property that a default or promotion initialized  8.3+     8.2
+//! --------------------------------------------------------------------- -------- -----
+//! first write in `__clone`                                               accepted Error
+//! second write in the same `__clone`                                     Error    Error
+//! first write in a private method `__clone` calls                        accepted Error
+//! write in the constructor (`new`, no clone running)                     Error    Error
+//! write in any method of a class no `__clone` reaches                    Error    Error
 //! ```
 //!
 //! So the entry counts the construction's writes in a constructor (a `new` runs no
 //! `__clone`; an explicit `__construct()` call from one is not modelled), counts
 //! none in `__clone` itself, and elsewhere counts them only when
-//! [`clone_window_may_open`] says no `__clone` reaches the object's class.
+//! [`clone_window_may_open`] says no `__clone` reaches the object's class. A project
+//! whose whole declared PHP range is below 8.3 has no window ([`clone_window_exists`]),
+//! so every body counts them there.
 
 use std::collections::HashSet;
 
@@ -44,8 +47,18 @@ const CLONE: &str = "__clone";
 /// or some anonymous class extends a class on or under it (an anonymous class's
 /// body is not on record, so it counts).
 pub(crate) fn clone_window_may_open(cx: &Cx<'_>, class: &str, exact: bool) -> bool {
+    if !clone_window_exists(cx) {
+        return false;
+    }
     let id = cx.class_identity(class);
     chain_may_clone(cx, &id) || (!exact && subclass_may_clone(cx, &id))
+}
+
+/// Whether some PHP the analysis is about has the window: every PHP from 8.3 does, so
+/// only a declared target whose whole range lies below 8.3 rules it out. An undeclared
+/// or unreadable target may run on 8.3 or later.
+pub(crate) fn clone_window_exists(cx: &Cx<'_>) -> bool {
+    !cx.php_target.is_some_and(|t| t.ceiling.is_some_and(|c| c < (8, 3)))
 }
 
 /// Whether `class` or an ancestor on its `extends` line declares `__clone` (or may).

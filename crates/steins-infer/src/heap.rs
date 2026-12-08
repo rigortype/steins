@@ -18,7 +18,7 @@ use crate::{
 };
 use crate::arg_check::is_type_error;
 use crate::value_tops::resolve_native_value;
-use crate::clone_window::clone_window_may_open;
+use crate::clone_window::{clone_window_exists, clone_window_may_open};
 use crate::coerce::coerce_fact_to_native;
 use crate::contract::{
     CArg, CVal, GenericCarry, IsA, TemplateShadow, accepts, class_key, neutralize_templates,
@@ -483,7 +483,7 @@ pub(crate) fn seed_this_object(
     obj.class_exact = class_exact;
     let constructed = match entry {
         ThisEntry::Constructor => true,
-        ThisEntry::Clone => false,
+        ThisEntry::Clone => !clone_window_exists(cx),
         ThisEntry::Other => !clone_window_may_open(cx, class_fqn, class_exact),
     };
     seed_readonly_bookkeeping(cx, &mut obj, class_fqn, constructed);
@@ -496,7 +496,7 @@ pub(crate) fn seed_this_object(
 pub(crate) enum ThisEntry {
     /// The constructor: a `new` runs no `__clone`, so the construction's writes count.
     Constructor,
-    /// `__clone` itself: the window is open, so none of them count.
+    /// `__clone` itself: the window is open (from PHP 8.3), so none of them count.
     Clone,
     /// Any other body of the class: they count where no `__clone` reaches.
     Other,

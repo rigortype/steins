@@ -3,22 +3,39 @@
 //! property a default or a promotion initialized is not "already written" there, nor in
 //! a method `__clone` may call. Every shape below was run on PHP 8.6.0.
 
-use steins_db::{Project, SourceFile, SteinsDatabase};
+use std::path::PathBuf;
+
+use steins_db::{
+    GoverningRoot, PhpTarget, PhpTargetSource, Project, ProjectLayout, SourceFile, SteinsDatabase,
+};
 use steins_infer::{Diagnostic, NoFold, READONLY_REASSIGNED_ID, check_project};
 
 fn reassigned(src: &str) -> Vec<Diagnostic> {
+    reassigned_under(src, ProjectLayout::fallback())
+}
+
+fn reassigned_under(src: &str, layout: ProjectLayout) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
-    let input = SourceFile::new(&db, "main.php".to_owned(), src.to_owned());
-    let project = Project::new(
-        &db,
-        vec![input],
-        steins_db::ProjectLayout::fallback(),
-        steins_db::PluginFacts::none(),
-    );
+    let input = SourceFile::new(&db, "/proj/main.php".to_owned(), src.to_owned());
+    let project = Project::new(&db, vec![input], layout, steins_db::PluginFacts::none());
     check_project(&db, project, &mut NoFold)
         .into_iter()
         .filter(|d| d.id == READONLY_REASSIGNED_ID)
         .collect()
+}
+
+/// A project declaring `raw` as its `require.php`, read as `floor..=ceiling`.
+fn declaring(raw: &str, floor: (u16, u16), ceiling: Option<(u16, u16)>) -> ProjectLayout {
+    let source = PhpTargetSource::Require;
+    let target = PhpTarget { floor, ceiling, source, raw: raw.to_owned() };
+    let root = GoverningRoot::new(
+        PathBuf::from("/proj/composer.json"),
+        PathBuf::from("/proj"),
+        vec![PathBuf::from("/proj/vendor")],
+        vec![],
+    )
+    .with_php_target(Some(target));
+    ProjectLayout::new(PathBuf::from("/proj"), vec![root])
 }
 
 fn lines(f: &[Diagnostic]) -> Vec<u32> {
@@ -120,4 +137,29 @@ fn a_method_write_where_no_clone_reaches_still_reports() {
         \x20 public function set(): void { $this->t = 2; }\n\
         }\n";
     assert_eq!(lines(&reassigned(src)), vec![4]);
+}
+
+/// PHP 8.2 has no window: a project whose whole range is below 8.3 keeps the report,
+/// in `__clone` and in a method it calls alike.
+#[test]
+fn a_target_below_8_3_has_no_window() {
+    let src = "<?php\nfinal class C {\n\
+        \x20 public function __construct(public readonly int $t = 1) {}\n\
+        \x20 public function __clone(): void { $this->t = 2; $this->reset(); }\n\
+        \x20 private function reset(): void { $this->t = 3; }\n\
+        }\n";
+    let below = declaring("~8.2.0", (8, 2), Some((8, 2)));
+    assert_eq!(lines(&reassigned_under(src, below)), vec![4, 5]);
+}
+
+/// A range that reaches 8.3 has the window on some PHP it runs on, so the write is no
+/// proof there.
+#[test]
+fn a_target_reaching_8_3_has_the_window() {
+    let src = "<?php\nfinal class C {\n\
+        \x20 public function __construct(public readonly int $t = 1) {}\n\
+        \x20 public function __clone(): void { $this->t = 2; }\n\
+        }\n";
+    let straddling = declaring("^8.2", (8, 2), Some((8, 99)));
+    assert_eq!(lines(&reassigned_under(src, straddling)), Vec::<u32>::new());
 }
