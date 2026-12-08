@@ -16,8 +16,8 @@
 //! __clone         it is the __clone (first write)     $this       Error ok    none
 //! __clone         second write, or after parent's     $this       Error Error none; the
 //!                                                                             first write
-//! method          $this->m(), self::m(), m(...), a    $this       Error ok    none
-//!                 method m reaches, transitively
+//! method          $this->m(), self::m(), Base::m(),   $this       Error ok    none
+//!                 m(...), a method m reaches
 //! method          no __clone names it (an empty one,  $this       Error Error the set
 //!                 one that calls other methods)
 //! constructor     a `new` runs no __clone             $this       Error Error the set
@@ -49,7 +49,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use steins_syntax::{ClassDecl, PropertyDecl, ScopeOwner};
+use steins_syntax::{ClassDecl, NameRef, PropertyDecl, RefKind, ScopeOwner, Span};
 
 use crate::contract::IsA;
 use crate::cx::Cx;
@@ -268,10 +268,9 @@ fn build_hooks(cx: &Cx<'_>) -> Vec<CloneHook> {
             out.push(opaque(owner.clone()));
         }
         for m in &cd.methods {
-            let reach = m
-                .body_span
-                .and_then(|span| cx.units[file].tree.text_at(span))
-                .map_or_else(TextReach::opaque, |text| scan(text, &cd.name, &cd.fqn));
+            let reach = m.body_span.map_or_else(TextReach::opaque, |span| {
+                scan_body(cx, file, cd, span)
+            });
             if m.name.eq_ignore_ascii_case(CLONE) {
                 let TextReach { names, escapes } = reach.clone();
                 out.push(CloneHook { owner: owner.clone(), reach: names, escapes });
@@ -305,6 +304,31 @@ fn build_hooks(cx: &Cx<'_>) -> Vec<CloneHook> {
     out
 }
 
+/// What the body at `span`, a method of `cd`'s, reaches.
+fn scan_body(cx: &Cx<'_>, file: usize, cd: &ClassDecl, span: Span) -> TextReach {
+    let tree = &cx.units[file].tree;
+    let Some(text) = tree.text_at(span) else { return TextReach::opaque() };
+    let own = cx.class_identity(&cd.fqn);
+    // A class name resolves where it is written; a trait's body runs in any class.
+    let names_own = |spelled: &str, at: usize| {
+        if cd.is_trait {
+            return true;
+        }
+        let raw = spelled.trim_start_matches('\\').to_owned();
+        let kind = if spelled.starts_with('\\') {
+            RefKind::FullyQualified
+        } else if raw.contains('\\') {
+            RefKind::Qualified
+        } else {
+            RefKind::Unqualified
+        };
+        let offset = span.start + u32::try_from(at).unwrap_or(u32::MAX);
+        let named = cx.class_identity(&tree.resolve_class_fqn(&NameRef { raw, kind, offset }));
+        named == own || cx.is_a(&own, &named) != IsA::No
+    };
+    scan(text, &names_own)
+}
+
 /// Whether every trait `cd` imports is a project trait, whose methods (`__clone`
 /// included) are on record as its own declarations.
 fn traits_readable(cx: &Cx<'_>, file: usize, cd: &ClassDecl) -> bool {
@@ -328,69 +352,106 @@ impl TextReach {
     }
 }
 
-/// Read a body's text for the methods it calls on its own object (`$this->m(`,
-/// `$this?->m(`, `$this->m(...)`, and `self::`, `static::`, `parent::` or the class's
-/// own name before `m(`) and for `$this` leaving it: a `$this` no `->` follows, or a
-/// dynamic member (`$this->$m`, `$this->{…}`). Blunt by design, as the constructor
-/// scan in `heap.rs` is: a match inside a string or a comment counts, which only
-/// widens what the window covers.
-fn scan(text: &str, class_name: &str, class_fqn: &str) -> TextReach {
-    let bytes = text.as_bytes();
-    let lower = text.to_ascii_lowercase();
-    let is_name = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || !b.is_ascii();
-    let skip_ws = |mut j: usize| {
-        while bytes.get(j).is_some_and(u8::is_ascii_whitespace) {
-            j += 1;
-        }
-        j
-    };
-    // The name at `j` (after blanks), and whether a call's `(` follows it.
-    let call_at = |j: usize| {
-        let start = skip_ws(j);
-        let mut end = start;
-        while bytes.get(end).copied().is_some_and(is_name) {
-            end += 1;
-        }
-        (start, end, bytes.get(skip_ws(end)) == Some(&b'('))
-    };
+/// Read a body's text for the methods it calls on its own object — `$this->m(`,
+/// `$this?->m(`, `$this->m(...)`, and `Name::m(` where `Name` is `self`, `static`,
+/// `parent` or a class `names_own` says may be the object's class or an ancestor
+/// (`names_own` gets the spelling and its offset in the text) — and for `$this`
+/// leaving it: a `$this` no `->` follows, or a dynamic member (`$this->$m`,
+/// `$this->{…}`). Blanks and comments may stand between the tokens. Blunt by design,
+/// as the constructor scan in `heap.rs` is: a match inside a string or a comment
+/// counts, which only widens what the window covers.
+fn scan(text: &str, names_own: &dyn Fn(&str, usize) -> bool) -> TextReach {
+    let lex = Lex { bytes: text.as_bytes(), lower: text.to_ascii_lowercase() };
     let mut reach = TextReach::default();
     let mut i = 0usize;
-    while let Some(off) = lower[i..].find("$this") {
+    while let Some(off) = lex.lower[i..].find("$this") {
         let mut j = i + off + "$this".len();
         i = j;
-        if bytes.get(j).copied().is_some_and(is_name) {
+        if lex.bytes.get(j).copied().is_some_and(is_name) {
             continue;
         }
-        j = skip_ws(j);
-        if bytes.get(j) == Some(&b'?') {
+        j = lex.skip_trivia(j);
+        if lex.bytes.get(j) == Some(&b'?') {
             j += 1;
         }
-        if !lower[j..].starts_with("->") {
+        if !lex.lower[j..].starts_with("->") {
             reach.escapes = true;
             continue;
         }
-        let (start, end, call) = call_at(j + 2);
-        if start == end {
-            reach.escapes = true;
-        } else if call {
-            reach.names.insert(lower[start..end].to_owned());
+        match lex.call_at(j + 2) {
+            None => reach.escapes = true,
+            Some((name, true)) => {
+                reach.names.insert(name.to_owned());
+            }
+            Some((_, false)) => {}
         }
     }
-    let own_name = format!("{}::", class_name.to_ascii_lowercase());
-    let own_fqn = format!("{}::", class_fqn.trim_start_matches('\\').to_ascii_lowercase());
-    for kw in ["self::", "static::", "parent::", own_name.as_str(), own_fqn.as_str()] {
-        let mut i = 0usize;
-        while let Some(off) = lower[i..].find(kw) {
-            let at = i + off;
-            i = at + kw.len();
-            if at > 0 && bytes.get(at - 1).copied().is_some_and(|b| is_name(b) || b == b'$') {
-                continue;
-            }
-            let (start, end, call) = call_at(i);
-            if start < end && call {
-                reach.names.insert(lower[start..end].to_owned());
-            }
+    let mut i = 0usize;
+    while let Some(off) = lex.lower[i..].find("::") {
+        let at = i + off;
+        i = at + 2;
+        let Some((name, true)) = lex.call_at(i) else { continue };
+        let mut end = at;
+        while end > 0 && lex.bytes[end - 1].is_ascii_whitespace() {
+            end -= 1;
+        }
+        let mut begin = end;
+        while begin > 0 && (is_name(lex.bytes[begin - 1]) || lex.bytes[begin - 1] == b'\\') {
+            begin -= 1;
+        }
+        // `$x::m()` names a class through a value; a bare `$this` there already counts
+        // as leaving the text.
+        if begin == end || (begin > 0 && lex.bytes[begin - 1] == b'$') {
+            continue;
+        }
+        let qualifier = &lex.lower[begin..end];
+        if matches!(qualifier, "self" | "static" | "parent")
+            || names_own(&text[begin..end], begin)
+        {
+            reach.names.insert(name.to_owned());
         }
     }
     reach
+}
+
+fn is_name(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || !b.is_ascii()
+}
+
+/// A body's text, as [`scan`] steps through it.
+struct Lex<'t> {
+    bytes: &'t [u8],
+    lower: String,
+}
+
+impl Lex<'_> {
+    /// The first byte at or past `j` that is no blank and in no comment.
+    fn skip_trivia(&self, mut j: usize) -> usize {
+        loop {
+            while self.bytes.get(j).is_some_and(u8::is_ascii_whitespace) {
+                j += 1;
+            }
+            let rest = &self.lower[j.min(self.lower.len())..];
+            if rest.starts_with("/*") {
+                j = rest.find("*/").map_or(self.bytes.len(), |e| j + e + 2);
+            } else if rest.starts_with("//") || (rest.starts_with('#') && !rest.starts_with("#[")) {
+                j = rest.find('\n').map_or(self.bytes.len(), |e| j + e + 1);
+            } else {
+                return j;
+            }
+        }
+    }
+
+    /// The lowercase name at `j` (past trivia) and whether a call's `(` follows it;
+    /// `None` where no name stands there.
+    fn call_at(&self, j: usize) -> Option<(&str, bool)> {
+        let start = self.skip_trivia(j);
+        let mut end = start;
+        while self.bytes.get(end).copied().is_some_and(is_name) {
+            end += 1;
+        }
+        (start < end).then(|| {
+            (&self.lower[start..end], self.bytes.get(self.skip_trivia(end)) == Some(&b'('))
+        })
+    }
 }

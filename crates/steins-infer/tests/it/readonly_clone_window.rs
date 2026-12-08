@@ -381,3 +381,52 @@ fn a_clone_with_after_a_clone_write_is_silent() {
         }\n";
     assert_eq!(lines(&reassigned_under(src, declaring(">=8.5", (8, 5), None))), Vec::<u32>::new());
 }
+
+/// A parent named by its own name, or by an imported alias, reaches as `parent::`
+/// does; so do `self` with blanks around `::` and a call with a comment before its
+/// `(` (each accepted on PHP 8.6.0).
+#[test]
+fn a_named_ancestor_and_spaced_or_commented_calls_reach() {
+    let by_name = "<?php\nclass Base {\n\
+        \x20 public function __construct(public readonly int $t = 1) {}\n\
+        \x20 public function reset(): void { $this->t = 3; }\n\
+        }\n\
+        final class Sub extends Base { public function __clone(): void { Base::reset(); } }\n";
+    let by_alias = "<?php\nnamespace A { class Base {\n\
+        \x20 public function __construct(public readonly int $t = 1) {}\n\
+        \x20 public function reset(): void { $this->t = 3; }\n\
+        } }\n\
+        namespace B { use A\\Base as P;\n\
+        final class Sub extends P { public function __clone(): void { P::reset(); } } }\n";
+    let spaced = "<?php\nfinal class C {\n\
+        \x20 public function __construct(public readonly int $t = 1) {}\n\
+        \x20 public function __clone(): void { self :: reset(); }\n\
+        \x20 private function reset(): void { $this->t = 3; }\n\
+        }\n";
+    let block_comment = "<?php\nfinal class C {\n\
+        \x20 public function __construct(public readonly int $t = 1) {}\n\
+        \x20 public function __clone(): void { $this->reset /* why */ (); }\n\
+        \x20 private function reset(): void { $this->t = 3; }\n\
+        }\n";
+    let hash_comment = "<?php\nfinal class C {\n\
+        \x20 public function __construct(public readonly int $t = 1) {}\n\
+        \x20 public function __clone(): void { $this->reset # c\n  (); }\n\
+        \x20 private function reset(): void { $this->t = 3; }\n\
+        }\n";
+    for src in [by_name, by_alias, spaced, block_comment, hash_comment] {
+        assert_eq!(lines(&reassigned(src)), Vec::<u32>::new(), "{src}");
+    }
+}
+
+/// Must stay: a static call on a class that is not the object's, or an ancestor of
+/// it, reaches no method of the object.
+#[test]
+fn a_static_call_on_an_unrelated_class_does_not_reach() {
+    let src = "<?php\nfinal class Other { public static function reset(): void {} }\n\
+        class C {\n\
+        \x20 public function __construct(public readonly int $t = 1) {}\n\
+        \x20 public function __clone(): void { Other::reset(); }\n\
+        \x20 public function reset(): void { $this->t = 3; }\n\
+        }\n";
+    assert_eq!(lines(&reassigned(src)), vec![6]);
+}

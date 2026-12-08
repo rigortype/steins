@@ -481,7 +481,7 @@ pub(crate) fn seed_this_object(
     // caller proved the exact receiver (a binding descent) or the enclosing class
     // has no subclass (`final`/enum). The No-side consumers gate on this bit.
     obj.class_exact = class_exact;
-    let counted = construction_writes(cx, class_fqn, entry);
+    let counted = || construction_writes(cx, class_fqn, entry);
     seed_readonly_bookkeeping(cx, &mut obj, class_fqn, counted);
     Some(obj)
 }
@@ -494,7 +494,7 @@ pub(crate) fn seed_this_object(
 /// its scope.
 pub(crate) fn lock_construction_set(cx: &Cx, obj: &mut HeapObj) {
     let class = obj.class.clone();
-    seed_readonly_bookkeeping(cx, obj, &class, ConstructionWrites::ALL);
+    seed_readonly_bookkeeping(cx, obj, &class, || ConstructionWrites::ALL);
 }
 
 /// The `readonly` bookkeeping a class's own property surface contributes to a
@@ -509,18 +509,24 @@ pub(crate) fn lock_construction_set(cx: &Cx, obj: &mut HeapObj) {
 /// disagree about what a class guarantees. A hooked property (PHP 8.4) is never
 /// readonly — readonly + hook is a PHP fatal — and holds no tracked value, so it
 /// contributes nothing (FP class 16).
-fn seed_readonly_bookkeeping(
+fn seed_readonly_bookkeeping<'s>(
     cx: &Cx,
     obj: &mut HeapObj,
     class_fqn: &str,
-    counted: ConstructionWrites<'_>,
+    counted: impl FnOnce() -> ConstructionWrites<'s>,
 ) {
-    for p in cx.class_props(class_fqn) {
-        if p.hooked || !p.readonly {
-            continue;
-        }
-        obj.readonly.insert(p.name.clone());
-        if (p.promoted || p.default.is_some()) && counted.counts(cx, class_fqn, p) {
+    let readonly: Vec<&PropertyDecl> =
+        cx.class_props(class_fqn).into_iter().filter(|p| !p.hooked && p.readonly).collect();
+    obj.readonly.extend(readonly.iter().map(|p| p.name.clone()));
+    let mut set = readonly.into_iter().filter(|p| p.promoted || p.default.is_some()).peekable();
+    // Asked only of a class with a construction set: the window's reach is read off
+    // every `__clone` of the universe, which a project without one never pays for.
+    if set.peek().is_none() {
+        return;
+    }
+    let counted = counted();
+    for p in set {
+        if counted.counts(cx, class_fqn, p) {
             obj.ro_written.insert(p.name.clone());
         }
     }
@@ -608,7 +614,7 @@ pub(crate) fn seed_declared_param_object(
     let mut obj = HeapObj::new(class.clone());
     obj.escaped = true;
     // The object is a lower bound, so a subclass's `__clone` may be running on it.
-    seed_readonly_bookkeeping(cx, &mut obj, &class, construction_writes(cx, &class, entry));
+    seed_readonly_bookkeeping(cx, &mut obj, &class, || construction_writes(cx, &class, entry));
     // The carries: the `@param`'s own type arguments, owner-keyed to the class that
     // declares the templates and resolved where they were written. `CArg::Ty` by
     // provenance, which is what makes them sweep-immune (issue #295): a declaration
