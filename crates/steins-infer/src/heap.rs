@@ -912,7 +912,12 @@ fn fact_is_nullish(f: &Fact) -> bool {
 /// any                                 a chain whose traits hold   the slot (judged)
 ///                                     no `__set`
 /// ```
-fn write_misses_declared_slot(cx: &Cx, class: &str, prop: &str, scope: Option<&str>) -> bool {
+pub(crate) fn write_misses_declared_slot(
+    cx: &Cx,
+    class: &str,
+    prop: &str,
+    scope: Option<&str>,
+) -> bool {
     let mut cur = class.to_owned();
     let mut seen: HashSet<String> = HashSet::new();
     let mut owner: Option<(String, &PropertyDecl)> = None;

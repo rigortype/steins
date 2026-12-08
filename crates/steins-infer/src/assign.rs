@@ -14,6 +14,7 @@ use crate::cx::Cx;
 use crate::fold::Folder;
 use crate::annotate::{FactKind, LineFact};
 use crate::builtin_returns::escape_mentioned_resources;
+use crate::clone_with::{bind_copy, clone_with_copy, clone_with_source};
 use crate::heap_alias::escape_stored_objects;
 use crate::cond::{eval_ternary_fact_strat, total_op_fact};
 use crate::env::{
@@ -232,7 +233,7 @@ pub(crate) fn apply_assign(
 /// declares, inherits or imports from a trait, or one a descendant declares when
 /// the class is only a lower bound. An ancestor the project does not declare, or a
 /// trait composition that declines, may hold one.
-fn clone_hook_may_run(cx: &Cx, obj: &HeapObj) -> bool {
+pub(crate) fn clone_hook_may_run(cx: &Cx, obj: &HeapObj) -> bool {
     if !obj.class_exact {
         return true;
     }
@@ -392,6 +393,14 @@ fn bind_value(
                 store.heap.insert(id, copy);
                 store.refs.insert(var.to_owned(), id);
             }
+        }
+        // `$v = clone($src, [...])` (issue #1183): the copy above, list applied.
+        ArgValue::Call(name, args)
+            if let Some((src, props)) = clone_with_source(w, name, args, store) =>
+        {
+            let copy = clone_with_copy(w, folder, src, props, env, store);
+            lhs.clear(env, store);
+            bind_copy(w, var, copy, store);
         }
         // `$x = $o->p` (ADR-0036): a property read flows the prop's fact into `$x`,
         // carrying the prop's stratum (derivation clause — heap reads).

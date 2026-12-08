@@ -34,6 +34,7 @@ mod cast_value_position;
 mod certified_pure_builtins;
 mod class_identity;
 mod class_undefined;
+mod clone_with;
 mod closure_effects;
 mod closure_liskov;
 mod closure_return;
