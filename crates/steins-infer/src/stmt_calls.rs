@@ -222,6 +222,9 @@ pub(crate) fn check_stmt_calls(
                     // call whose proven-literal pattern the project's own PCRE
                     // refuses to compile.
                     check_preg_pattern(w, folder, call, env, out);
+                    // PHP 8.5's `clone($o, [...])` writes its list through the
+                    // property type check (issue #1183).
+                    crate::clone_with::check_clone_with(w, folder, call, env, store, out);
                     // Dump surface (ADR-0053 D3/D4): a recognized
                     // `PHPStan\dumpType`-family or `var_dump` call emits its fact
                     // rendering here. A statement-position call also hands its

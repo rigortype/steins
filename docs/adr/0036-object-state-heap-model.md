@@ -93,3 +93,44 @@ today), an object converted by `.` whose `__toString` writes itself, a method
 that returns `$this`, `get_defined_vars()`, a `__set` or a hook on a bound
 receiver writing an escaped object, `__destruct`, and two bound entry objects
 that may be the same object (`$a->f($a)`).
+
+## Amendment (2026-12-08): `clone($object, $withProperties)` — PENDING ratification
+
+Issue #1183. PHP 8.5 gives `clone` a second argument: the copy is made, any
+`__clone` runs on it, and then each listed property is written. The walk binds
+`$v = clone($src, [...])` as it binds `clone $src` (a new allocation holding a
+copy of the source's facts) and judges each listed write with the native
+`type.property-mismatch` rule, under the rules below. The table in
+`crates/steins-infer/src/clone_with.rs` lists every row, each witnessed with
+`php -n` on PHP 8.5.10 and 8.6.0.
+
+- **Coercive whatever the file says.** The engine writes the list in coercive
+  mode even under `declare(strict_types=1)`: `clone($p, ['x' => '5'])` stores
+  `5` in an `int` property. The judgment asks coercive acceptance; what coercive
+  mode refuses strict mode refuses too, so the claim survives a later PHP that
+  takes the caller's mode.
+- **The calling scope decides visibility**, as for an assignment: a private or
+  protected slot from outside, a `private(set)`/`protected(set)` slot from
+  outside, a `readonly` slot (or a `readonly class`'s) from an unrelated scope
+  are Errors before any type check, so they decline. From its own class a
+  `readonly` property that is already set is written: clone-with is how a
+  readonly object makes a changed copy. The lowering now keeps the narrowed
+  write side (`PropertyDecl::set_restricted`).
+- **In order, up to the first unreadable key.** A key the judgment cannot clear
+  (an undeclared or static name, an integer key, a hooked slot, a `__set` on the
+  chain, a value it cannot prove) may throw or run user code first, so nothing
+  after it is judged, and the copy keeps none of the source's facts. Only the
+  first refused key reports: it throws.
+- **An undeclared key is not reported.** PHP deprecates it as a dynamic property
+  ("Creation of dynamic property … is deprecated"), and no id reports a dynamic
+  property's creation today; the conformance suite's `nope` row is declined on
+  that ground.
+- **Declined receivers**: an object whose exact class is not proven (a subclass
+  may hook or redeclare the property), and a class whose chain may hold a
+  `__clone` (it may throw before the writes, or unset a slot a `__set` then
+  takes), as the unary clone already drops its copied facts there (#1159).
+
+The judgment needs an analysis floor of 8.5 or newer (older PHP does not parse
+the call); an unknown floor is silent. Not covered: named arguments, a spread,
+a source that is not a plain variable, and file-scope code after a userland call,
+where the top-level frame has forgotten the source (#762, #840).
