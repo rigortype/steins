@@ -1078,6 +1078,7 @@ fn lower_body_members<'a, 'arena: 'a>(
                 lower_class_consts(
                     k,
                     docs,
+                    rc,
                     &mut out.consts,
                     &mut out.const_visibility,
                     &mut out.const_decls,
@@ -1125,6 +1126,7 @@ fn lower_trait(
         const_visibility: members.const_visibility,
         const_decls: members.const_decls,
         hooked_properties: members.hooked_properties,
+        interface_properties: Vec::new(),
         allows_dynamic_properties: false,
         // The obstacle bit stays off for a trait: what it imports is the composition's
         // to read, through `used_traits`.
@@ -1181,6 +1183,7 @@ fn lower_class(c: &Class<'_>, aliases: &SteinsAttrAliases, docs: &DocIndex, rc: 
         const_visibility: members.const_visibility,
         const_decls: members.const_decls,
         hooked_properties: members.hooked_properties,
+        interface_properties: Vec::new(),
         // member absence (ADR-0078, issue #197)
         allows_dynamic_properties: attrs_allow_dynamic_properties(&c.attribute_lists),
         // end member absence (ADR-0078, issue #197)
@@ -1210,6 +1213,7 @@ fn lower_class(c: &Class<'_>, aliases: &SteinsAttrAliases, docs: &DocIndex, rc: 
 fn lower_class_consts(
     k: &mago_syntax::cst::ClassLikeConstant<'_>,
     docs: &DocIndex,
+    rc: &RefResolver,
     out: &mut Vec<(String, ArgValue)>,
     vis: &mut Vec<(String, Visibility)>,
     decls: &mut Vec<ClassConstDecl>,
@@ -1219,6 +1223,7 @@ fn lower_class_consts(
     let hint_span = k.hint.as_ref().map(|h| to_span(h.span()));
     let docblock = docs.preceding(to_span(k.span()).start);
     // end untyped surface (ADR-0078, issue #200)
+    let override_attr = attrs_mark_override(&k.attribute_lists, rc);
     for item in k.items.iter() {
         let name = bytes_to_string(item.name.value);
         vis.push((name.clone(), visibility));
@@ -1228,6 +1233,7 @@ fn lower_class_consts(
             docblock: docblock.clone(),
             span: to_span(item.name.span()),
             init: crate::lower_arg_shape::const_init(item.value),
+            override_attr,
         });
         let v = lower_arg_value(item.value);
         if !matches!(v, ArgValue::Other) {
@@ -1274,6 +1280,7 @@ fn lower_plain_property(p: &PlainProperty<'_>, docs: &DocIndex, rc: &RefResolver
     let held = held_by(p.hint.as_ref());
     let docblock = docs.preceding(to_span(p.span()).start);
     let span = to_span(p.span());
+    let override_attr = attrs_mark_override(&p.attribute_lists, rc);
     for item in p.items.iter() {
         let (name, has_default, default) = match item {
             PropertyItem::Abstract(a) => (strip_dollar(bytes_to_string(a.variable.name)), false, None),
@@ -1298,6 +1305,7 @@ fn lower_plain_property(p: &PlainProperty<'_>, docs: &DocIndex, rc: &RefResolver
             default,
             promoted: false,
             hooked: false,
+            override_attr,
             docblock: docblock.clone(),
             span,
         });
@@ -1338,6 +1346,7 @@ fn lower_promoted_params(m: &Method<'_>, rc: &RefResolver, out: &mut Vec<Propert
             // A hook on a promoted param (PHP 8.4) makes every write/read go through
             // arbitrary code — bind no fact (FP class 16). `readonly`+hook is a PHP fatal.
             hooked: p.hooks.is_some(),
+            override_attr: attrs_mark_override(&p.attribute_lists, rc),
             docblock: None,
             span: to_span(p.span()),
         });
@@ -1356,11 +1365,26 @@ fn lower_interface(i: &mago_syntax::cst::Interface<'_>, aliases: &SteinsAttrAlia
     let mut consts = Vec::new();
     let mut const_visibility = Vec::new();
     let mut const_decls = Vec::new();
+    let mut interface_properties = Vec::new();
     for member in i.members.iter() {
         match member {
             ClassLikeMember::Method(m) => methods.push(lower_method(m, aliases, docs, rc)),
             ClassLikeMember::Constant(k) => {
-                lower_class_consts(k, docs, &mut consts, &mut const_visibility, &mut const_decls);
+                let (vis, decls) = (&mut const_visibility, &mut const_decls);
+                lower_class_consts(k, docs, rc, &mut consts, vis, decls);
+            }
+            // PHP 8.4: an interface may require a property (`public int $x { get; }`).
+            ClassLikeMember::Property(p) => {
+                let items: Vec<&PropertyItem<'_>> = match p {
+                    Property::Plain(p) => p.items.iter().collect(),
+                    Property::Hooked(h) => vec![&h.item],
+                };
+                interface_properties.extend(items.into_iter().map(|item| {
+                    strip_dollar(bytes_to_string(match item {
+                        PropertyItem::Abstract(a) => a.variable.name,
+                        PropertyItem::Concrete(c) => c.variable.name,
+                    }))
+                }));
             }
             _ => {}
         }
@@ -1388,7 +1412,8 @@ fn lower_interface(i: &mago_syntax::cst::Interface<'_>, aliases: &SteinsAttrAlia
         const_visibility,
         const_decls,
         hooked_properties: Vec::new(),
-        // An interface declares no properties at all, so it can never be open.
+        interface_properties,
+        // An interface's properties are requirements, never storage, so it can never be open.
         allows_dynamic_properties: false,
         uses_traits: false,
         used_traits: Vec::new(),
@@ -1440,6 +1465,7 @@ fn lower_enum(e: &mago_syntax::cst::Enum<'_>, aliases: &SteinsAttrAliases, docs:
                 name: bytes_to_string(name_id.value),
                 value,
                 span: to_span(case.span()),
+                override_attr: attrs_mark_override(&case.attribute_lists, rc),
             });
         }
     }
@@ -1468,6 +1494,7 @@ fn lower_enum(e: &mago_syntax::cst::Enum<'_>, aliases: &SteinsAttrAliases, docs:
         const_visibility: members.const_visibility,
         const_decls: members.const_decls,
         hooked_properties: Vec::new(),
+        interface_properties: Vec::new(),
         allows_dynamic_properties: false,
         uses_traits: members.uses_traits,
         used_traits: body.used_traits,
@@ -1537,6 +1564,7 @@ fn lower_method(m: &Method<'_>, aliases: &SteinsAttrAliases, docs: &DocIndex, rc
         is_final: m.modifiers.iter().any(Modifier::is_final),
         is_abstract: m.is_abstract(),
         is_constructor,
+        override_attr: attrs_mark_override(&m.attribute_lists, rc),
         docblock: docs.preceding(to_span(m.span()).start),
         docblock_span: docs.preceding_span(to_span(m.span()).start),
     }
@@ -1682,6 +1710,24 @@ fn attrs_allow_dynamic_properties(
     })
 }
 // end member absence (ADR-0078, issue #197)
+
+/// Whether an attribute list carries PHP's own `#[\Override]` (issue #1184): an
+/// attribute whose name resolves as a class name does — through the enclosing
+/// namespace and its `use` imports — to the global `Override`. A namespaced
+/// `#[Override]` with no import names `Ns\Override` and is not it (PHP 8.6 runs
+/// such a method clean).
+fn attrs_mark_override(
+    attribute_lists: &mago_syntax::cst::Sequence<'_, mago_syntax::cst::AttributeList<'_>>,
+    rc: &RefResolver,
+) -> bool {
+    attribute_lists.iter().any(|list| {
+        list.attributes.iter().any(|attr| {
+            rc.class_display_fqn(&name_ref(&attr.name))
+                .trim_start_matches('\\')
+                .eq_ignore_ascii_case("Override")
+        })
+    })
+}
 
 fn attrs_effect_envelope(
     attribute_lists: &mago_syntax::cst::Sequence<'_, mago_syntax::cst::AttributeList<'_>>,

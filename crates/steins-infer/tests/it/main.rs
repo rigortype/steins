@@ -154,6 +154,7 @@ mod operand_builtin_return;
 mod operand_position_writes;
 mod operator_rules;
 mod out_param_seed;
+mod override_attribute;
 mod override_family;
 mod param_refinement_over_native;
 mod parse_failure_dam;
