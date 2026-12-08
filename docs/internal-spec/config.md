@@ -1,7 +1,7 @@
 # `steins.toml`
 
-**Status: partial** — the keys in the first table are read by the binary; the
-second table is designed with no code. ADR-0020, ADR-0023, ADR-0046, ADR-0047,
+**Status: partial** — the keys under "Keys the binary reads" are read by the
+binary; the ones after are designed with no code. ADR-0020, ADR-0023, ADR-0046, ADR-0047,
 ADR-0050, ADR-0052.
 
 ## Format and stance
@@ -17,8 +17,9 @@ banner, and it is why there is deliberately no `init` command. Config carries
 *intent*, never per-finding accumulation.
 
 The file is located at `--config <path>` for the transform commands, and
-otherwise `./steins.toml` if it exists. Unknown top-level sections are ignored so
-the file can carry future config; `[runtime]` is the exception — see below.
+otherwise `./steins.toml` if it exists. Unknown top-level sections, and unknown
+keys in `[paths]` and `[[policy]]`, are ignored with a warning; `[runtime]` is
+stricter — see below.
 
 ## Keys the binary reads
 
@@ -151,8 +152,6 @@ partition — deliberately conservative.
 Slice A wires the map to the planners; no planner *decides* on it yet, so with
 one region the behavior is byte-identical to whole-universe.
 
-## Designed, not implemented
-
 ### `[paths.sets]` and `[[policy]]` — scoped policy
 
 ```toml
@@ -160,29 +159,39 @@ one region the behavior is byte-identical to whole-universe.
 tests = ["**/*Test.php", "tests/**", "service-a/test/**"]
 
 [[policy]]
+disable = ["type.argument-mismatch"]
+in      = "@tests"
+reason  = "tests pass wrong types on purpose"
+```
+
+ADR-0023, issue #15. `disable` takes ADR-0022 prefix id patterns; `in` takes a
+glob, a `@name`, or a list of either; `reason` is optional and printed beside the
+entry. Globs are anchored to the directory of `steins.toml`, `*` stays inside a
+segment and `**` is a whole segment spanning directories. The stage sits third in
+the pipeline (ADR-0050 §6), and every entry reports its reach.
+
+Errors (exit 2, `doctor` contradiction): unknown `@name` or id, malformed glob,
+missing or empty `disable`/`in`, `where`, `enable`, message matching. Another
+unknown key warns and leaves the entry unapplied. The user-facing reference is
+[the configuration chapter](../user-manual/03-configuration.md#policy).
+
+## Designed, not implemented
+
+### `where` and `enable` in `[[policy]]`
+
+```toml
+[[policy]]
 disable = ["type.missing-return"]
 in      = "@tests"
 where   = { method = ["test_*", "dataProvider_*"] }
-reason  = "PHPUnit constrains these signatures"
 ```
 
-The full design (ADR-0023), motivated by a real `phpstan.neon` whose ignore
-section repeated the same path list six times and approximated
-"PHPUnit-constrained methods" with message regexes:
-
-- **Named path sets** (`@name`) replace YAML anchors and kill list duplication.
-- **`disable` takes id arrays** with prefix semantics.
-- **Semantic `where` matchers** (`method`, `class`, `extends` globs) target
-  structure, not wording.
-- **`reason` is a first-class field**, visible to a triage helper.
-- **Message-regex matching is deliberately unsupported.** Diagnostic wording is
-  not a contract and keeps improving.
-
-Today the pipeline has a no-op `[[policy]]` stage with a clear seam, and
-`steins.toml` is parsed only for the sections above.
+Semantic `where` matchers (`method`, `class`, `extends` globs) target structure,
+not wording (ADR-0023); `enable` adds ids inside a path set (ADR-0050 §6, later
+entries winning on overlap). Message-regex matching is deliberately unsupported.
 
 ### Other declared-but-absent keys
 
 Anything ADR-0020 or ADR-0023 mentions beyond the above — exclusion sets for
 `check`, per-package vendor budget overrides, catalog paths — is not read.
-Unknown sections are ignored, so writing them is harmless and has no effect.
+Unknown sections warn and have no effect.

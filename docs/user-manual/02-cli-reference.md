@@ -436,7 +436,10 @@ the same run's `throw.undeclared` entry carries it:
 ```
 
 Top-level, `profile` names the active surface and `vendor_suppressed` /
-`suppressed` / `baselined` count what each channel held back.
+`suppressed` / `baselined` count what each channel held back. When
+`steins.toml` declares a [`[[policy]]`](03-configuration.md#policy), a `policy`
+array lists each entry's `disable`, `in`, `reason` and `reach` (how many
+findings it removed).
 
 A fix-carrying finding's `fix` object is the remedy in machine form: a
 `title` and an `edits` array of byte-span splices, the same shape

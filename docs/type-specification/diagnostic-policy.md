@@ -1,9 +1,9 @@
 # Diagnostic Policy
 
 **Status: partial** — the registry, layers, facets, profiles, inline ignores,
-the vendor filter, and the baseline are implemented; scoped policy
-(`[paths.sets]` / `[[policy]]`) is designed and absent. ADR-0022, ADR-0023,
-ADR-0050.
+the vendor filter, scoped policy (`disable` over path sets) and the baseline are
+implemented; the scoped policy's `where` matchers and `enable` are designed and
+absent. ADR-0022, ADR-0023, ADR-0050.
 
 ## The id registry
 
@@ -141,8 +141,9 @@ vendor filter → profile surface → [[policy]] → inline ignores → baseline
   multi-segment one like `lib/vendor` — so `vendor_proj/` and `vendor.php` are
   never vendor. Vendor trees are still *analyzed* as source (ADR-0015) — they
   are just not reported on.
-- **`[[policy]]`** — **designed, not implemented.** The stage exists in the
-  pipeline as a no-op with a clear seam.
+- **`[[policy]]`** — removes the ids an entry's `disable` names inside its `in`
+  paths. Each entry reports its reach, zero included. Mechanics and debug ids
+  are out of its reach. `where` and `enable` are config errors until built.
 - **Inline ignores** and **baseline** below.
 
 ## The three suppression channels
@@ -155,7 +156,7 @@ tool does not need the compensation.
 | --- | --- | --- | --- |
 | Baseline | the accumulated past at adoption | `.steins-baseline.jsonl`, machine-managed | implemented |
 | Inline ignore | a point exception at the code site | `// @steins-ignore <id> (reason)` | implemented |
-| Scoped policy | structural intent ("tests don't need X") | `steins.toml` | **designed, not implemented** |
+| Scoped policy | structural intent ("tests don't need X") | `steins.toml` | implemented (`disable` + `in`) |
 
 ### Inline ignores
 

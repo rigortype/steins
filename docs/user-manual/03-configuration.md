@@ -19,6 +19,17 @@ resolved, `steins check` reports no config warnings:
 # steins.toml lives at the repo root; every key below is optional, and an
 # absent file leaves every built-in default in force.
 
+[paths.sets]
+# Named path sets, referenced as "@name" by [[policy]] below (ADR-0023).
+tests = ["**/*Test.php", "tests/**"]
+
+# Turn diagnostic ids off inside a path set. `check` reports how many
+# findings each entry removed.
+[[policy]]
+disable = ["type.*"]
+in      = "@tests"
+reason  = "tests pass wrong types on purpose"
+
 [check]
 # The default profile for a bare `steins check` — this repo's declared
 # strictness stage. `--profile <name>` on the command line overrides this.
@@ -89,6 +100,7 @@ Config + active surface
 
 $ steins check src/
 src/App.php:11:9: warning[throw.undeclared]: RuntimeException can escape Svc::run() but is not declared (@throws LogicException) — proven escape
+[[policy]] #1 suppressed 0 finding(s): disable type.* in @tests (reason: tests pass wrong types on purpose) — matched nothing in this run
 $ echo $?
 0
 ```
@@ -107,8 +119,9 @@ at a file elsewhere.
 `transform` accepts `--config <path>` to read from somewhere other than
 `./steins.toml`; omitting the flag falls back to the same
 current-working-directory `./steins.toml` the other subcommands use.
-`annotate` and `effect-diff` read only the `[plugins]` table (below), and
-do so leniently — a malformed file is treated the same as no file, with no
+`annotate` parses the file as `check` does, apart from `[[policy]]`, which it
+neither applies nor validates. `effect-diff` reads only a few tables, and does
+so leniently — a malformed file is treated the same as no file, with no
 warning printed.
 
 > **If you know PHPStan or Psalm:** both tools search upward for
@@ -130,12 +143,13 @@ believed you had overridden it. `transform`'s `[transform.vouch]` and
 prints a warning and the run proceeds with no vouches or no partitions,
 because a config typo should not stop a transform from running.
 
-An unrecognized *top-level table*, and an unrecognized key inside `[check]`
-or `[profile.<name>]`, are silently ignored everywhere — they carry no
-`deny_unknown_fields` guard. A misspelled `[chekc]` produces no warning and
-no error; it never takes effect. `steins doctor` is the fast way to
-confirm a section landed: its "Config + active surface" section names the
-active profile and its provenance.
+An unrecognized *top-level table* is ignored with a warning, from `check`,
+`annotate`, `doctor` and the MCP `check` tool alike, so a misspelled `[chekc]`
+does not pass unnoticed. So are an unrecognized key inside `[paths]` and one
+inside a `[[policy]]` entry (which then suppresses nothing, see below). An
+unrecognized key inside `[check]` or `[profile.<name>]` is still silently
+ignored; `steins doctor` names the active profile and its provenance, which
+confirms that one landed.
 
 ## Key-by-key reference
 
@@ -224,6 +238,84 @@ Every subcommand reads `[plugins]`, and does so leniently: a malformed
 `steins.toml` is treated as no plugin config (discovery governs) rather
 than aborting the command, even for `check` and `doctor`, which are
 otherwise strict about the rest of the file.
+
+### `[paths]`
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `vendor-dirs` | array of string | `[]` | Extra vendor directory names for a project with no `composer.json`, matched on whole path components. A manifest's own `vendor-dir` wins. |
+| `sets` | table of string → array of string (as `[paths.sets]`) | `{}` | Named path sets: name → non-empty list of globs. `[[policy]] in = "@name"` refers to one. Every set is validated, referenced or not; a set cannot refer to another. |
+
+**Path globs.** A glob is matched against a file's path relative to the
+directory `steins.toml` is read from, however you spelled the path argument; a
+file outside that directory matches no glob. `*` matches any run of characters
+within one segment. A `**` segment spans any number of whole directories, none
+included (`**/*Test.php` covers `ATest.php`); at the end of a glob it means
+everything underneath (`tests/**`). Nothing else is special: `?`, `[…]`, `{…}`,
+`!`, a leading or trailing `/`, `.` and `..` segments and a `**` glued to other
+characters are config errors, not literals.
+
+`[transform.partitions]` globs are a separate, older matcher.
+
+### `[[policy]]`
+
+A scoped policy turns diagnostic ids off inside a set of paths: the third
+suppression channel, for structural intent such as "tests do not need this".
+
+```toml
+[paths.sets]
+tests = ["**/*Test.php", "tests/**"]
+
+[[policy]]
+disable = ["type.*"]
+in      = "@tests"
+reason  = "tests pass wrong types on purpose"
+```
+
+| Key | Type | Required | Effect |
+| --- | --- | --- | --- |
+| `disable` | array of string | yes | ADR-0022 prefix id-patterns (`"type.*"`, or a full id). |
+| `in` | string or array of string | yes | A glob, `"@name"`, or a list of either. |
+| `reason` | string | no | Why; printed beside the entry. |
+
+**Every entry reports its reach** — the number of findings it removed in this
+run — and there is no switch that turns it off:
+
+```
+[[policy]] #1 suppressed 3 finding(s): disable type.* in @tests (reason: tests pass wrong types on purpose)
+[[policy]] #2 suppressed 0 finding(s): disable throw.* in legacy/** — matched nothing in this run
+```
+
+A reach of zero usually means a dead entry. It can also mean this run did not
+cover the entry's paths, or ran a profile that does not report those ids. Two
+entries that overlap each count the findings they share, so the reaches can add
+up to more than was removed. `--format json` carries the same rows under
+`policy`, SARIF under `runs[0].properties.policy`, the MCP `check` tool under
+`policy`, and `steins triage` under its held-back line; none of these keys
+appears when no policy is declared.
+
+How it meets the other channels (the order is vendor → profile → policy →
+inline ignores → baseline):
+
+- A policy only removes findings the active profile would have shown. Inference
+  is untouched, and the cache stores findings before any channel ran, so editing
+  a policy takes effect on the next run.
+- An `@steins-ignore` on a finding a policy already removed has nothing to
+  match, and reports `suppress.unmatched`: delete the comment.
+- Baseline entries for findings a policy now removes are reported stale, and
+  `--set-baseline` does not capture them.
+- `check --fix` only fixes findings that are displayed, so it leaves the code
+  behind a removed finding as it is.
+- Mechanics ids (`suppress.*`, `effect.unknown-label`) and the `debug.*` lane
+  are out of reach: an entry naming them removes nothing.
+- `annotate` and `transform` do not apply policy.
+
+Mistakes are loud. A config error (exit `2`; `doctor` reports a contradiction):
+an unknown `@name`, an unknown diagnostic id, a malformed glob, a missing or
+empty `disable` or `in`, `where` and `enable` (designed, not implemented — an
+entry is never applied without the narrowing you wrote), and `message` or
+`regex` (matching on wording is not supported: select by id and path). Any
+other unrecognized key warns and leaves the whole entry unapplied.
 
 ### `[effects]`
 
@@ -369,17 +461,10 @@ the whole project is one region and transform behavior is unchanged.
 
 ## Designed, not yet shipped
 
-ADR-0023 also specifies `[paths.sets]` (named path sets, referenced as
-`@name`) and `[[policy]]` (scoped enable/disable rules matched by path set
-and by semantic `where` matchers) as the third suppression channel,
-alongside the baseline and inline `@steins-ignore`. Neither exists in the
-binary yet — `[[policy]]` is tracked as issue #15 and ships as a no-op
-pipeline stage. Writing either table into `steins.toml` today parses
-without error and does precisely nothing, for the same reason a misspelled
-`[check]` does nothing: neither is a field on any config struct the binary
-deserializes, so both fall through the same silent top-level-table
-tolerance described above. Do not rely on this working — it is a gap
-that closes, not a feature.
+ADR-0023 and ADR-0050 §6 also give `[[policy]]` two things this build does not
+have: `where` matchers (`method`, `class`, `extends` globs) that narrow an entry
+to certain declarations, and `enable`, which adds ids inside a path set. Both are
+config errors today.
 
 ## Precedence: CLI flag versus config key
 
@@ -416,8 +501,8 @@ a shell.
 
 Every other key is config-only: `[runtime] warning-handler`,
 `[runtime] final-keyword`,
-`[plugins] allow`, `[effects.attribution]`, `[transform.vouch]`, and
-`[transform.partitions]` have no flag equivalent. `[profile.<name>]`
+`[plugins] allow`, `[effects.attribution]`, `[paths]`, `[[policy]]`,
+`[transform.vouch]`, and `[transform.partitions]` have no flag equivalent. `[profile.<name>]`
 *definitions* are config-only too —
 selecting one is `--profile <name>`, but there is no way to define a
 profile's `enable`/`disable`/`warn` arrays from the command line. The

@@ -87,7 +87,10 @@ inference → vendor filter → profile surface → [[policy]] → inline ignore
   `is_vendor_path`, the historical `vendor` directory-name guess — which is why a
   monorepo's undeclared subproject vendor tree is still vendor. Suppressed unless
   `--vendor-diagnostics`; `doctor`'s Layout section prints what resolved.
-- **`[[policy]]`** — present as a no-op stage with a seam; **not implemented**.
+- **`[[policy]]`** — `steins-cli`'s `policy::Policy::apply`: drops what an
+  entry's `disable` and `in` cover and counts each entry's reach. Mechanics and
+  debug ids pass through. It runs after the analysis on the cold and the cached
+  arm alike, so a stored generation holds unfiltered findings.
 - **inline ignores** — `steins_infer::apply_inline_ignores`, which also emits
   the two mechanics meta-diagnostics. They are exempt from every channel.
 - **baseline** — see [baseline.md](baseline.md).
