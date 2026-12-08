@@ -255,6 +255,12 @@ everything underneath (`tests/**`). Nothing else is special: `?`, `[…]`, `{…
 `!`, a leading or trailing `/`, `.` and `..` segments and a `**` glued to other
 characters are config errors, not literals.
 
+A symlink inside the tree is matched where it is spelled, not where it points.
+One consequence to watch: when a directory walk reaches the same file twice, it
+keeps the first spelling, so a symlink in a directory that sorts earlier (say
+`examples/link.php` pointing at `src/s.php`) moves the real file's findings into
+that directory's scope, and out of `src/**`.
+
 `[transform.partitions]` globs are a separate, older matcher.
 
 ### `[[policy]]`
@@ -286,10 +292,11 @@ run — and there is no switch that turns it off:
 [[policy]] #2 suppressed 0 finding(s): disable throw.* in legacy/** — matched nothing in this run
 ```
 
-A reach of zero usually means a dead entry. It can also mean this run did not
+`#2` is the second `[[policy]]` table in the file, whether or not the first was
+applied. A reach of zero usually means a dead entry. It can also mean this run did not
 cover the entry's paths, or ran a profile that does not report those ids. Two
 entries that overlap each count the findings they share, so the reaches can add
-up to more than was removed. `--format json` carries the same rows under
+up to more than was removed. `--format json` carries the same rows (the number as `entry`) under
 `policy`, SARIF under `runs[0].properties.policy`, the MCP `check` tool under
 `policy`, and `steins triage` under its held-back line; none of these keys
 appears when no policy is declared.

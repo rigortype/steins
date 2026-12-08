@@ -29,6 +29,8 @@ pub(crate) struct Policy {
 }
 
 struct Entry {
+    /// 1-based position among the declared `[[policy]]` tables.
+    ordinal: usize,
     disable: Vec<String>,
     /// `in` as written, `@name` references unexpanded — what reports print.
     scope: Vec<String>,
@@ -40,6 +42,9 @@ struct Entry {
 /// One entry as a run reports it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Reach {
+    /// 1-based position among the declared `[[policy]]` tables, unapplied ones
+    /// included.
+    pub(crate) entry: usize,
     pub(crate) disable: Vec<String>,
     #[serde(rename = "in")]
     pub(crate) scope: Vec<String>,
@@ -50,11 +55,11 @@ pub(crate) struct Reach {
 }
 
 impl Reach {
-    /// The one text spelling, for the entry at 0-based `index`.
-    pub(crate) fn line(&self, index: usize) -> String {
+    /// The one text spelling.
+    pub(crate) fn line(&self) -> String {
         let mut line = format!(
             "[[policy]] #{} suppressed {} finding(s): disable {} in {}",
-            index + 1,
+            self.entry,
             self.reach,
             one_line(&self.disable.join(", ")),
             one_line(&self.scope.join(", ")),
@@ -93,11 +98,12 @@ impl Policy {
             }
         };
         for (index, table) in tables.into_iter().enumerate() {
-            let at = format!("steins.toml [[policy]] #{}", index + 1);
+            let ordinal = index + 1;
+            let at = format!("steins.toml [[policy]] #{ordinal}");
             let toml::Value::Table(table) = table else {
                 return Err(format!("{at}: a scoped policy is written `[[policy]]`"));
             };
-            if let Some(entry) = parse_entry(&at, table, &sets, &mut warnings)? {
+            if let Some(entry) = parse_entry(&at, ordinal, table, &sets, &mut warnings)? {
                 entries.push(entry);
             }
         }
@@ -113,6 +119,7 @@ impl Policy {
             .entries
             .iter()
             .map(|e| Reach {
+                entry: e.ordinal,
                 disable: e.disable.clone(),
                 scope: e.scope.clone(),
                 reason: e.reason.clone(),
@@ -155,22 +162,34 @@ impl Policy {
 /// `path`'s segments relative to `base`, the directory `steins.toml` is read
 /// from. `None` for a file outside it, which no glob covers.
 ///
-/// The spelling is tried first, so a glob names the tree as the user sees it,
-/// symlinked directories included; the canonical form covers an absolute
-/// spelling that reaches `base` through a link.
+/// The spelling is kept, so a glob names the tree as the user sees it,
+/// symlinked files and directories included. An absolute or `..` spelling that
+/// reaches `base` some other way is resolved only as far as `base` itself.
 fn config_relative(base: &Path, path: &str) -> Option<Vec<String>> {
-    let spelled = Path::new(path);
-    let climbs = spelled.components().any(|c| c == Component::ParentDir);
-    let lexical: PathBuf =
-        base.join(spelled).components().filter(|c| *c != Component::CurDir).collect();
-    let relative = match lexical.strip_prefix(base) {
-        Ok(relative) if !climbs => relative.to_path_buf(),
-        _ => {
-            let file = base.join(spelled).canonicalize().ok()?;
-            file.strip_prefix(base.canonicalize().ok()?).ok()?.to_path_buf()
-        }
+    let joined: PathBuf =
+        base.join(path).components().filter(|c| *c != Component::CurDir).collect();
+    let climbs = |p: &Path| p.components().any(|c| c == Component::ParentDir);
+    let relative = match joined.strip_prefix(base) {
+        Ok(relative) if !climbs(relative) => relative.to_path_buf(),
+        _ => below_base(&base.canonicalize().ok()?, &joined)?,
     };
     Some(relative.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect())
+}
+
+/// What `path` spells below the outermost of its ancestors that is `base`, with
+/// no `..` left in it. Failing that (a link from outside into a subdirectory of
+/// `base`), where the resolved file sits under `base`.
+fn below_base(base: &Path, path: &Path) -> Option<PathBuf> {
+    let ancestors: Vec<&Path> = path.ancestors().skip(1).collect();
+    for ancestor in ancestors.into_iter().rev() {
+        let Ok(rest) = path.strip_prefix(ancestor) else { continue };
+        if rest.components().all(|c| c != Component::ParentDir)
+            && ancestor.canonicalize().is_ok_and(|a| a == base)
+        {
+            return Some(rest.to_path_buf());
+        }
+    }
+    path.canonicalize().ok()?.strip_prefix(base).ok().map(Path::to_path_buf)
 }
 
 /// `[paths.sets]`: name → non-empty array of globs. Every set is validated,
@@ -206,6 +225,7 @@ fn strings(at: &str, items: Vec<toml::Value>) -> Result<Vec<String>, String> {
 /// One `[[policy]]` table. `Ok(None)`: left unapplied, with its warning.
 fn parse_entry(
     at: &str,
+    ordinal: usize,
     table: toml::Table,
     sets: &BTreeMap<String, Vec<Glob>>,
     warnings: &mut Vec<String>,
@@ -258,7 +278,7 @@ fn parse_entry(
             None => globs.push(Glob::parse(at, item)?),
         }
     }
-    Ok(Some(Entry { disable, scope, globs, reason }))
+    Ok(Some(Entry { ordinal, disable, scope, globs, reason }))
 }
 
 fn parse_disable(at: &str, value: toml::Value) -> Result<Vec<String>, String> {
@@ -401,14 +421,15 @@ mod tests {
     #[test]
     fn a_reason_stays_on_one_line() {
         let reach = Reach {
+            entry: 3,
             disable: vec!["type".to_owned()],
             scope: vec!["**".to_owned()],
             reason: Some("a\n::error::b".to_owned()),
             reach: 1,
         };
         assert_eq!(
-            reach.line(0),
-            "[[policy]] #1 suppressed 1 finding(s): disable type in ** (reason: a ::error::b)"
+            reach.line(),
+            "[[policy]] #3 suppressed 1 finding(s): disable type in ** (reason: a ::error::b)"
         );
     }
 }

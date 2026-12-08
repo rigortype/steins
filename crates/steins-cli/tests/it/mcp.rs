@@ -496,7 +496,7 @@ fn check_applies_scoped_policy_and_reports_its_reach() {
     let args = json!({ "paths": [proj.path()], "no_php": true });
     let reply = client.call_ok("check", args.clone());
     assert_eq!(reply["findings"], json!([]));
-    assert_eq!(reply["policy"], json!([{ "disable": ["type.*"], "in": ["app.php"], "reason": null, "reach": 1 }]));
+    assert_eq!(reply["policy"], json!([{ "entry": 1, "disable": ["type.*"], "in": ["app.php"], "reason": null, "reach": 1 }]));
     assert_eq!(reply["notices"], json!(["steins.toml: unknown table `[nope]`; ignored"]));
 
     proj.write("steins.toml", "[[policy]]\ndisable = [\"type.*\"]\nin = \"@nope\"\n");

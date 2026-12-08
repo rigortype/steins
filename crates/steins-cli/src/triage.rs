@@ -553,8 +553,8 @@ pub fn render_text(r: &TriageReport) -> String {
         "  held back: vendor {}, inline ignores {}, baseline {}\n",
         h.vendor_suppressed, h.suppressed, h.baselined
     ));
-    for (index, reach) in h.policy.iter().enumerate() {
-        out.push_str(&format!("  {}\n", reach.line(index)));
+    for reach in &h.policy {
+        out.push_str(&format!("  {}\n", reach.line()));
     }
 
     out.push_str("\nDistribution\n");

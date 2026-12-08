@@ -252,8 +252,8 @@ fn plain_tail(out: &mut String, report: &CheckReport<'_>) {
             a.vendor_suppressed
         ));
     }
-    for (index, reach) in a.policy.iter().enumerate() {
-        out.push_str(&format!("{}\n", reach.line(index)));
+    for reach in a.policy {
+        out.push_str(&format!("{}\n", reach.line()));
     }
     if a.suppressed > 0 {
         out.push_str(&format!("{} diagnostics suppressed by inline ignores\n", a.suppressed));

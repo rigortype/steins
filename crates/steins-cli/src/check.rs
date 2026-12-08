@@ -214,8 +214,8 @@ pub(crate) fn run_check(args: &[String]) -> ExitCode {
         }
         // What policy removed is not captured, and the reach says how much
         // that was (ADR-0023).
-        for (index, reach) in policy.iter().enumerate() {
-            errln!("steins: {}", reach.line(index));
+        for reach in &policy {
+            errln!("steins: {}", reach.line());
         }
         return write_baseline(&file, &inline.kept, texts, &surface);
     }
