@@ -141,6 +141,15 @@ pub const PHPDOC_UNKNOWN_VOCABULARY_ID: &str = "phpdoc.unknown-vocabulary";
 /// not a higher rung.
 pub const STATEMENT_NO_EFFECT_ID: &str = "statement.no-effect";
 
+/// The registry id for a discarded `#[\NoDiscard]` result (issue #1185): a
+/// statement-position call whose target carries PHP 8.5's attribute. `php -n -r
+/// '#[\NoDiscard] function f(): int { return 1; } f();'` → `Warning: The return value of
+/// function f() should either be used or intentionally ignored by casting it as
+/// (void)`. A warning reaches `set_error_handler`, so the id takes the E_WARNING
+/// posture (ADR-0049 §7) and is silent under `warning-handler = "null"`; the analysis
+/// floor must be 8.5 or newer.
+pub const STATEMENT_RESULT_DISCARDED_ID: &str = "statement.result-discarded";
+
 /// The registry id for the branch-sensitive null-dereference proof (ADR-0031
 /// stage 1): a method call whose receiver variable is **proven `null`** on the
 /// current path (e.g. inside `if ($u === null) { $u->name(); }`) — a guaranteed
@@ -1320,6 +1329,8 @@ pub const ALL_EMITTABLE_IDS: &[&str] = &[
     PHPDOC_UNKNOWN_VOCABULARY_ID,
     // the discarded-call family (ADR-0096, issue #320).
     STATEMENT_NO_EFFECT_ID,
+    // a discarded `#[\NoDiscard]` result (issue #1185).
+    STATEMENT_RESULT_DISCARDED_ID,
     // internal-target arity (ADR-0049 amendment, issue #1051 slice S5): the
     // too-many-arguments arm, reflected from the analysing PHP.
     CALL_TOO_MANY_ARGUMENTS_ID,

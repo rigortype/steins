@@ -223,6 +223,9 @@ pub struct ReflectedMethod {
     pub return_type: Option<String>,
     /// Whether [`Self::return_type`] came from the tentative return type.
     pub return_type_tentative: bool,
+    /// Whether the method carries PHP 8.5's `#[\NoDiscard]` (issue #1185); `false` from
+    /// an older runner or an engine without the attribute.
+    pub no_discard: bool,
 }
 
 /// One class constant off a [`ReflectedClass`]. The **name and visibility only** —
@@ -538,6 +541,7 @@ fn parse_reflected_method(value: &serde_json::Value) -> Option<ReflectedMethod> 
             .get("return_type_tentative")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
+        no_discard: value.get("no_discard").and_then(serde_json::Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -768,6 +772,17 @@ mod tests {
         assert_eq!(d.methods[0].return_type.as_deref(), Some("int"));
         assert_eq!(d.methods[0].visibility, Visibility::Public);
         assert_eq!(d.properties[0].name, "engine");
+    }
+
+    #[test]
+    fn a_method_reads_its_no_discard_attribute_and_an_older_runner_reads_none() {
+        // An older runner sends no `no_discard`: the method carries no attribute.
+        let d = parse_class_reflection_result(&class_reply(), "x").and_then(|r| r.declaration);
+        assert!(!d.expect("a declaration").methods[0].no_discard);
+        let mut reply = class_reply();
+        reply["methods"][0]["no_discard"] = serde_json::Value::Bool(true);
+        let d = parse_class_reflection_result(&reply, "x").and_then(|r| r.declaration);
+        assert!(d.expect("a declaration").methods[0].no_discard);
     }
 
     #[test]

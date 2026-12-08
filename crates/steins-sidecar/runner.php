@@ -419,6 +419,9 @@ function steins_reflect_class(array $params)
                 'params_required' => $m->getNumberOfRequiredParameters(),
                 'return_type' => $return_type,
                 'return_type_tentative' => $tentative,
+                // PHP 8.5's `#[\NoDiscard]` (issue #1185); an engine without the
+                // class answers an empty list, never an error.
+                'no_discard' => $m->getAttributes('NoDiscard') !== [],
             ];
         }
 

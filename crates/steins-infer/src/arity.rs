@@ -93,26 +93,26 @@ fn required_param_count(params: &[Param]) -> usize {
 }
 
 /// The receiver an arity method/static/constructor call dispatches on.
-struct ArityReceiver {
+pub(crate) struct ArityReceiver {
     /// The class the chain walk starts at.
-    class: String,
-    method: String,
+    pub(crate) class: String,
+    pub(crate) method: String,
     /// A textual `Class::m()` spelling — a static call to a NON-static method
     /// raises `Error: Non-static method … cannot be called statically` *before* any
     /// `ArgumentCountError` (`php -r`-verified), so the caller silences that shape
     /// rather than misnaming the consequence.
-    is_static_call: bool,
+    pub(crate) is_static_call: bool,
     /// Whether `class` is the receiver's **exact** runtime class. A lower bound
     /// (issue #388's declared parameter) reaches the signature only through the
     /// override guard [`resolve_arity_method`] applies.
-    exact: bool,
+    pub(crate) exact: bool,
 }
 
 /// Resolve the receiver class + method name for an arity method/static/constructor
 /// call, or `None` where no class is proven at all. Constructors and textual
 /// `Class::` statics are exact by construction; a `$var` receiver is exact under a
 /// `class_exact` heap fact and a **lower bound** without one.
-fn arity_method_receiver(
+pub(crate) fn arity_method_receiver(
     cx: &Cx,
     call: &CallExpr,
     store: &Store,
@@ -172,7 +172,7 @@ fn arity_method_receiver(
 /// method (a protected/private method may route to `__call` or raise a distinct
 /// visibility `Error` — not an `ArgumentCountError`), or the method being absent
 /// from the whole chain (that is S2's job, not arity's).
-fn walk_arity_chain<'a>(
+pub(crate) fn walk_arity_chain<'a>(
     cx: &Cx<'a>,
     start_fqn: &str,
     method: &str,

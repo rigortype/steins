@@ -244,6 +244,10 @@ pub(crate) fn check_stmt_calls(
                         && !stmt.value_position
                     {
                         crate::no_effect::check_no_effect(cx, span, call, before, out);
+                        // A discarded `#[\NoDiscard]` result (issue #1185).
+                        crate::result_discarded::check_result_discarded(
+                            cx, folder, call, store, scope.poisoned, out,
+                        );
                     }
                     emit_dumps(w, folder, call, env, store, removal, out);
                     // Oracle idea B (harness-only): when the assertType sink is
@@ -297,6 +301,13 @@ pub(crate) fn check_stmt_calls(
                     // a proven-exact receiver only (the declared-receiver variant
                     // is unsound — see `resolve_arity_method`).
                     check_arity(cx, folder, call, store, scope.poisoned, out);
+                    // A discarded `#[\NoDiscard]` result (issue #1185): the statement
+                    // is the call, and not a `match` arm's value.
+                    if matches!(stmt.kind, StmtKind::Call(_)) && !stmt.value_position {
+                        crate::result_discarded::check_result_discarded(
+                            cx, folder, call, store, scope.poisoned, out,
+                        );
+                    }
                 }
                 let outcome =
                     handle_method_call(w, folder, call, env, store, descent.as_mut(), out);

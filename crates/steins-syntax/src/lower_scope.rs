@@ -406,7 +406,7 @@ fn ret_hint_of(hint: Option<&mago_syntax::cst::FunctionLikeReturnTypeHint<'_>>) 
     hint.map(|r| RetHint { kind: classify_ret_hint(&r.hint), span: to_span(r.hint.span()) })
 }
 
-fn classify_ret_hint(hint: &Hint<'_>) -> RetHintKind {
+pub(crate) fn classify_ret_hint(hint: &Hint<'_>) -> RetHintKind {
     match hint {
         Hint::Void(_) => RetHintKind::Void,
         Hint::Never(_) => RetHintKind::Never,
@@ -584,6 +584,9 @@ fn build_hook_expr_scope(
             let base = lower_expr_stmt(expr);
             let stmt = Stmt {
                 span: to_span(expr.span()),
+                // `set => expr` stores the value of `expr` (`$this->x = expr`), so a
+                // call written there is used, not discarded (issue #1185).
+                value_position: true,
                 string_contexts,
                 guards,
                 end: expr_end(expr),

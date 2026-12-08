@@ -245,6 +245,28 @@ fn reflect_class_reads_constants_and_hierarchy_edges() {
     assert!(sc.reflect_class("\\ArrayObject").expect("reply").exists());
 }
 
+/// PHP 8.5's `#[\NoDiscard]` travels per method (issue #1185): `DateTimeImmutable::modify`
+/// carries it from 8.5, `format` never does, and an older engine reports none.
+#[test]
+fn reflect_class_reads_the_no_discard_attribute() {
+    let Some(mut sc) = spawn_or_skip("reflect_class_reads_the_no_discard_attribute") else {
+        return;
+    };
+    let d = sc
+        .reflect_class("DateTimeImmutable")
+        .expect("class reflection reply")
+        .declaration
+        .expect("DateTimeImmutable is resident on every supported PHP");
+    let attr = |name: &str| d.methods.iter().find(|m| m.name == name).expect(name).no_discard;
+    assert!(!attr("format"), "{d:?}");
+    let minor = |v: &str| -> Option<(u32, u32)> {
+        let mut it = v.split('.').map(str::parse::<u32>);
+        Some((it.next()?.ok()?, it.next()?.ok()?))
+    };
+    let since_8_5 = sc.env().and_then(|e| minor(&e.php_version)).is_some_and(|m| m >= (8, 5));
+    assert_eq!(attr("modify"), since_8_5, "{d:?}");
+}
+
 /// A **structured not-found**, never a decline — same distinction `reflect` draws.
 #[test]
 fn reflect_class_reports_an_absent_class_as_a_structured_not_found() {

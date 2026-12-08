@@ -1438,6 +1438,11 @@ pub struct FunctionDecl {
     /// Recognized `#[\Steins\Pure]`/`#[\Steins\Effect(...)]` envelope, if present
     /// (ADR-0005/0006/0018). `Some` opts into always-on checking (conservative recognition).
     pub effect_envelope: Option<EffectEnvelope>,
+    /// Whether the function carries PHP's own `#[\NoDiscard]` (PHP 8.5): an attribute
+    /// whose name resolves, through the enclosing namespace and its imports, to the
+    /// global `NoDiscard` (issue #1185). A call whose result is unused warns. A `: void`
+    /// or `: never` declaration with it does not compile, and reads `false`.
+    pub no_discard: bool,
     /// Every call-like and construct-like site of the body in body order, lowered once ([`SiteOrigin`]) and read by both
     /// the effect lane and the throw lane. Computed for *all* functions — effects propagate to `Pure` callers regardless of
     /// annotations. [`derive_effect_origins`](crate::derive_effect_origins) and
@@ -1525,6 +1530,10 @@ pub struct MethodDecl {
     pub body_span: Option<Span>,
     /// The recognized effect envelope, if declared (see [`FunctionDecl`]).
     pub effect_envelope: Option<EffectEnvelope>,
+    /// Whether the method carries PHP's own `#[\NoDiscard]` (see
+    /// [`FunctionDecl::no_discard`]). PHP does not inherit it: an override without the
+    /// attribute does not warn (issue #1185).
+    pub no_discard: bool,
     /// Every call-like and construct-like site of the body ([`SiteOrigin`], see [`FunctionDecl::sites`]); empty for abstract methods.
     pub sites: Vec<SiteOrigin>,
     pub visibility: Visibility,
@@ -3679,8 +3688,9 @@ pub struct Stmt {
     pub has_terminator: bool,
     /// Whether this statement is a **hoisted value-position expression** rather
     /// than a statement the author wrote (issue #320): the body of a `match` arm,
-    /// which PHP evaluates for its value. `lower_expr_position` is the one place
-    /// that mints these, and the only consumer is the discarded-call family —
+    /// which PHP evaluates for its value, and a `set => expr` hook body, whose value
+    /// PHP stores. `lower_expr_position` and the hook lowering are the two places
+    /// that mint these, and the only consumer is the discarded-call family —
     /// `width($v)` as an arm of `echo match (…)` is a `StmtKind::Call` whose
     /// result the `echo` consumes, so judging it as a statement would be a false
     /// claim about the program. Every other reader is indifferent: an arm body's

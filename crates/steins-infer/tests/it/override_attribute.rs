@@ -26,6 +26,7 @@ fn method(name: &str, visibility: Visibility) -> ReflectedMethod {
         params_required: 0,
         return_type: None,
         return_type_tentative: false,
+        no_discard: false,
     }
 }
 

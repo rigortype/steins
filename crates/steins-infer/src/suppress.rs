@@ -38,6 +38,8 @@ use crate::{
     RETURN_ID, RETURN_MISMATCH_ID, STATEMENT_NO_EFFECT_ID, THROW_LISKOV_ID, THROW_UNDECLARED_ID,
     UNKNOWN_LABEL_ID,
 };
+// a discarded `#[\NoDiscard]` result (issue #1185)
+use crate::STATEMENT_RESULT_DISCARDED_ID;
 // string context (ADR-0078, issue #193)
 use crate::{STRING_ARRAY_CONVERSION_ID, STRING_NON_STRINGABLE_ID};
 // docblock hygiene (ADR-0078, issue #186)
@@ -358,6 +360,9 @@ pub const DIAGNOSTIC_REGISTRY: &[(&str, Layer, Floor)] = &[
     // and `Floor::Default` because a definite claim that established premises make
     // belongs on the surface a bare `steins check` shows.
     (STATEMENT_NO_EFFECT_ID, Layer::Proof, Floor::Default),
+    // A discarded `#[\NoDiscard]` result (issue #1185): PHP 8.5's own warning, on a
+    // target the attribute is read off (demotes, like `offset.missing`).
+    (STATEMENT_RESULT_DISCARDED_ID, Layer::Proof, Floor::Default),
     // contract — declared-contract acceptance (increase tripwires).
     (PARAM_MISMATCH_ID, Layer::Contract, Floor::Contracts),
     // Sentinel parameter (ADR-0088 §4, issue #428): the `never`-declared carve-out

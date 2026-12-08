@@ -37,6 +37,7 @@ fn method(name: &str, total: u32, required: u32) -> ReflectedMethod {
         params_required: required,
         return_type: None,
         return_type_tentative: false,
+        no_discard: false,
     }
 }
 
