@@ -93,6 +93,7 @@ pub mod profile;
 mod progress;
 mod project;
 pub mod promote;
+mod property_defaults;
 mod purity;
 mod rebind;
 mod refine;
