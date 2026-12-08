@@ -582,6 +582,18 @@ mod tests {
 
     /// The split is read off what a real handle says, so a change to the
     /// channel's spelling fails here rather than printing raw lines.
+    /// `text` with every `<seconds> s` figure written `_ s`, so an assertion does
+    /// not depend on how long a loaded runner took between two calls.
+    fn without_times(text: &str) -> String {
+        let mut words: Vec<String> = text.split(' ').map(str::to_owned).collect();
+        for i in 1..words.len() {
+            if words[i].trim_end_matches([',', ';', ':', ')']) == "s" {
+                words[i - 1] = "_".to_owned();
+            }
+        }
+        words.join(" ")
+    }
+
     #[test]
     fn a_phase_split_reads_what_the_channel_reports() {
         let lines = Arc::new(Mutex::new(Vec::new()));
@@ -593,7 +605,7 @@ mod tests {
         progress.phase("parse");
         progress.phase_with("walk", || "3 file(s)".to_owned());
         let split = phase_split(&lines.lock().unwrap());
-        assert_eq!(split, "parse 0.00 s, walk 0.00 s");
+        assert_eq!(without_times(&split), "parse _ s, walk _ s");
     }
 
     /// A watch whose expiries are handed to the returned receiver instead of
@@ -701,7 +713,11 @@ mod tests {
         let lines = lines.lock().unwrap();
         assert_eq!(lines[0], "fp-gate: acme/widgets: start (2 file(s))");
         assert!(lines[1].starts_with("fp-gate: acme/widgets: done in "), "{}", lines[1]);
-        assert!(lines[1].ends_with("(cold 1.50 s: parse 0.00 s; warm 0.50 s: walk 0.00 s)"));
+        // The pass totals are the ones given; each phase's time is the clock's.
+        assert!(lines[1].contains("(cold 1.50 s: "), "{}", lines[1]);
+        assert!(lines[1].contains("; warm 0.50 s: "), "{}", lines[1]);
+        let shape = "(cold _ s: parse _ s; warm _ s: walk _ s)";
+        assert!(without_times(&lines[1]).ends_with(shape), "{}", lines[1]);
     }
 
     /// The deadline path end to end, through the gate's own project driver: a
