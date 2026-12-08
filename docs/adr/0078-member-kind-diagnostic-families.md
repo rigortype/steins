@@ -609,3 +609,65 @@ The attribute is read at lowering: a member's `override_attr` is set when an
 attribute name resolves, as a class name does through the namespace and its `use`
 imports, to the global `Override`. The finding sits at the member's name (a
 property's at its declaration) and the message names the member as PHP does.
+
+## Amendment (2026-12-08): an `elseif` takes its own condition's side, and the guard reads through a boolean comparison, a short-circuit operand and `$http_response_header` (issues #1120, #1128) — PENDING ratification
+
+**Status: PENDING ratification.** Five default-floor `variable.undefined` false
+positives of the sided rule (the 2026-10-03 and 2026-10-27 amendments) are decided
+row by row. Every row was run with `php` 8.6.0, the never-bound names never bound,
+each function called with both values of its `bool` parameter.
+
+1. **`elseif` (#1120).** An `elseif` body takes `bound_when` of its own condition on
+   the true side, with its dead-arm shields, on top of the false sides of every
+   earlier condition; each later `elseif` and the `else` accumulate the false side of
+   every condition before them. `if ($c) {} elseif (isset($u)) { echo $u; }` and
+   `if ($c) {} elseif (!isset($u)) {} elseif (true) { echo $u; }` are silent;
+   `elseif (!isset($u)) { echo $u; }`, the `else` after `elseif (isset($u))`, and the
+   `else` after `if (isset($a)) {} elseif (isset($b)) {}` reading `$a` or `$b` still
+   report (a false `isset` proves nothing). A scope with a `goto` is unchanged: the
+   `elseif` takes no sided shield there.
+2. **A comparison with a boolean literal (#1128).** `bound_when` reads `X === true`,
+   `X == true`, `X !== false`, `X != false` and `X <> false`, in either order, as `X`,
+   and the `false`/`!==`-`true` spellings as `!X`. This is exact because every `X`
+   the rule proves anything of is `bool` (an `isset`, an `empty`, a `!`, a `&&`/`||`
+   or another such comparison); any other operand proves nothing either way. It
+   reaches every user of `bound_when`: the `if` and `?:` arms, the terminating `if`
+   (`if (isset($u) === false) { return; } echo $u;`) and the short-circuit operand.
+   `isset($u) === false`, `isset($u) !== true`, `isset($u) == false`, and
+   `empty($u) === true` guarding a read of `$u` still report.
+3. **The short-circuit right operand (#1128).** The operand takes the dead-arm
+   shields as the `if` and `?:` arms do, so `isset($v) && print($u)` and
+   `!isset($v) || print($u)` over a never-bound `$v` are silent. This supersedes the
+   last sentence of the 2026-10-27 amendment. Unlike those arms it keeps them under a
+   `goto`, as it keeps its sided shield (rule 1 of the 2026-10-03 amendment): a jump
+   cannot land inside an expression, and "never bound" is the whole scope's. The
+   other outcome (`isset($v) || print($u)`, `!isset($v) && print($u)`), a read after
+   the operator, and a `$v` bound elsewhere in the scope, by assignment or a by-ref
+   argument (in a loop PHP warns on the second iteration), still report.
+4. **`isset($http_response_header)` (#1128).** Reproduced:
+   `if (isset($http_response_header)) { echo $u; }` reported, because
+   `always_bound` counts the name as possibly bound for `settle`. PHP 8.6 mints it
+   only in a frame that called an HTTP stream read, directly or through an engine
+   function, method or constructor (`file_get_contents`, `new SplFileObject`, a
+   dynamic call, an `array_map` callback), never through a call to a user function
+   that reads. So `settle` counts it possibly bound only when the scope holds a call
+   of any kind (function, method, static, nullsafe, `new`). A plain read of the name
+   is unchanged: still silent, though PHP 8.6 warns on it with no request made (and
+   deprecates it).
+
+**Left open**, each running clean in PHP 8.6 and still reported:
+
+- A name bound only inside the arm its own guard makes dead,
+  `if (isset($v)) { $v = 1; echo $u; }` (and the by-ref
+  `isset($v) && preg_match($p, $s, $v) && print($u)`). The dead-arm rule asks
+  whether the scope binds `$v` anywhere; telling a binding inside the arm from one
+  outside it needs the region of every binding, which this walk does not record.
+- `isset(Obj::$q)` as the guard. It proves nothing about a local, and the arm runs
+  whenever the property is non-null, so the read is reported as before; the finding is
+  sound when the arm runs, and the class decides that.
+- A boolean-valued ternary, `if (isset($u) ? true : false) { echo $u; }`, and a
+  comparison with a non-boolean literal (`isset($u) == 1`): not comparison spellings
+  the rule reads.
+- The dead-arm rule on a terminating `if`:
+  `if (!isset($v)) { return; } echo $u;` over a never-bound `$v`.
+- A `goto` scope keeps its containment for the `if` and `?:` arms, as before.
