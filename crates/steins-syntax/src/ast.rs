@@ -1533,6 +1533,10 @@ pub struct MethodDecl {
     pub is_abstract: bool,
     /// `true` iff the method name is `__construct` (case-insensitive).
     pub is_constructor: bool,
+    /// Whether the method carries PHP's own `#[\Override]` (PHP 8.3): an attribute
+    /// whose name resolves, through the enclosing namespace and its imports, to the
+    /// global `Override` (issue #1184).
+    pub override_attr: bool,
     /// Raw `/** … */` docblock immediately preceding this method (same adjacency as [`FunctionDecl::docblock`]).
     pub docblock: Option<String>,
     /// **File byte span** of the docblock — method-world analogue of
@@ -1584,6 +1588,10 @@ pub struct PropertyDecl {
     /// Class-body hooked properties are dropped entirely at lowering; this flag
     /// only ever carries the promoted-param case.
     pub hooked: bool,
+    /// Whether the declaration (or the promoted parameter) carries PHP's own
+    /// `#[\Override]`, which targets a property from PHP 8.5 (issue #1184). Shared by
+    /// every item of a multi-item declaration, as PHP applies it to each.
+    pub override_attr: bool,
     /// Raw `/** … */` docblock preceding a plain property (`@var` extraction);
     /// `None` for promoted params, which carry `@param` on the ctor instead.
     pub docblock: Option<String>,
@@ -1602,6 +1610,9 @@ pub struct EnumCaseDecl {
     /// Backed value when a representable literal; `None` for unit cases or non-literal initializers.
     pub value: Option<ArgValue>,
     pub span: Span,
+    /// Whether the case carries PHP's own `#[\Override]`, which targets an enum case
+    /// from PHP 8.6 (issues #1154, #1184).
+    pub override_attr: bool,
 }
 
 // untyped surface (ADR-0078, issue #200)
@@ -1624,6 +1635,10 @@ pub struct ClassConstDecl {
     /// What the initializer can be, for the question whether the constant may hold an object
     /// (issue #868). Appended after [`Self::span`].
     pub init: ConstInit,
+    /// Whether the declaration carries PHP's own `#[\Override]`, which targets a class
+    /// constant from PHP 8.6 (issues #1154, #1184). Shared by every item of a
+    /// multi-item declaration, as PHP applies it to each.
+    pub override_attr: bool,
 }
 // end untyped surface (ADR-0078, issue #200)
 
@@ -1715,6 +1730,12 @@ pub struct ClassDecl {
     /// binds no value, yet **overrides an inherited plain property** (PHP 8.5.9).
     pub hooked_properties: Vec<String>,
     // end inaccessible members (ADR-0078, issue #185)
+    /// The property names an **interface** declares (PHP 8.4 hooked interface
+    /// properties, `public int $x { get; }`), which a class implementing it satisfies
+    /// with a property of its own; empty for every other kind. Read where an ancestry
+    /// must know every property a parent side declares (issue #1184), and kept apart
+    /// from [`Self::hooked_properties`], whose readers take a hook as code that runs.
+    pub interface_properties: Vec<String>,
     // member absence (ADR-0078, issue #197)
     /// `true` when the declaration carries `#[AllowDynamicProperties]` — PHP 8.2
     /// deprecated undeclared-property writes, but this re-opens the property set;
