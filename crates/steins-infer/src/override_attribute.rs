@@ -1,0 +1,270 @@
+//! `override.no-parent-member` (issues #1184, #1154): a class member that carries PHP's
+//! own `#[\Override]` while no parent class or interface declares a member of its
+//! name — a fatal PHP raises when the class is linked, before any of it runs.
+//!
+//! The claim reads the declaration graph the declaration fatals read (ADR-0078,
+//! `overrides::enumerate_ancestry`), under its total closure: an `#[\Override]` asks
+//! whether ANY ancestor declares the member, so every ancestor must be seen. Each row
+//! was run with `php -n` on PHP 8.2.33, 8.3.33, 8.4.25, 8.5.10 and 8.6.0.
+//!
+//! | subject                                             | verdict                      |
+//! | --------------------------------------------------- | ---------------------------- |
+//! | method, no class or interface above declares it     | fire, from 8.3               |
+//! | method over a parent's PRIVATE method only          | fire: not inherited          |
+//! | method over a public/protected/abstract/static one  | silent                       |
+//! | method an interface (or an engine interface) declares | silent                     |
+//! | method a parent holds through a trait               | silent                       |
+//! | `__toString` with no `Stringable` written           | decline: PHP adds it         |
+//! | property (plain or promoted), none above            | fire, from 8.5               |
+//! | property over a private parent property only        | fire                         |
+//! | property an interface requires (`{ get; }`)         | silent                       |
+//! | class constant or enum case, none above             | fire, from 8.6               |
+//! | constant over a private parent constant only        | fire                         |
+//! | a subject that uses a trait                         | decline (below)              |
+//! | an interface or trait subject; an anonymous class   | not judged (v1)              |
+//! | a namespaced `#[Override]` with no import           | silent: it names `Ns\Override` |
+//!
+//! Below the version a kind needs, PHP 8.2 ignores the attribute and 8.3 to 8.5 refuse
+//! a target they do not know with a different fatal ("Attribute "Override" cannot
+//! target property"), so the version gate reads the run's analysis floor: every
+//! version the analysis is about must have the check, and a floor that is unknown (no
+//! target, no engine, or a declaration the parser cannot read) is silence.
+//!
+//! A subject that uses a trait declines: a trait's abstract method satisfies the
+//! attribute (witnessed to load), and a trait method's own `#[\Override]` is judged
+//! in each importer. Obstacles decline too: an ancestor that no project file declares
+//! and the analysing PHP cannot answer (no live engine inside the target, or a class
+//! it lacks), an ancestor two files declare, a misshapen edge, a trait composition
+//! that declines, a property subject whose ancestry uses a trait (a trait's hooked
+//! property is not lowered), a project declaration of a class named `Override` that
+//! is not conditional, and a duplicate declaration of the subject. A conditional
+//! declaration re-dams the claim as it does every declaration fatal (ADR-0049 A2i).
+
+use steins_sidecar::{ReflectedClass, Visibility as EngineVisibility};
+use steins_syntax::{ClassDecl, MethodDecl, Span, Visibility};
+
+use crate::OVERRIDE_NO_PARENT_MEMBER_ID;
+use crate::cx::Cx;
+use crate::early_binding::redammed;
+use crate::fold::Folder;
+use crate::overrides::{Ancestry, Closure, decl_display, engine_method, enumerate_ancestry};
+use crate::project::{Diagnostic, Res};
+
+/// The member kinds `#[\Override]` targets, each with the PHP minor that checks it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// PHP 8.3.
+    Method,
+    /// PHP 8.5.
+    Property,
+    /// PHP 8.6: a class constant or an enum case (an enum case is a class constant).
+    Constant { case: bool },
+}
+
+impl Kind {
+    /// The first PHP minor that raises this kind's "no matching parent" fatal.
+    fn since(self) -> (u16, u16) {
+        match self {
+            Kind::Method => (8, 3),
+            Kind::Property => (8, 5),
+            Kind::Constant { .. } => (8, 6),
+        }
+    }
+}
+
+/// One member marked `#[\Override]`.
+struct Marked<'a> {
+    kind: Kind,
+    name: &'a str,
+    span: Span,
+}
+
+/// Whether an ancestry declares a member, as far as it can tell.
+#[derive(PartialEq, Eq)]
+enum Found {
+    Yes,
+    No,
+    /// A source the claim cannot read (a trait composition that declines).
+    Unknown,
+}
+
+/// The members of `cd` that carry `#[\Override]`, in declaration order.
+fn marked_members(cd: &ClassDecl) -> Vec<Marked<'_>> {
+    let mut out: Vec<Marked<'_>> = Vec::new();
+    out.extend(cd.methods.iter().filter(|m| m.override_attr).map(|m| Marked {
+        kind: Kind::Method,
+        name: &m.name,
+        span: m.span,
+    }));
+    out.extend(cd.properties.iter().filter(|p| p.override_attr).map(|p| Marked {
+        kind: Kind::Property,
+        name: &p.name,
+        span: p.span,
+    }));
+    out.extend(cd.const_decls.iter().filter(|k| k.override_attr).map(|k| Marked {
+        kind: Kind::Constant { case: false },
+        name: &k.name,
+        span: k.span,
+    }));
+    out.extend(cd.enum_cases.iter().filter(|c| c.override_attr).map(|c| Marked {
+        kind: Kind::Constant { case: true },
+        name: &c.name,
+        span: c.span,
+    }));
+    out
+}
+
+/// Whether a project declaration of a class named `Override` could be the attribute's
+/// class: one that is not conditional. A conditional one is a polyfill that binds only
+/// where the engine lacks the class, which no PHP at or above the gate does.
+fn override_class_shadowed(cx: &Cx) -> bool {
+    match cx.index.resolve_class("override") {
+        Res::Absent => false,
+        Res::Unique(_) => cx.find_class("override").is_none_or(|(_, cd)| !cd.conditional),
+        _ => true,
+    }
+}
+
+/// Whether a reflected member visibility is inherited.
+fn engine_inherited(v: EngineVisibility) -> bool {
+    v != EngineVisibility::Private
+}
+
+/// The engine class-likes an ancestry reads, the parent first.
+fn engine_sources<'a>(anc: &'a Ancestry) -> impl Iterator<Item = &'a ReflectedClass> {
+    anc.engine.parent.iter().chain(anc.engine.interfaces.iter())
+}
+
+/// Whether some parent class or interface declares a method `name` that the subject
+/// inherits: any non-private one on the chain above the subject (a private one is not
+/// inherited, witnessed to fatal), or any interface method.
+fn method_found(anc: &Ancestry, name: &str) -> Found {
+    let mut chain = anc.chain[1..].iter().filter_map(|node| node.held(name));
+    let named = |m: &&MethodDecl| m.name.eq_ignore_ascii_case(name);
+    if chain.any(|held| held.decl.visibility != Visibility::Private)
+        || anc.interfaces.iter().any(|i| i.methods.iter().any(|m| named(&m)))
+        || engine_sources(anc)
+            .filter_map(|e| engine_method(e, name))
+            .any(|m| engine_inherited(m.visibility))
+    {
+        return Found::Yes;
+    }
+    Found::No
+}
+
+/// Whether some parent class or interface declares a property `name` (case-sensitive,
+/// as PHP reads it). A class-body hooked property counts whatever its visibility (the
+/// lowering keeps only its name), and an ancestor that uses a trait is unreadable.
+fn property_found(anc: &Ancestry, name: &str) -> Found {
+    use Visibility::Private;
+    for node in &anc.chain[1..] {
+        if node.cd.uses_traits {
+            return Found::Unknown;
+        }
+        if node.cd.hooked_properties.iter().any(|h| h == name)
+            || node.cd.properties.iter().any(|p| p.name == name && p.visibility != Private)
+        {
+            return Found::Yes;
+        }
+    }
+    if anc.interfaces.iter().any(|i| i.interface_properties.iter().any(|p| p == name))
+        || engine_sources(anc)
+            .flat_map(|e| e.properties.iter())
+            .any(|p| p.name == name && engine_inherited(p.visibility))
+    {
+        return Found::Yes;
+    }
+    Found::No
+}
+
+/// Whether some parent class or interface declares a constant `name` (case-sensitive).
+fn constant_found(cx: &Cx, anc: &Ancestry, name: &str) -> Found {
+    for node in &anc.chain[1..] {
+        match cx.held_const(node.file, node.cd, name) {
+            Err(_) => return Found::Unknown,
+            Ok(Some(v)) if v != Visibility::Private => return Found::Yes,
+            Ok(_) => {}
+        }
+    }
+    if anc.interfaces.iter().any(|i| i.const_visibility.iter().any(|(n, _)| n == name))
+        || engine_sources(anc)
+            .flat_map(|e| e.constants.iter())
+            .any(|k| k.name == name && engine_inherited(k.visibility))
+    {
+        return Found::Yes;
+    }
+    Found::No
+}
+
+/// The message for one marked member PHP refuses.
+fn message(cd: &ClassDecl, m: &Marked) -> String {
+    let class = decl_display(cd);
+    let (what, member, sought) = match m.kind {
+        Kind::Method => {
+            ("method", format!("{class}::{}()", m.name), format!("a method {}()", m.name))
+        }
+        Kind::Property => {
+            ("property", format!("{class}::${}", m.name), format!("a property ${}", m.name))
+        }
+        Kind::Constant { case } => (
+            if case { "enum case" } else { "constant" },
+            format!("{class}::{}", m.name),
+            format!("a constant {}", m.name),
+        ),
+    };
+    format!(
+        "{what} {member} carries #[\\Override] but no parent class or interface declares \
+         {sought} — fatal when the class is loaded"
+    )
+}
+
+/// Emit `override.no-parent-member` for every member of `cd` that carries
+/// `#[\Override]` and overrides nothing (issues #1184, #1154).
+pub(crate) fn check_override_attributes(
+    cx: &Cx,
+    folder: &mut dyn Folder,
+    cd: &ClassDecl,
+    out: &mut Vec<Diagnostic>,
+) {
+    let Some(floor) = cx.analysis_floor else { return };
+    let mut marked = marked_members(cd);
+    marked.retain(|m| floor >= m.kind.since());
+    // `__toString` implements `Stringable` whether or not the class says so (witnessed:
+    // `class C { #[\Override] public function __toString() … }` loads).
+    marked.retain(|m| !(m.kind == Kind::Method && m.name.eq_ignore_ascii_case("__toString")));
+    if marked.is_empty() {
+        return;
+    }
+    // v1 judges classes and enums. A trait's members are judged where it is imported,
+    // and an interface's ancestry is interfaces only (a later slice).
+    if cd.is_interface || cd.is_trait || cd.uses_traits {
+        return;
+    }
+    if !matches!(cx.index.resolve_class(&cd.fqn), Res::Unique(_)) || override_class_shadowed(cx) {
+        return;
+    }
+    let Some(anc) = enumerate_ancestry(cx, folder, cd, Closure::Total) else { return };
+    if redammed(cx, anc.any_conditional) {
+        return;
+    }
+    for m in &marked {
+        let found = match m.kind {
+            Kind::Method => method_found(&anc, m.name),
+            Kind::Property => property_found(&anc, m.name),
+            Kind::Constant { .. } => constant_found(cx, &anc, m.name),
+        };
+        if found != Found::No {
+            continue;
+        }
+        let pos = cx.tree().position(m.span.start);
+        out.push(Diagnostic {
+            id: OVERRIDE_NO_PARENT_MEMBER_ID,
+            path: cx.path().to_owned(),
+            line: pos.line,
+            column: pos.column,
+            message: message(cd, m),
+            facet: None,
+            fix: None,
+        });
+    }
+}

@@ -86,6 +86,7 @@ mod non_object;
 mod offsets;
 mod operands;
 mod out_params;
+mod override_attribute;
 mod overrides;
 mod panic_guard;
 mod predicates;

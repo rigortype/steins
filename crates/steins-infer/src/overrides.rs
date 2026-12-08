@@ -145,44 +145,59 @@ const REFUSED_ENGINE_INTERFACES: [&str; 5] =
 /// The engine class-likes a subject's chain ends in, as the analysing PHP declares
 /// them. Owned: the folder's memo is mutably borrowed per query.
 #[derive(Default)]
-struct EngineAncestry {
+pub(crate) struct EngineAncestry {
     /// The engine class the `extends` chain terminates in, if any. Its method list is
     /// the RESOLVED set, inherited members and the interfaces it implements included.
-    parent: Option<ReflectedClass>,
+    pub(crate) parent: Option<ReflectedClass>,
     /// Engine interfaces named by a project class or interface in the chain: each a
     /// requirement source whose methods are all abstract.
-    interfaces: Vec<ReflectedClass>,
+    pub(crate) interfaces: Vec<ReflectedClass>,
 }
 
 /// One class of the `extends` chain and the methods it holds: its own, then what its
 /// traits give it (ADR-0105).
-struct ChainNode<'a> {
-    cd: &'a ClassDecl,
-    held: Vec<HeldMethod<'a>>,
+pub(crate) struct ChainNode<'a> {
+    pub(crate) cd: &'a ClassDecl,
+    /// The file that declares [`Self::cd`].
+    pub(crate) file: usize,
+    pub(crate) held: Vec<HeldMethod<'a>>,
 }
 
 impl<'a> ChainNode<'a> {
     /// The method `name` this node holds, its own before an imported one (C1).
-    fn held(&self, name: &str) -> Option<&HeldMethod<'a>> {
+    pub(crate) fn held(&self, name: &str) -> Option<&HeldMethod<'a>> {
         self.held.iter().find(|m| m.decl.name.eq_ignore_ascii_case(name))
     }
 }
 
 /// A subject class's enumerated ancestry (ADR-0078 / issue #183).
-struct Ancestry<'a> {
+pub(crate) struct Ancestry<'a> {
     /// The `extends` chain, SUBJECT FIRST. The only member source that can define a
     /// method body, so this is what answers "is the requirement discharged?" — and
     /// why it must be enumerable end to end.
-    chain: Vec<ChainNode<'a>>,
+    pub(crate) chain: Vec<ChainNode<'a>>,
     /// The transitively collected interfaces (`implements` on every chain node, plus
     /// each interface's own `extends` list). Requirement sources only; unresolvable
-    /// ones are dropped, per the asymmetry above.
-    interfaces: Vec<&'a ClassDecl>,
+    /// ones are dropped, per the asymmetry above, unless [`Closure::Total`] asks.
+    pub(crate) interfaces: Vec<&'a ClassDecl>,
     /// The engine declarations behind the project's edges (issue #939).
-    engine: EngineAncestry,
+    pub(crate) engine: EngineAncestry,
     /// Whether any consulted declaration is `conditional` (ADR-0049 A2i): the claim
     /// is re-dammed when one is.
-    any_conditional: bool,
+    pub(crate) any_conditional: bool,
+}
+
+/// How much of the interface set an ancestry must enumerate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Closure {
+    /// Interfaces are requirement sources: one nothing declares can only add a
+    /// requirement, so it is dropped (the asymmetry in the header above).
+    Requirements,
+    /// Every interface is a member source the claim must see (`#[\Override]`, issue
+    /// #1184: an interface nothing declares may declare the member), so one that no
+    /// project file declares and the analysing PHP cannot answer ends the
+    /// enumeration. The subject may be an enum, whose ancestry is its interfaces.
+    Total,
 }
 
 /// The engine's own declaration of `fqn`, when the analysing PHP has it as an
@@ -199,10 +214,11 @@ fn engine_askable(cx: &Cx, engine_ok: bool, fqn: &str) -> bool {
 }
 
 /// Enumerate `subject`'s ancestry, or `None` when any obstacle taints it (silence).
-fn enumerate_ancestry<'a>(
+pub(crate) fn enumerate_ancestry<'a>(
     cx: &Cx<'a>,
     folder: &mut dyn Folder,
     subject: &'a ClassDecl,
+    closure: Closure,
 ) -> Option<Ancestry<'a>> {
     let engine_ok = folder.absence_family_available();
     let mut chain: Vec<ChainNode<'a>> = Vec::new();
@@ -218,7 +234,9 @@ fn enumerate_ancestry<'a>(
         }
         // A parent chain runs through CLASSES. `extends` naming an interface, enum or
         // trait is its own load-time fatal ("cannot extend"), never this id's business.
-        if cd.is_interface || cd.is_enum || cd.is_trait {
+        // A total closure takes an enum subject: it has no parent, only interfaces.
+        let enum_subject = closure == Closure::Total && chain.is_empty() && cd.is_enum;
+        if cd.is_interface || (cd.is_enum && !enum_subject) || cd.is_trait {
             return None;
         }
         // What the class holds through its traits counts as its own (ADR-0105) —
@@ -227,7 +245,7 @@ fn enumerate_ancestry<'a>(
         let held = cx.held_methods(file, cd).ok()?;
         any_conditional |= cd.conditional;
         iface_refs.extend(cd.implements.iter().map(|r| cx.units[file].tree.resolve_class_fqn(r)));
-        chain.push(ChainNode { cd, held });
+        chain.push(ChainNode { cd, file, held });
         cur = match &cd.parent {
             None => None,
             Some(pref) => {
@@ -270,7 +288,11 @@ fn enumerate_ancestry<'a>(
                         return None; // "cannot implement X - it is not an interface".
                     }
                     engine.interfaces.push(decl);
+                    continue;
                 }
+            }
+            if closure == Closure::Total {
+                return None;
             }
             continue;
         };
@@ -382,7 +404,10 @@ fn engine_declarer(folder: &mut dyn Folder, class: &ReflectedClass, name: &str) 
 }
 
 /// The reflected method `name` on `class`, case-insensitively.
-fn engine_method<'r>(class: &'r ReflectedClass, name: &str) -> Option<&'r ReflectedMethod> {
+pub(crate) fn engine_method<'r>(
+    class: &'r ReflectedClass,
+    name: &str,
+) -> Option<&'r ReflectedMethod> {
     class.methods.iter().find(|m| m.name.eq_ignore_ascii_case(name))
 }
 
@@ -399,7 +424,7 @@ fn same_shape(a: &ReflectedMethod, b: &ReflectedMethod) -> bool {
 
 /// The display FQN of a class-like declaration (its declared casing and namespace),
 /// falling back to the simple name for a declaration whose FQN was never stamped.
-fn decl_display(cd: &ClassDecl) -> String {
+pub(crate) fn decl_display(cd: &ClassDecl) -> String {
     if cd.display.is_empty() { cd.name.clone() } else { cd.display.clone() }
 }
 
@@ -428,7 +453,7 @@ fn check_abstract_unimplemented(
     if !matches!(cx.index.resolve_class(&cd.fqn), Res::Unique(_)) {
         return;
     }
-    let Some(anc) = enumerate_ancestry(cx, folder, cd) else { return };
+    let Some(anc) = enumerate_ancestry(cx, folder, cd, Closure::Requirements) else { return };
 
     // Requirements: every abstract method on the chain plus every interface method
     // (an interface method lowers with `is_abstract` set — it has no body). Deduped
@@ -594,6 +619,7 @@ pub(crate) fn check_declaration_fatals(
         // overriding family (ADR-0078, issue #184)
         check_override_family(cx, folder, cd, out);
         // end overriding family (ADR-0078, issue #184)
+        crate::override_attribute::check_override_attributes(cx, folder, cd, out);
     }
     // Anonymous classes carry the same extends-final fatal (`Class F@anonymous cannot
     // extend final class F`, witnessed) and need no members to prove it. They are
@@ -1054,7 +1080,7 @@ fn check_override_family(
     if !matches!(cx.index.resolve_class(&cd.fqn), Res::Unique(_)) {
         return;
     }
-    let Some(anc) = enumerate_ancestry(cx, folder, cd) else { return };
+    let Some(anc) = enumerate_ancestry(cx, folder, cd, Closure::Requirements) else { return };
     // A2i, as the tracer's: a conditional declaration among the consulted set leaves
     // which signature binds to load order, so a standing dam re-dams the claim.
     if redammed(cx, anc.any_conditional) {

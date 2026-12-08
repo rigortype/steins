@@ -448,6 +448,17 @@ pub const OVERRIDE_PARAMETER_VARIANCE_ID: &str = "override.parameter-variance";
 /// `?int` → `int`, `iterable` → `array`, `int` → `never`, all witnessed).
 pub const OVERRIDE_RETURN_VARIANCE_ID: &str = "override.return-variance";
 
+/// The registry id for a member that carries PHP's own `#[\Override]` while no parent
+/// class or interface declares a member of its name (issues #1184, #1154): `php -n -r
+/// 'class P {} class C extends P { #[\Override] public function m() {} }'` → `Fatal
+/// error: C::m() has #[\Override] attribute, but no matching parent method exists`.
+/// A method from PHP 8.3, a property from 8.5 ("no matching parent property"), a class
+/// constant or an enum case from 8.6 ("no matching parent constant"); the gate is the
+/// run's analysis floor, and an earlier PHP either ignores the attribute (8.2) or
+/// refuses the target with a different fatal. Same layer and floor as the rest of the
+/// family: a native declaration PHP enforces when it links the class.
+pub const OVERRIDE_NO_PARENT_MEMBER_ID: &str = "override.no-parent-member";
+
 // end overriding family (ADR-0078, issue #184)
 
 // docblock hygiene (ADR-0078, issue #186)
@@ -1228,6 +1239,8 @@ pub const ALL_EMITTABLE_IDS: &[&str] = &[
     OVERRIDE_PARAMETER_VARIANCE_ID,
     OVERRIDE_RETURN_VARIANCE_ID,
     // end overriding family (ADR-0078, issue #184)
+    // `#[\Override]` with nothing overridden (issues #1184, #1154).
+    OVERRIDE_NO_PARENT_MEMBER_ID,
     // docblock hygiene (ADR-0078, issue #186)
     PHPDOC_UNPARSABLE_ID,
     PHPDOC_STALE_PARAM_ID,
