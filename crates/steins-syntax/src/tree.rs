@@ -289,7 +289,7 @@ impl SourceTree {
         crate::lower_globals::collect_function_ranges(&Node::Program(program), true, &mut function_like);
         function_like.sort_unstable();
 
-        Self {
+        let tree = Self {
             strict_types: lowered.strict_types,
             functions: lowered.functions,
             classes,
@@ -322,7 +322,16 @@ impl SourceTree {
             names_lossy,
             function_like,
             text: source.to_owned(),
-        }
+        };
+        // Lowering pushes into its vectors one element at a time, and the unused
+        // capacity was nearly half of the heap of a resident universe (issue #890). A
+        // deep clone allocates each `Vec` and `String` at its length, a field added
+        // later included; `steins-db`'s `exact_fit` test measures the result.
+        //
+        // Not under a stack budget: the clone recurses once per level of the tree,
+        // outside the guard, and can go deeper than the guarded walk did. A budget is
+        // set where the stack cannot grow, and one file is resident there (wasm).
+        if stack_guard::budget() == 0 { tree.clone() } else { tree }
     }
 
     /// Whether byte `offset` lies inside a function, method, closure, arrow function or
