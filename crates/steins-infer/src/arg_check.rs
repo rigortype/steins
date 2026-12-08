@@ -159,7 +159,13 @@ pub(crate) fn implicit_null_accepted(p: &Param, arg: &ArgValue) -> bool {
 /// return seam's arm judgment keep the object-bearing `null` silence through
 /// [`possibly_null_rejected`], so this amendment moves no possibly-grade finding.
 pub(crate) fn is_type_error(cx: &Cx, ty: &NativeType, arg: &ArgValue) -> bool {
-    let strict = cx.strict();
+    is_type_error_in(cx, ty, arg, cx.strict())
+}
+
+/// [`is_type_error`] in the mode `strict` names rather than the file's: a write the
+/// engine makes in coercive mode whatever the caller declares (`clone()`'s property
+/// list, issue #1183) asks with `strict = false`.
+pub(crate) fn is_type_error_in(cx: &Cx, ty: &NativeType, arg: &ArgValue, strict: bool) -> bool {
     match arg {
         // `null` is accepted iff the type is nullable (`?T` / `null` member) — an
         // object-bearing type included (the rule table above). The `= null` default
