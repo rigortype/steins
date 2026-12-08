@@ -21,7 +21,7 @@ use crate::env::{
     ContractArm, HeapObj, HeapSummary, Known, ReturnSummary, Store, Stratum, render_val,
     singleton_fact,
 };
-use crate::heap::{build_closure_val, build_new_object};
+use crate::heap::{build_closure_val, build_new_object, lock_construction_set};
 use crate::offsets::shape_read_at;
 use crate::env::val_of;
 use crate::oneof_guard::{inherits_thinned, narrowed_fact, oneof_guards};
@@ -389,6 +389,7 @@ fn bind_value(
                     copy.props.clear();
                     copy.targs.clear();
                 }
+                lock_construction_set(w.cx, &mut copy);
                 let id = w.fresh_id();
                 store.heap.insert(id, copy);
                 store.refs.insert(var.to_owned(), id);

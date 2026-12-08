@@ -3,12 +3,13 @@
 
 use std::collections::HashMap;
 
-use steins_syntax::{Scope, ScopeOwner};
+use steins_syntax::Scope;
 
+use crate::clone_window::Entry;
 use crate::cx::Cx;
 use crate::descent::scope_class;
 use crate::env::{Known, Store, Stratum};
-use crate::heap::{ThisEntry, seed_declared_param_object, seed_this_object};
+use crate::heap::{seed_declared_param_object, seed_this_object};
 use crate::refine::{
     expand_enum_case_arms, seed_contract_arms, seed_fact, seed_refined_scalar_fact, seed_shape_fact,
 };
@@ -151,15 +152,7 @@ pub(crate) fn seed_entry_state(
             Some(exact) => (exact, true),
             None => (class, cx.this_class_exact(class)),
         };
-        let entry = match &scope.owner {
-            ScopeOwner::Method { method, .. } if method.eq_ignore_ascii_case("__construct") => {
-                ThisEntry::Constructor
-            }
-            ScopeOwner::Method { method, .. } if method.eq_ignore_ascii_case("__clone") => {
-                ThisEntry::Clone
-            }
-            _ => ThisEntry::Other,
-        };
+        let entry = Entry::of_this(&scope.owner);
         if let Some(obj) = seed_this_object(cx, this_class, exact, entry) {
             let id = store.heap.keys().copied().max().map_or(0, |m| m + 1);
             store.heap.insert(id, obj);
@@ -186,7 +179,8 @@ pub(crate) fn seed_entry_state(
             let phpdoc = param_envelopes.as_ref().and_then(|e| {
                 if e.is_assert_target(&p.name) { None } else { e.param(&p.name) }
             });
-            if let Some(obj) = seed_declared_param_object(cx, p, phpdoc, &shadow) {
+            let entry = Entry::of_param(&scope.owner);
+            if let Some(obj) = seed_declared_param_object(cx, p, phpdoc, &shadow, entry) {
                 let id = store.heap.keys().copied().max().map_or(0, |m| m + 1);
                 store.heap.insert(id, obj);
                 store.refs.insert(p.name.clone(), id);
