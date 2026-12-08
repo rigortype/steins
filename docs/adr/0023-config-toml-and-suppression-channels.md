@@ -112,3 +112,38 @@ written in. So the reach constraint is not defence-in-depth against a
 hazard already handled elsewhere; it is the whole of the defence for the
 one shape this config surface still permits, and the reason it has to be
 fixed before #15 ships rather than after.
+
+## Amendment: what #15 implements first (PENDING ratification)
+
+`[paths.sets]` and `[[policy]]` ship with `disable`, `in` and `reason`. The
+body's example, which narrows by `where`, does not load yet.
+
+**Implemented.**
+
+- `disable` takes ADR-0022 prefix id patterns; `in` takes a glob, `@name`, or a
+  list of either. Both are required: an entry with no scope would be a profile's
+  `disable`. `reason` is optional.
+- A glob is anchored to the directory `steins.toml` is read from. `*` matches
+  within a segment, `**` is a whole segment spanning directories, and no other
+  metacharacter is accepted. This is not the `[transform.partitions]` matcher,
+  whose `**/` also matches mid-segment.
+- The stage sits third in ADR-0050 §6's order and filters finished findings, so
+  inference and the stored generation do not see it. As §6 fixes, a baseline
+  entry whose finding a policy removes goes stale. By the same order an inline
+  ignore on such a finding is `suppress.unmatched`.
+- Mechanics ids (ADR-0050 §1) and the debug lane (ADR-0053 §4) are out of reach.
+- Reach (the amendment above) is counted by the filtering pass and printed for
+  every entry, zero included, by `check` (all formats, and on stderr under
+  `--set-baseline`), the MCP `check` tool and `triage`. Entries are counted
+  independently, so an entry shadowed by another is not shown as dead. `doctor`
+  validates the tables and lists no entry, because it runs no analysis and could
+  not print a reach.
+- Validation fails toward more findings. `where`, `enable` and message matching
+  are config errors, as are an unknown set or id and a malformed glob. Another
+  unknown key in an entry warns and leaves the entry unapplied, since it may be
+  a misspelled narrowing. Unknown top-level tables and `[paths]` keys warn.
+
+**Left.** The `where` matchers; `enable` and its later-entry-wins precedence
+(ADR-0050 §6); the opt-in `suppress.missing-reason`; applying a policy to
+`annotate`, which today runs no suppression channel.
+

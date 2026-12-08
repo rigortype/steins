@@ -541,7 +541,7 @@ suppress prints underneath. Both are in the catalogue in
 
 ## Which mechanism, and when
 
-Three tools, three jobs. Reaching for the wrong one is how a suppression file
+Four tools, four jobs. Reaching for the wrong one is how a suppression file
 starts growing.
 
 **Raise a stage, then baseline** when you are turning on a new class of
@@ -562,7 +562,12 @@ declared contracts. A `warn = ["throw.*"]` entry says this repo is working on
 its `@throws` envelopes and has not finished. Both statements belong in a file
 under review, and both survive the person who made the call.
 
-For a proof-layer finding, none of the three is the right answer. Steins was
+**Write a [`[[policy]]`](03-configuration.md#policy) entry** when the answer
+depends on where the code lives: "tests do not need this id". `check` prints how
+many findings each entry removed, so a scope that quietly swallows a thousand of
+them, or none at all, is visible.
+
+For a proof-layer finding, none of the four is the right answer. Steins was
 held to a zero-false-positive bar before it was allowed to claim your program
 breaks; if it is wrong, that is a bug worth reporting rather than a line worth
 suppressing.

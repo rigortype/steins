@@ -197,8 +197,8 @@ CLI (ADR-0020, partially landed):
   Inline `@steins-ignore` with anti-rot.
 - NOT landed (declared in ADR-0020/0023, absent from the binary):
   `lsp`, `doctor`'s remaining ADR-0054 C4 audits (the dump-site count
-  and `contract_touches_class`'s project-wide count), `[paths.sets]` /
-  `[[policy]]` scoped policy, and every `check --fix` family beyond the
+  and `contract_touches_class`'s project-wide count), `[[policy]]`'s `where`
+  matchers and `enable`, and every `check --fix` family beyond the
   `debug.*` dump-removal one.
 - `check` separates layers (ADR-0050): the cumulative ladder
   `default ⊂ contracts ⊂ strict` is live behind `--profile`, so
@@ -247,9 +247,9 @@ names its milestone.
    reporting*, and debt reporting is opt-in (crying-wolf prohibition).
    `throw.undeclared`'s default posture is a USER decision (gate G1).
    → M2
-5. **Config UX.** ADR-0023's `[paths.sets]` and `[[policy]]` scoped
-   policy are designed, not implemented. Zero-config must stay true;
-   config carries intent only. → M2
+5. **Config UX.** ADR-0023's `[paths.sets]` and `[[policy]] disable`
+   have landed (#15); `where` matchers and `enable` remain. Zero-config
+   must stay true; config carries intent only. → M2
 6. **CI surface.** `sarif`/`github` formats with auto-detection have
    landed (ADR-0054 C1/C2); what remains is `doctor`'s richer coverage
    posture, sidecar health and catalog audit. → M2
