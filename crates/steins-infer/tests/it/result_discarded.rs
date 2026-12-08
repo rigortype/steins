@@ -158,6 +158,30 @@ fn a_conditional_or_duplicate_function_declines() {
 }
 
 #[test]
+fn a_set_hook_arrow_body_stores_its_value() {
+    // `set => f($value)` stores f's result: PHP runs it clean
+    silent("#[\\NoDiscard] function f(int $v): int { return $v + 1; }\nclass C { public int $x { set => f($value); } }");
+    silent("final class K { #[\\NoDiscard] public static function norm(int $v): int { return $v * 2; } }\nclass C {\n  public int $x { set => K::norm($value); }\n  public function __construct(public int $y = 0 { set => K::norm($value); }) {}\n}");
+    // a block body's statement is a statement: the same warning as anywhere
+    fires("#[\\NoDiscard] function f(int $v): int { return $v + 1; }\nclass C { public int $x { set(int $v) { f($v); $this->x = $v; } } }", "function f()");
+}
+
+#[test]
+fn a_void_or_never_declaration_does_not_compile_and_declines() {
+    // A void function does not return a value, but #[\NoDiscard] requires a return value
+    silent("#[\\NoDiscard] function f(): void { }\nf();");
+    silent("#[\\NoDiscard] function f(): never { exit(0); }\nf();");
+    silent("final class D { #[\\NoDiscard] public static function s(): void {} }\nD::s();");
+}
+
+#[test]
+fn the_message_names_the_namespace() {
+    // The return value of function N\f() should either be used …
+    fires("namespace N;\n#[\\NoDiscard] function f(): int { return 1; }\nf();", "function N\\f()");
+    fires("namespace N;\nclass D { #[\\NoDiscard] public static function s(): int { return 1; } }\nD::s();", "method N\\D::s()");
+}
+
+#[test]
 fn the_warning_needs_php_8_5() {
     let src = format!("{F}mint();");
     // 8.2 to 8.4 ignore the attribute

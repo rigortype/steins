@@ -24,6 +24,8 @@
 //! | an override without the attribute (the attribute is not inherited) | silent |
 //! | an interface method with it, implemented without it            | silent  |
 //! | `DateTimeImmutable::modify()` and its eight siblings (engine)  | warn    |
+//! | a `set => f($value)` hook body: PHP stores the value           | silent  |
+//! | a `: void` or `: never` declaration: it does not compile       | decline |
 //!
 //! Judged: a call whose target resolves to one declaration — a unique, unconditional
 //! project function; a project method under the arity family's exact-receiver chain
@@ -32,8 +34,9 @@
 //! Declined: `$this->m()`, `static::m()`, `self::m()`, `parent::m()`, `?->`, a
 //! property receiver, a declared (non-exact) receiver, a variable callee, a closure, a
 //! conditional or ambiguous declaration, a class used above a declaration PHP does not
-//! bind early, and the `for` header's step expressions (PHP warns there too; the
-//! lowering does not keep them as statements). No internal FUNCTION carries the
+//! bind early, and the `for` header's initializations, non-last conditions and steps
+//! (PHP warns there too; the lowering keeps none of them as a judged statement — the
+//! audit of every lowering that mints a call statement is ADR-0096's amendment). No internal FUNCTION carries the
 //! attribute on 8.5 or 8.6, so engine functions are not asked.
 //!
 //! The version gate reads the analysis floor: every PHP the analysis is about must be
@@ -50,6 +53,7 @@ use crate::cx::Cx;
 use crate::early_binding::{Binding, class_use, function_use};
 use crate::env::Store;
 use crate::fold::Folder;
+use crate::overrides::decl_display;
 use crate::project::{Diagnostic, FnResolution};
 
 /// The first PHP minor that warns on a discarded `#[\NoDiscard]` result.
@@ -66,7 +70,10 @@ fn display_function(cx: &Cx, call: &CallExpr) -> Option<String> {
     if !decl.no_discard || function_use(cx, site, call.span.start) != Binding::Judge {
         return None;
     }
-    Some(format!("function {}()", decl.name))
+    // PHP names it with its namespace, source-cased: `function N\f()`.
+    let ns = &cx.units[site.file].tree.ctx_at(decl.span.start).namespace;
+    let name = if ns.is_empty() { decl.name.clone() } else { format!("{ns}\\{}", decl.name) };
+    Some(format!("function {name}()"))
 }
 
 /// The engine method an exact receiver of the engine class `class` reaches, when the
@@ -99,7 +106,7 @@ fn display_method(
     poisoned: bool,
 ) -> Option<String> {
     let recv = arity_method_receiver(cx, call, store, poisoned)?;
-    if let Some((mdecl, declaring, _, any_conditional)) =
+    if let Some((mdecl, _, traversed, any_conditional)) =
         walk_arity_chain(cx, &recv.class, &recv.method)
     {
         // An override without the attribute does not warn, so a lower-bound receiver
@@ -114,7 +121,9 @@ fn display_method(
         {
             return None;
         }
-        return Some(format!("method {declaring}::{}()", mdecl.name));
+        // The class the method was found on, namespace-qualified as PHP names it.
+        let declaring = traversed.last().and_then(|c| cx.find_class(c))?.1;
+        return Some(format!("method {}::{}()", decl_display(declaring), mdecl.name));
     }
     if !recv.exact {
         return None;

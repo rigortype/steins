@@ -321,3 +321,27 @@ The attribute is read at lowering into `FunctionDecl::no_discard` and
 `MethodDecl::no_discard`, resolving the attribute name as a class name, so a
 namespaced `#[NoDiscard]` with no import (which names `Ns\NoDiscard`, and runs
 clean) is not it.
+
+**Which statements are discarded calls (review of PR #1200).** The judgment reads a
+`StmtKind::Call` that is not `value_position`. Only `lower_expr_stmt` mints that kind,
+so every caller of it was audited against PHP 8.6 (`php -n`):
+
+| lowering | statement | verdict |
+| --- | --- | --- |
+| an expression statement `f();` (`lower_stmt`) | `Call` | judged: PHP warns |
+| a `match` arm body, statement or value position (`lower_expr_position`) | `Call`, `value_position` | silent: PHP does not warn, even for a `match` written as a statement |
+| a `for` initialization (`lower_expr_position`) | `Call`, `value_position` | silent; PHP warns there (`for (f(); …)`): a missed report, not a false one |
+| a `set => expr` hook body | `Call`, now `value_position` | silent: PHP stores the value (`$this->x = expr`). Before the review it was judged, a false positive; `statement.no-effect` read the same bit and reported `set => abs($value)` too |
+| a block `set { f($v); … }` hook body | `Call` | judged: a real statement |
+| a `get => expr` hook body, an arrow function body | `Return` | not a call statement |
+| `echo`, `print`, `return`, an assignment, `assert(…)` | their own kinds | not a call statement |
+| a `for` condition list, a `for` step | `CondExpr` / not kept | not judged; PHP warns for a non-last condition and the step: missed |
+| a `match` hoisted out of a value position (`scan_value_matches`) | its arms via `lower_expr_position` | silent, as above |
+
+**A `void` or `never` declaration.** `#[\NoDiscard]` on a function or method declared
+`: void` or `: never` is a compile-time fatal ("A void function does not return a
+value, but #[\NoDiscard] requires a return value"), so the lowering reads such a
+declaration as carrying no attribute, and its calls are not judged.
+
+**The message** names the target as PHP does, with its namespace: `function N\f()`,
+`method N\D::s()`.

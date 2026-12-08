@@ -66,8 +66,8 @@ use crate::{
 use crate::{RETURN_COMPILE_FATAL_ID, TYPE_RETURN_MAYBE_MISSING_ID, TYPE_RETURN_MISSING_ID};
 // overriding family (ADR-0078, issue #184)
 use crate::{
-    OVERRIDE_FINAL_ID, OVERRIDE_PARAMETER_VARIANCE_ID, OVERRIDE_RETURN_VARIANCE_ID,
-    OVERRIDE_STATIC_MISMATCH_ID, OVERRIDE_VISIBILITY_WEAKENED_ID,
+    OVERRIDE_FINAL_ID, OVERRIDE_NO_PARENT_MEMBER_ID, OVERRIDE_PARAMETER_VARIANCE_ID,
+    OVERRIDE_RETURN_VARIANCE_ID, OVERRIDE_STATIC_MISMATCH_ID, OVERRIDE_VISIBILITY_WEAKENED_ID,
 };
 // global constants (ADR-0078, issue #198)
 use crate::CONSTANT_UNDEFINED_ID;
@@ -286,6 +286,9 @@ pub const DIAGNOSTIC_REGISTRY: &[(&str, Layer, Floor)] = &[
     (OVERRIDE_VISIBILITY_WEAKENED_ID, Layer::Proof, Floor::Default),
     (OVERRIDE_PARAMETER_VARIANCE_ID, Layer::Proof, Floor::Default),
     (OVERRIDE_RETURN_VARIANCE_ID, Layer::Proof, Floor::Default),
+    // `#[\Override]` naming nothing (issues #1184, #1154): the same link-time fatal
+    // off the same declaration graph, gated on the analysis floor.
+    (OVERRIDE_NO_PARENT_MEMBER_ID, Layer::Proof, Floor::Default),
     // "(demotes)" below = degrades under a declared `warning-handler = "null"`
     // posture like `offset.missing` (ADR-0049 §7); unmarked = fatal, never demotes.
     // preg pattern refusal (ADR-0078, #189): PCRE refuses a proven pattern (demotes).
