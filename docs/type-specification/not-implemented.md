@@ -674,11 +674,20 @@ over that declaration's own `@param`/`@return`/assert tags, as PHPStan 2.4
 reads them (a method's alias shadows its class-like's of the same name), and a
 **generic** alias (`@phpstan-type Pair<A, B = A> …`, phpdoc-parser 2.6) is
 substituted at each use, one level, with an argument binding only under a
-bound it provably meets. Six positions stay dark, each a bounded gap rather
-than an oversight:
+bound it provably meets. Where upstream's resolution order gives a reading
+Steins does not reproduce, the name floors instead: a generic alias's parameter
+named like an alias in force, and a bounded `@template` beside an alias of its
+name (upstream reads both as the alias). A use that would splice more than a
+fixed node budget into one type floors whole, so a nest of generic uses cannot
+grow by its fan-out per level. Six positions stay dark, each a bounded gap
+rather than an oversight:
 
-- **A closure's adopted docblock**, for the same reason the class-level
-  `@template` shadow already stops there (issue #128's known limitation).
+- **A closure's adopted docblock** reads no alias at all. Upstream reads no
+  alias tag above a closure either, but it does put the enclosing function's
+  or method's aliases in force inside one; Steins does not, for the same reason
+  the class-level `@template` shadow already stops there (issue #128's known
+  limitation). A property hook's docblock is in the same position: Steins
+  builds no envelopes for one.
 - **A property's `@var`**, which is a different lane: `parse_envelopes` reads
   `@param`/`@return`/assert tags, and the property lane resolves its own
   `@var` against the class shadow alone.
@@ -701,8 +710,6 @@ than an oversight:
 - **A docblock statement's `@var`** inside a function or a method: the
   function-level table is applied where envelopes are built, not to the
   statement docblocks of the body, as the class-level table never was either.
-  A closure's adopted docblock reads one too, which upstream does not; an
-  alias tag above a closure is a spelling nothing in the corpus uses.
 
 In every dark position the name lowers as it did before #472 — as a class, if
 it names one, and otherwise through the unknown-name path. Inside the alias
