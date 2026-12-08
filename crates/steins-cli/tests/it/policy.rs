@@ -362,8 +362,8 @@ fn the_baseline_never_sees_what_policy_removed() {
     assert!(r.stderr.contains("[[policy]] #1 suppressed 1 finding(s)"), "{}", r.stderr);
 }
 
-/// Every fix payload today belongs to the debug lane, which no policy reaches
-/// (ADR-0053 §4): `--fix` removes a dump inside a `debug.*` scope all the same.
+/// A dump belongs to the debug lane, which no policy reaches (ADR-0053 §4):
+/// `--fix` removes one inside a `debug.*` scope all the same.
 #[test]
 fn fix_still_removes_a_dump_inside_a_policy_scope() {
     let dir = workdir("fix");
@@ -374,6 +374,24 @@ fn fix_still_removes_a_dump_inside_a_policy_scope() {
     assert!(r.stdout.contains("[[policy]] #1 suppressed 0 finding(s)"), "{}", r.stdout);
     let after = std::fs::read_to_string(dir.join("tests/a.php")).expect("read");
     assert_eq!(after, "<?php\n$x = 5;\n");
+}
+
+/// `--fix` applies the fixes of displayed findings only: the locale-read fix of
+/// an envelope finding a policy removed is not written.
+#[test]
+fn fix_leaves_a_finding_policy_removed_alone() {
+    const SRC: &str = "<?php\n#[\\Steins\\Pure]\nfunction fmt(float $x): string {\n    return sprintf('%.2f', $x);\n}\n";
+    let dir = workdir("fix-removed");
+    write(&dir, "tests/a.php", SRC);
+    write(&dir, "steins.toml", "[[policy]]\ndisable = [\"effect.*\"]\nin = \"tests/**\"\n");
+    let r = run_in(
+        &dir,
+        &["check", "--no-php", "--no-cache", "--profile", "contracts", "--fix", "tests"],
+    );
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(!r.stdout.contains("fixed["), "{}", r.stdout);
+    assert!(r.stdout.contains("[[policy]] #1 suppressed 1 finding(s)"), "{}", r.stdout);
+    assert_eq!(std::fs::read_to_string(dir.join("tests/a.php")).expect("read"), SRC);
 }
 
 /// `annotate` runs no suppression channel, so policy leaves its margin alone.
