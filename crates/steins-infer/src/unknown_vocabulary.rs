@@ -39,7 +39,7 @@ use steins_syntax::CommentKind;
 use crate::PHPDOC_UNKNOWN_VOCABULARY_ID;
 use crate::contract::{for_each_child_type, parse_tag_type_as_written};
 use crate::cx::Cx;
-use crate::docblock_hygiene::hygiene_diag;
+use crate::docblock_hygiene::{AliasHeads, hygiene_diag};
 use crate::project::Diagnostic;
 
 /// The names allowed into the reserved hyphen space beyond the builtin tables:
@@ -102,6 +102,7 @@ fn normalize(name: &str) -> String {
 
 /// The file's unknown-vocabulary findings, run once per file from `check_units`.
 pub(crate) fn unknown_vocabulary(cx: &Cx, allow: &VocabularyAllowlist, out: &mut Vec<Diagnostic>) {
+    let heads = AliasHeads::of(cx);
     for comment in cx.tree().comments() {
         if comment.kind != CommentKind::DocBlock {
             continue;
@@ -134,15 +135,16 @@ pub(crate) fn unknown_vocabulary(cx: &Cx, allow: &VocabularyAllowlist, out: &mut
         // the alias never binds, the name is still an identifier that denotes
         // nothing, which is exactly what the walk above reports at the use site.
         //
-        // **Only where the tag declares anything** (issue #668). PHPStan reads
-        // `@phpstan-type` off a class-like's docblock and nowhere else, so the
-        // same tag on a function or a method binds no alias there and none here
-        // — and a refusal is a claim about a declaration that was attempted.
-        // Reporting one where the oracle sees no declaration at all is a finding
-        // about a comment, not about the program, which is not what ADR-0091 §6
-        // is calibrated for. The use-site walk above is untouched: a hyphenated
-        // `@param` denotes nothing wherever it is written.
-        if !cx.tree().docblock_heads_a_class_like(comment.span.end) {
+        // **Only where the tag declares anything** (issue #668): a refusal is a
+        // claim about a declaration that was attempted, and reporting one where
+        // the oracle sees no declaration at all is a finding about a comment,
+        // not about the program, which is not what ADR-0091 §6 is calibrated
+        // for. PHPStan 2.4 reads `@phpstan-type` above a function and a method
+        // as well as a class-like (issue #1192), so those declare here too; a
+        // statement's or a closure's docblock still declares nothing. The
+        // use-site walk above is untouched: a hyphenated `@param` denotes
+        // nothing wherever it is written.
+        if !heads.declares_aliases(cx, comment) {
             continue;
         }
         for decl in steins_phpdoc::scan_type_aliases(&comment.text) {

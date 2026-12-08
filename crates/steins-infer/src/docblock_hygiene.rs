@@ -29,6 +29,7 @@ use crate::throws::{collect_class_names, resolve_class_name};
 
 /// The file's docblock-hygiene findings, run once per file from `check_units`.
 pub(crate) fn docblock_hygiene(cx: &Cx, out: &mut Vec<Diagnostic>) {
+    let heads = AliasHeads::of(cx);
     for comment in cx.tree().comments() {
         if comment.kind != CommentKind::DocBlock {
             continue;
@@ -39,6 +40,9 @@ pub(crate) fn docblock_hygiene(cx: &Cx, out: &mut Vec<Diagnostic>) {
             check_throws_not_throwable(cx, comment, tag, out);
         }
         check_misplaced_var(cx, comment, &tags, out);
+        if heads.declares_aliases(cx, comment) {
+            check_unparsable_aliases(cx, comment, out);
+        }
     }
     check_stale_params(cx, out);
     check_stale_vars(cx, out);
@@ -131,6 +135,84 @@ fn check_unparsable_tag(cx: &Cx, comment: &Comment, tag: &DocTag, out: &mut Vec<
         comment.span.start + tag.tag_span.start,
         format!("`@{name} {payload}` does not parse ({}) — the tag declares nothing", err.message),
     ));
+}
+
+/// The docblocks a `@phpstan-type` / `@psalm-type` / `@phpstan-import-type`
+/// declares an alias in: a class-like's (issue #472), and since PHPStan 2.4 a
+/// function's and a method's (issue #1192 — `FileTypeMapper` reads the tags
+/// above a `Function_` and a `ClassMethod` too). Anywhere else the tag binds
+/// nothing, upstream or here, so a claim about the declaration would be a claim
+/// about a comment (issue #668).
+pub(crate) struct AliasHeads {
+    /// Where each function's and method's docblock starts.
+    function_docblocks: Vec<u32>,
+}
+
+impl AliasHeads {
+    pub(crate) fn of(cx: &Cx) -> Self {
+        let tree = cx.tree();
+        let mut function_docblocks: Vec<u32> = tree
+            .functions()
+            .iter()
+            .filter_map(|f| f.docblock_span)
+            .chain(tree.classes().iter().flat_map(|c| c.methods.iter().filter_map(|m| m.docblock_span)))
+            .map(|s| s.start)
+            .collect();
+        function_docblocks.sort_unstable();
+        Self { function_docblocks }
+    }
+
+    /// Whether `comment` is a docblock whose alias tags declare anything.
+    pub(crate) fn declares_aliases(&self, cx: &Cx, comment: &Comment) -> bool {
+        self.function_docblocks.binary_search(&comment.span.start).is_ok()
+            || cx.tree().docblock_heads_a_class_like(comment.span.end)
+    }
+}
+
+/// `phpdoc.unparsable` for a **type-alias declaration** (issue #1192): a
+/// `@phpstan-type` whose body — or a generic alias's own `<…>` list — the parser
+/// rejects declares nothing, and every use of the name then floors in silence.
+/// Upstream reports the same declaration (`typeAlias.invalidType`).
+///
+/// The calibration is `@param`'s, deliberately no wider: only a rejection, never
+/// a body that parsed as a prefix and left a remainder (`@phpstan-type Row int
+/// the row` floors in silence, though upstream reports it too); not an empty
+/// body; not an unbalanced one. A refused hyphenated name and a name the
+/// vocabulary already owns are `phpdoc.unknown-vocabulary`'s business or bind
+/// nothing at all, and an import clause is keywords, not a type.
+fn check_unparsable_aliases(cx: &Cx, comment: &Comment, out: &mut Vec<Diagnostic>) {
+    if !comment.text.contains("-type") {
+        return;
+    }
+    for decl in steins_phpdoc::scan_type_aliases(&comment.text) {
+        let steins_phpdoc::TypeAliasBody::Local(body) = &decl.body else { continue };
+        if decl.refused || steins_contract::is_type_vocabulary(&decl.name) {
+            continue;
+        }
+        let list_err = decl
+            .templates
+            .as_deref()
+            .filter(|l| brackets_balanced(l))
+            .and_then(|l| steins_phpdoc::parse_template_list(l).err());
+        let body_err = (!body.is_empty() && brackets_balanced(body))
+            .then(|| parse_type(body).err())
+            .flatten();
+        let Some((what, err)) = list_err
+            .map(|e| ("parameter list", e))
+            .or_else(|| body_err.map(|e| ("type", e)))
+        else {
+            continue;
+        };
+        out.push(hygiene_diag(
+            cx,
+            PHPDOC_UNPARSABLE_ID,
+            comment.span.start + decl.at_offset,
+            format!(
+                "the {what} of type alias `{}` does not parse ({}) — the alias declares nothing",
+                decl.name, err.message
+            ),
+        ));
+    }
 }
 
 /// `phpdoc.throws-not-throwable`: a `@throws` naming a class-like whose hierarchy
