@@ -681,3 +681,195 @@ fn a_body_with_a_trailing_remainder_declares_nothing() {
         "dumped phpdoc type: no declared contract"
     );
 }
+
+// 6. PHPStan 2.4's local alias forms (issue #1192).
+
+#[test]
+fn a_generic_alias_substitutes_its_arguments() {
+    // `TypeAlias::resolveWithArguments`: the parameters are replaced by the
+    // arguments, positionally. On master the use lowered as a class `pair`.
+    assert_eq!(
+        one_dump(&probe(" * @phpstan-type Pair<A, B> array{first: A, second: B}", "Pair<string, int>")),
+        "dumped phpdoc type: array{first: string, second: int} (asserted)"
+    );
+    let src = "<?php\n/** @phpstan-type Pair<A, B> array{first: A, second: B} */\n\
+        class Repo {\n /** @param Pair<string, int> $p */\n public function save($p): void {}\n}\n\
+        $r = new Repo();\n";
+    assert_eq!(param_count(&format!("{src}$r->save(['first' => 'a', 'second' => 1]);")), 0);
+    assert_eq!(param_count(&format!("{src}$r->save(['first' => 1, 'second' => 1]);")), 1);
+}
+
+#[test]
+fn a_generic_alias_reads_its_list_like_a_callable_template_list() {
+    // Psalm's `=` after the list, a trailing comma, and a list that wraps.
+    assert_eq!(
+        one_dump(&probe(" * @psalm-type Pair<A, B,> = array{A, B}", "Pair<int, string>")),
+        "dumped phpdoc type: array{int, string} (asserted)"
+    );
+    assert_eq!(
+        one_dump(&probe(" * @phpstan-type Pair<\n *   A,\n *   B\n * > array{A, B}", "Pair<int, string>")),
+        "dumped phpdoc type: array{int, string} (asserted)"
+    );
+}
+
+#[test]
+fn a_missing_argument_takes_its_default_and_a_bare_generic_alias_needs_all_of_them() {
+    // `mapArguments`: a parameter without an argument takes its default, which
+    // may name the parameters before it.
+    assert_eq!(
+        one_dump(&probe(" * @phpstan-type Pair<A, B = A> array{A, B}", "Pair<int>")),
+        "dumped phpdoc type: array{int, int} (asserted)"
+    );
+    assert_eq!(
+        one_dump(&probe(" * @phpstan-type Box<T = string> list<T>", "Box")),
+        "dumped phpdoc type: list<string> (asserted)"
+    );
+    // Upstream's `ErrorType` — fewer arguments than the required parameters, or
+    // more than there are — floors, never a class.
+    for used in ["Pair", "Pair<int, int, int>"] {
+        assert_eq!(
+            one_dump(&probe(" * @phpstan-type Pair<A, B> array{A, B}", used)),
+            "dumped phpdoc type: no declared contract",
+            "{used}"
+        );
+    }
+}
+
+#[test]
+fn an_argument_binds_only_under_a_bound_it_provably_meets() {
+    // `isSuperTypeOf(...)->yes()` upstream; an argument outside the bound is an
+    // `ErrorType` there, which accepts everything, so it floors here.
+    let body = " * @phpstan-type Box<T of int|string> list<T>";
+    assert_eq!(one_dump(&probe(body, "Box<int>")), "dumped phpdoc type: list<int> (asserted)");
+    assert_eq!(one_dump(&probe(body, "Box<float>")), "dumped phpdoc type: no declared contract");
+}
+
+#[test]
+fn a_parameter_is_the_aliass_own_name() {
+    // Neither a class-level template nor a sibling alias of the same spelling
+    // captures it: the arguments are substituted first.
+    let src = "<?php\n/**\n * @template T\n * @phpstan-type T string\n\
+        * @phpstan-type Box<T> list<T>\n */\nclass Probe {\n\
+        /** @param Box<int> $v */\n\
+        public function m($v): void { \\PHPStan\\dumpPhpDocType($v); }\n}\n";
+    assert_eq!(one_dump(src), "dumped phpdoc type: list<int> (asserted)");
+}
+
+#[test]
+fn a_plain_alias_spelled_with_arguments_stays_what_it_was() {
+    // Upstream answers `null` and reads the name as a generic class.
+    assert_eq!(
+        one_dump(&probe(" * @phpstan-type Row array{id: int}", "Row<int>")),
+        "dumped phpdoc type: row (asserted)"
+    );
+}
+
+#[test]
+fn an_imported_generic_alias_takes_the_importers_arguments() {
+    let src = "<?php\nnamespace Vendor { /** @phpstan-type Pair<A, B> array{A, B} */ class Geo {} }\n\
+        namespace App { use Vendor\\Geo;\n class Item {}\n\
+        /** @phpstan-import-type Pair from Geo */\nclass Probe {\n\
+        /** @param Pair<Item, int> $v */\n\
+        public function m($v): void { \\PHPStan\\dumpPhpDocType($v); }\n} }\n";
+    assert_eq!(one_dump(src), "dumped phpdoc type: array{App\\Item, int} (asserted)");
+}
+
+/// A free function declaring `$tags` and dumping its `@param $ty`.
+fn function_probe(tags: &str, ty: &str) -> String {
+    format!(
+        "<?php\n/**\n{tags}\n * @param {ty} $v\n */\n\
+         function f($v): void {{ \\PHPStan\\dumpPhpDocType($v); }}\n"
+    )
+}
+
+#[test]
+fn an_alias_above_a_function_is_in_force_over_its_own_tags() {
+    // PHPStan 2.4 reads `@phpstan-type` above a `Function_` and a `ClassMethod`
+    // (`FileTypeMapper`'s function type aliases). On master this dumped the
+    // lowercased class name.
+    assert_eq!(
+        one_dump(&function_probe(" * @phpstan-type Attrs array{language: string}", "Attrs")),
+        "dumped phpdoc type: array{language: string} (asserted)"
+    );
+    assert_eq!(
+        one_dump(&function_probe(" * @psalm-type Attrs = list<int>", "Attrs")),
+        "dumped phpdoc type: list<int> (asserted)"
+    );
+    let src = "<?php\n/**\n * @phpstan-type Attrs array{language: string}\n * @param Attrs $a\n */\n\
+        function render($a): void {}\n";
+    assert_eq!(param_count(&format!("{src}render(['language' => 'php']);")), 0);
+    assert_eq!(param_count(&format!("{src}render(['language' => 1]);")), 1);
+    // …and over a `@return`.
+    let ret = "<?php\n/**\n * @phpstan-type Id int\n * @return Id\n */\n\
+        function id() { return 'x'; }\n";
+    assert_eq!(ids(ret, steins_infer::RETURN_MISMATCH_ID), 1);
+}
+
+#[test]
+fn an_import_above_a_function_resolves_through_the_owner() {
+    let src = "<?php\n/** @phpstan-type Coordinates array{lat: float} */\nclass Geo {}\n";
+    assert_eq!(
+        one_dump(&format!(
+            "{src}/**\n * @phpstan-import-type Coordinates from Geo\n * @param Coordinates $v\n */\n\
+             function f($v): void {{ \\PHPStan\\dumpPhpDocType($v); }}\n"
+        )),
+        "dumped phpdoc type: array{lat: float} (asserted)"
+    );
+}
+
+#[test]
+fn a_methods_alias_shadows_its_class_likes_and_may_name_it() {
+    // `resolveFunctionTypeAlias` is asked before `resolveLocalTypeAlias`.
+    let src = |method_tags: &str, ty: &str| {
+        format!(
+            "<?php\n/** @phpstan-type Row string */\nclass Probe {{\n\
+             /**\n{method_tags}\n * @param {ty} $v\n */\n\
+             public function m($v): void {{ \\PHPStan\\dumpPhpDocType($v); }}\n}}\n"
+        )
+    };
+    assert_eq!(
+        one_dump(&src(" * @phpstan-type Row int", "Row")),
+        "dumped phpdoc type: int (asserted)"
+    );
+    // A method's alias body resolves in the method's scope, the class-like's
+    // aliases included.
+    assert_eq!(
+        one_dump(&src(" * @phpstan-type Rows list<Row>", "Rows")),
+        "dumped phpdoc type: list<string> (asserted)"
+    );
+}
+
+#[test]
+fn a_functions_own_template_still_wins_a_same_named_alias() {
+    // The silent side, as at class level: the shadow runs first.
+    assert_eq!(
+        one_dump(&function_probe(" * @template T\n * @phpstan-type T int", "T")),
+        "dumped phpdoc type: no declared contract"
+    );
+    // A template the alias body names is the function's template.
+    assert_eq!(
+        one_dump(&function_probe(" * @template T\n * @phpstan-type Rows list<T>", "Rows")),
+        "dumped phpdoc type: list<mixed> (asserted)"
+    );
+}
+
+#[test]
+fn a_functions_alias_is_not_in_force_elsewhere() {
+    let src = "<?php\n/** @phpstan-type Attrs list<int> */\nfunction a(): void {}\n\
+        /** @param Attrs $v */\nfunction f($v): void { \\PHPStan\\dumpPhpDocType($v); }\n";
+    assert_eq!(one_dump(src), "dumped phpdoc type: attrs (asserted)");
+}
+
+#[test]
+fn a_comment_inside_a_wrapped_shape_is_trivia() {
+    // phpdoc-parser 2.x lexes `//…` to the end of its line inside a shape. On
+    // master the lines were joined with spaces, the comment swallowed the rest
+    // of the body, and the alias floored.
+    assert_eq!(
+        one_dump(&probe(
+            " * @phpstan-type UserShape array{\n *   id: int, // the user's key\n *   name: string,\n * }",
+            "UserShape"
+        )),
+        "dumped phpdoc type: array{id: int, name: string} (asserted)"
+    );
+}

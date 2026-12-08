@@ -370,8 +370,9 @@ impl TemplateShadow {
 /// table goes back to [`steins_contract::lower`]'s class catch-all.
 #[derive(Debug, Clone)]
 enum AliasBody {
-    /// `@phpstan-type Name <type>` with a body that parsed.
-    Local(PType),
+    /// `@phpstan-type Name <type>` with a body that parsed, and with the alias's
+    /// own `<…>` parameters when it is generic (issue #1192) — empty otherwise.
+    Local { ty: PType, params: Vec<AliasParam> },
     /// `@phpstan-import-type Name from Other` — resolved against `Other`'s own
     /// table, at the site the alias is used.
     Imported { owner: String, name: String },
@@ -379,6 +380,47 @@ enum AliasBody {
     /// `Unsupported` node, a `from` clause that named no owner. Floors to
     /// `Opaque` — never to a class.
     Floor,
+}
+
+/// Whether a use spelled `Name<…>` reaches this alias rather than a generic
+/// class of the same name: a local alias that declares parameters, or an import
+/// (whose owner decides, and whose plain alias then floors rather than becoming
+/// a class — the silent side of upstream's reading).
+fn takes_arguments(body: &AliasBody) -> bool {
+    match body {
+        AliasBody::Local { params, .. } => !params.is_empty(),
+        AliasBody::Imported { .. } => true,
+        AliasBody::Floor => false,
+    }
+}
+
+/// Replace every bare identifier naming a generic alias's parameter by what the
+/// parameter stands for (issue #1192). Exact spelling, as upstream's template
+/// names are; a `\`-qualified name is a class. What is substituted in is not
+/// walked again: it was finished where it was written.
+fn substitute_alias_params(ty: &mut PType, map: &[(String, PType)]) {
+    if map.is_empty() {
+        return;
+    }
+    if let PKind::Identifier(name) = &ty.kind {
+        if let Some((_, value)) = map.iter().find(|(n, _)| n == name) {
+            ty.kind = value.kind.clone();
+        }
+        return;
+    }
+    for_each_child_type_mut(ty, &mut |child| substitute_alias_params(child, map));
+}
+
+/// One parameter of a generic type alias (`B of int = int` of `@phpstan-type
+/// Pair<A, B of int = int> …`, issue #1192), read as phpdoc-parser 2.6 reads it:
+/// the callable template grammar. The lower bound (`super`) is parsed and not
+/// kept — `TypeAlias::mapArguments` judges an argument against the upper bound
+/// alone.
+#[derive(Debug, Clone)]
+struct AliasParam {
+    name: String,
+    bound: Option<PType>,
+    default: Option<PType>,
 }
 
 /// The type aliases a class-like's docblock puts in force over its own member
@@ -410,6 +452,13 @@ pub(crate) struct AliasTable {
     /// The declaring class-like's `(file, offset)` — the namespace and `use`
     /// scope a body's class names resolve in.
     site: (usize, u32),
+    /// Whether a local body is read **where it is written** (issue #1192): the
+    /// aliases a function's or a method's own docblock declares, used by that
+    /// same docblock's tags. Such a body is not re-spelled fully qualified — it
+    /// does not travel — and must not be: the stages that run after it (the
+    /// enclosing class-like's `@template` shadow and its alias table) match on
+    /// the bare spellings a qualification would erase.
+    in_place: bool,
 }
 
 impl AliasTable {
@@ -434,7 +483,12 @@ impl AliasTable {
 pub(crate) fn type_aliases_of(docblock: Option<&str>, file: usize, off: u32) -> AliasTable {
     let Some(text) = docblock else { return AliasTable::default() };
     let decls = steins_phpdoc::scan_type_aliases(text);
-    let mut table = AliasTable { entries: HashMap::new(), shadow: TemplateShadow::default(), site: (file, off) };
+    let mut table = AliasTable {
+        entries: HashMap::new(),
+        shadow: TemplateShadow::default(),
+        site: (file, off),
+        in_place: false,
+    };
     for (imported, dialect) in [
         (true, steins_phpdoc::AliasDialect::Psalm),
         (true, steins_phpdoc::AliasDialect::PhpStan),
@@ -459,19 +513,9 @@ pub(crate) fn type_aliases_of(docblock: Option<&str>, file: usize, off: u32) -> 
                 continue;
             }
             let body = match &decl.body {
-                // NOT `parse_tag_type`: that one tolerates a trailing remainder,
-                // which is right for `@return int description` and wrong here.
-                // `parseTypeAliasTagValue` requires the type to run to the end of
-                // the tag, so `@phpstan-type Row int the row` declares nothing
-                // upstream — prefix-parsing it to `int` would bind a type the
-                // author did not write and reject what the alias admits.
-                steins_phpdoc::TypeAliasBody::Local(text) => steins_phpdoc::parse_type(text)
-                    .ok()
-                    .filter(|p| p.at_end && !type_has_unsupported(&p.ty))
-                    .map_or(AliasBody::Floor, |mut p| {
-                        steins_contract::erase_key_templates(&mut p.ty);
-                        AliasBody::Local(p.ty)
-                    }),
+                steins_phpdoc::TypeAliasBody::Local(text) => {
+                    local_alias_body(text, decl.templates.as_deref()).unwrap_or(AliasBody::Floor)
+                }
                 steins_phpdoc::TypeAliasBody::Imported { owner, name } if !owner.is_empty() => {
                     AliasBody::Imported { owner: owner.clone(), name: name.clone() }
                 }
@@ -487,6 +531,63 @@ pub(crate) fn type_aliases_of(docblock: Option<&str>, file: usize, off: u32) -> 
         table.shadow = template_names_of(Some(text));
     }
     table
+}
+
+/// The [`AliasTable`] a **function's or a method's own** docblock declares, in
+/// force over that docblock's tags (issue #1192). PHPStan 2.4 reads
+/// `@phpstan-type` / `@psalm-type` / `@phpstan-import-type` above a
+/// `Function_`, a `ClassMethod` and a property hook (`FileTypeMapper`'s
+/// `functionTypeAlias*` nodes) and resolves a name against them before the
+/// enclosing class-like's table (`UsefulTypeAliasResolver::resolveTypeAlias
+/// WithArguments` asks `resolveFunctionTypeAlias` before `resolveLocalTypeAlias`),
+/// so a method's alias shadows a class-like's of the same name.
+///
+/// Same declarations, same precedence as [`type_aliases_of`] — what differs is
+/// where a body lands: in the docblock that wrote it, so it is read
+/// [`AliasTable::in_place`].
+pub(crate) fn function_aliases_of(docblock: Option<&str>, file: usize, off: u32) -> AliasTable {
+    // Cheap gate: every alias tag spells `-type`, and the docblocks that do not
+    // are the overwhelming majority this runs over.
+    if !docblock.is_some_and(|d| d.contains("-type")) {
+        return AliasTable::default();
+    }
+    let mut table = type_aliases_of(docblock, file, off);
+    table.in_place = true;
+    table
+}
+
+/// A local alias's body, parsed whole, with its own parameter list when it is
+/// generic (issue #1192), or `None` when either half does not parse or plants
+/// an opaque node — the declaration then floors.
+///
+/// NOT `parse_tag_type`: that one tolerates a trailing remainder, which is right
+/// for `@return int description` and wrong here. `parseTypeAliasTagValue`
+/// requires the type to run to the end of the tag, so `@phpstan-type Row int the
+/// row` declares nothing upstream — prefix-parsing it to `int` would bind a type
+/// the author did not write and reject what the alias admits.
+fn local_alias_body(text: &str, templates: Option<&str>) -> Option<AliasBody> {
+    let read = |text: &str| {
+        let mut p = parse_type(text).ok().filter(|p| p.at_end && !type_has_unsupported(&p.ty))?;
+        steins_contract::erase_key_templates(&mut p.ty);
+        Some(p.ty)
+    };
+    let mut params = Vec::new();
+    if let Some(list) = templates {
+        for t in steins_phpdoc::parse_template_list(list).ok()? {
+            let side = |ty: Option<PType>| -> Option<Option<PType>> {
+                match ty {
+                    None => Some(None),
+                    Some(mut ty) if !type_has_unsupported(&ty) => {
+                        steins_contract::erase_key_templates(&mut ty);
+                        Some(Some(ty))
+                    }
+                    Some(_) => None,
+                }
+            };
+            params.push(AliasParam { name: t.name, bound: side(t.bound)?, default: side(t.default)? });
+        }
+    }
+    Some(AliasBody::Local { ty: read(text)?, params })
 }
 
 /// How many substitutions deep the alias rewrite goes. One for the use site,
@@ -857,8 +958,14 @@ impl<'a> Cx<'a> {
     /// question those two answer. Every consumer supplies them — the last site that
     /// could not, an inherited constructor's `@param`, was reached by teaching
     /// [`Cx::find_ctor`] to report the file that declared it (issue #374).
+    ///
+    /// The declaration's **own** type aliases expand here too (issue #1192), after
+    /// its own `@template` shadow — a template still wins a same-named alias, the
+    /// silent side ([`Envelopes::resolve_aliases`]) — and before every stage a
+    /// member-check site adds, so a method's alias shadows its class-like's.
     pub(crate) fn envelopes_of(&self, docblock: Option<&str>, file: usize, off: u32) -> Option<Envelopes> {
         let mut env = parse_envelopes(docblock)?;
+        env.resolve_aliases(self, &function_aliases_of(docblock, file, off));
         env.resolve_template_types(self, file, off);
         Some(env)
     }
@@ -877,6 +984,7 @@ impl<'a> Cx<'a> {
         off: u32,
     ) -> Option<Envelopes> {
         let mut env = parse_envelopes_under(docblock, &|shadow| shadow.without_bounds())?;
+        env.resolve_aliases(self, &function_aliases_of(docblock, file, off));
         env.resolve_template_types(self, file, off);
         Some(env)
     }
@@ -1054,32 +1162,63 @@ impl<'a> Cx<'a> {
     }
 
     fn resolve_aliases_at(&self, ty: &mut PType, table: &AliasTable, depth: u32) {
-        if let PKind::Identifier(name) = &ty.kind {
-            // `\Row` names a class, whatever the docblock aliases. Unreachable
-            // today — the table is keyed by bare names as spelled, so a
-            // qualified spelling misses it anyway — and kept as the statement of
-            // the invariant: a key normalization that ever stripped the leading
-            // `\` would otherwise turn a class reference into an alias silently.
-            if name.contains('\\') {
+        match &ty.kind {
+            PKind::Identifier(name) => {
+                // `\Row` names a class, whatever the docblock aliases. Unreachable
+                // today — the table is keyed by bare names as spelled, so a
+                // qualified spelling misses it anyway — and kept as the statement of
+                // the invariant: a key normalization that ever stripped the leading
+                // `\` would otherwise turn a class reference into an alias silently.
+                if name.contains('\\') {
+                    return;
+                }
+                // Exact spelling, not a case fold: `row` is not the alias `Row`
+                // upstream, so it must not be one here (see [`AliasTable::entries`]).
+                let Some(body) = table.entries.get(name) else { return };
+                // A bare generic alias is the alias with no arguments: each
+                // parameter takes its default, or floors without one.
+                match self.expand_alias(body, table, depth, &[]) {
+                    Some(expanded) => ty.kind = expanded.kind,
+                    None => {
+                        let PKind::Identifier(raw) = &mut ty.kind else { unreachable!() };
+                        ty.kind = PKind::Unsupported(std::mem::take(raw));
+                    }
+                }
                 return;
             }
-            // Exact spelling, not a case fold: `row` is not the alias `Row`
-            // upstream, so it must not be one here (see [`AliasTable::entries`]).
-            let Some(body) = table.entries.get(name) else { return };
-            match self.expand_alias(body, table, depth) {
-                Some(expanded) => ty.kind = expanded.kind,
-                None => {
-                    let PKind::Identifier(raw) = &mut ty.kind else { unreachable!() };
-                    ty.kind = PKind::Unsupported(std::mem::take(raw));
+            // `Pair<string, int>` — a generic alias applied (issue #1192). Only an
+            // alias that declares parameters takes arguments: upstream answers a
+            // plain alias spelled with `<…>` with `null` and reads the name as a
+            // generic class, so that spelling stays what it was here too.
+            PKind::Generic { base, args }
+                if !base.contains('\\') && table.entries.get(base).is_some_and(takes_arguments) =>
+            {
+                let body = &table.entries[base];
+                // The arguments are written here, so they are finished here: their
+                // own aliases expanded against this table, and — for a body that
+                // travels — their class names made fully qualified against this
+                // site before they land in a body re-spelled for another one.
+                let mut bound: Vec<PType> = args.iter().map(|a| a.ty.clone()).collect();
+                for a in &mut bound {
+                    self.resolve_aliases_at(a, table, depth);
+                    if !table.in_place {
+                        self.qualify_class_names(a, table.site.0, table.site.1);
+                    }
                 }
+                match self.expand_alias(body, table, depth, &bound) {
+                    Some(expanded) => ty.kind = expanded.kind,
+                    None => ty.kind = PKind::Unsupported(ty.to_string()),
+                }
+                return;
             }
-            return;
+            _ => {}
         }
         for_each_child_type_mut(ty, &mut |child| self.resolve_aliases_at(child, table, depth));
     }
 
     /// The type one [`AliasBody`] expands to, ready to be spliced in at a use site,
-    /// or `None` when it floors.
+    /// or `None` when it floors. `args` are the use site's `<…>` arguments,
+    /// already finished there (empty for a bare name).
     ///
     /// The body is text of the *declaring* docblock, so it is finished there before
     /// it travels: the declaring class-like's `@template` shadow and the
@@ -1087,38 +1226,109 @@ impl<'a> Cx<'a> {
     /// two stages [`Cx::envelopes_of`] and the member-check sites run for an
     /// ordinary envelope), and its class names are made fully qualified the way an
     /// inheritance edge's argument is (issue #361) so an imported alias still names
-    /// the same classes in the importing file.
-    fn expand_alias(&self, body: &AliasBody, table: &AliasTable, depth: u32) -> Option<PType> {
+    /// the same classes in the importing file. A body read
+    /// [`AliasTable::in_place`] is not re-spelled: it does not travel.
+    ///
+    /// A generic alias's parameters are replaced by the arguments **first**, before
+    /// any of that: a parameter is the alias's own name, which neither a template
+    /// nor an alias nor a class of the same spelling may capture.
+    fn expand_alias(
+        &self,
+        body: &AliasBody,
+        table: &AliasTable,
+        depth: u32,
+        args: &[PType],
+    ) -> Option<PType> {
         if depth >= ALIAS_DEPTH {
             return None;
         }
         // The table the body is *written against* — the owner's for an import, this
         // one otherwise.
-        let mut imported_from = None;
-        let mut ty = match body {
+        let imported;
+        let (owner_table, local) = match body {
             AliasBody::Floor => return None,
-            AliasBody::Local(ty) => ty.clone(),
+            AliasBody::Local { .. } => (table, body),
             AliasBody::Imported { owner, name } => {
                 let owner_fqn = self.resolve_pclass(table.site.0, table.site.1, owner);
                 let (ofile, od) = self.find_class(&owner_fqn)?;
-                let owner_table = type_aliases_of(od.docblock.as_deref(), ofile, od.span.start);
-                let ty = match owner_table.entries.get(name)? {
-                    // One hop across the class boundary, not a chain of imports:
-                    // re-importing an import is the walk ADR-0032 declines.
-                    AliasBody::Local(ty) => ty.clone(),
-                    AliasBody::Imported { .. } | AliasBody::Floor => return None,
-                };
-                imported_from = Some(owner_table);
-                ty
+                imported = type_aliases_of(od.docblock.as_deref(), ofile, od.span.start);
+                (&imported, imported.entries.get(name)?)
             }
         };
-        let owner_table = imported_from.as_ref().unwrap_or(table);
+        // One hop across the class boundary, not a chain of imports: re-importing
+        // an import is the walk ADR-0032 declines.
+        let AliasBody::Local { ty, params } = local else { return None };
+        let mut ty = ty.clone();
+        if params.is_empty() {
+            if !args.is_empty() {
+                return None; // an imported plain alias spelled with arguments.
+            }
+        } else {
+            let map = self.bind_alias_params(params, args, owner_table, ty.span)?;
+            substitute_alias_params(&mut ty, &map);
+        }
         let (dfile, doff) = owner_table.site;
         neutralize_templates(&mut ty, &owner_table.shadow);
         self.resolve_template_types(&mut ty, dfile, doff);
         self.resolve_aliases_at(&mut ty, owner_table, depth + 1);
-        self.qualify_class_names(&mut ty, dfile, doff);
+        if !owner_table.in_place {
+            self.qualify_class_names(&mut ty, dfile, doff);
+        }
         Some(ty)
+    }
+
+    /// What each parameter of a generic alias stands for at one use, or `None`
+    /// when the use is one upstream answers with an `ErrorType` — which accepts
+    /// everything, so the alias floors here (issue #1192).
+    ///
+    /// `TypeAlias::mapArguments`, rule for rule: fewer arguments than the
+    /// parameters without a default, or more than there are parameters, is an
+    /// error; a missing argument takes its default, else its bound, else `mixed`,
+    /// with the parameters before it substituted in (`Pair<A, B = A>`). A given
+    /// argument must be a subtype of its parameter's bound — upstream asks
+    /// `isSuperTypeOf(…)->yes()` — and here only a **proven** `Yes` of
+    /// [`normalize::subsumes`] binds: an argument the relation cannot place
+    /// under the bound floors the whole alias rather than binding a type upstream
+    /// may have refused.
+    fn bind_alias_params(
+        &self,
+        params: &[AliasParam],
+        args: &[PType],
+        owner: &AliasTable,
+        span: steins_phpdoc::ast::Span,
+    ) -> Option<Vec<(String, PType)>> {
+        let required = params.iter().filter(|p| p.default.is_none()).count();
+        if args.len() < required || args.len() > params.len() {
+            return None;
+        }
+        let mut map: Vec<(String, PType)> = Vec::with_capacity(params.len());
+        for (i, p) in params.iter().enumerate() {
+            let side = |ty: &PType, map: &[(String, PType)]| {
+                let mut ty = ty.clone();
+                substitute_alias_params(&mut ty, map);
+                neutralize_templates(&mut ty, &owner.shadow);
+                if !owner.in_place {
+                    self.qualify_class_names(&mut ty, owner.site.0, owner.site.1);
+                }
+                ty
+            };
+            let value = match (args.get(i), &p.bound) {
+                (Some(arg), None) => arg.clone(),
+                (Some(arg), Some(bound)) => {
+                    let bound = steins_contract::lower(&side(bound, &map));
+                    if normalize::subsumes(&bound, &steins_contract::lower(arg)) != Certainty::Yes {
+                        return None;
+                    }
+                    arg.clone()
+                }
+                (None, _) => match p.default.as_ref().or(p.bound.as_ref()) {
+                    Some(fallback) => side(fallback, &map),
+                    None => PType::new(span, PKind::Identifier("mixed".to_owned())),
+                },
+            };
+            map.push((p.name.clone(), value));
+        }
+        Some(map)
     }
 
     /// Re-spell every class name in a type lifted out of *another* declaration's

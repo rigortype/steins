@@ -920,6 +920,14 @@ pub struct TypeAliasDecl {
     /// preserved.
     pub name: String,
     pub body: TypeAliasBody,
+    /// A **generic** local alias's own parameter list as written, angle brackets
+    /// included (`<A, B of int = int>` of `@phpstan-type Pair<A, B of int = int>
+    /// …`, issue #1192); phpdoc-parser 2.6 reads it with
+    /// `TypeParser::parseTemplateTypes`, the callable template grammar. `None`
+    /// for a plain alias and for every import. A list with no closing `>`
+    /// keeps the whole tail here and leaves the body empty, so the consumer
+    /// floors the declaration rather than reading half a list as a type.
+    pub templates: Option<String>,
     pub dialect: AliasDialect,
     /// Offset of the tag's `@` within the scanned text — where a [`Self::refused`]
     /// declaration is reported.
@@ -984,6 +992,7 @@ fn scan_type_alias_line(text: &str, line_start: usize, line_end: usize) -> Optio
         return Some(TypeAliasDecl {
             name: text[rest_start..end].to_owned(),
             body: TypeAliasBody::Local(String::new()),
+            templates: None,
             dialect,
             at_offset,
             refused: true,
@@ -992,14 +1001,30 @@ fn scan_type_alias_line(text: &str, line_start: usize, line_end: usize) -> Optio
     j = skip_blanks(bytes, j, rest_end);
     match kind {
         MagicTagKind::TypeAlias => {
+            // `parseTypeAliasTagValue` reads the alias's own `<…>` parameters
+            // first, then Psalm's optional `=`, then the type. The tail is joined
+            // across lines before the list is split off, because the list may
+            // wrap too.
+            let mut body = join_alias_body(text, j, rest_end, line_end);
+            let mut templates = None;
+            if body.starts_with('<') {
+                match leading_bracket_end(&body) {
+                    Some(k) => {
+                        templates = Some(body[..k].to_owned());
+                        body = body[k..].trim_start().to_owned();
+                    }
+                    None => templates = Some(std::mem::take(&mut body)),
+                }
+            }
             // Psalm writes `Name = <type>`, PHPStan writes `Name <type>`; the two
             // spellings are one dialect here (both prefixes reach both arms).
-            if j < rest_end && bytes[j] == b'=' {
-                j = skip_blanks(bytes, j + 1, rest_end);
+            if let Some(rest) = body.strip_prefix('=') {
+                body = rest.trim_start().to_owned();
             }
             Some(TypeAliasDecl {
                 name,
-                body: TypeAliasBody::Local(join_alias_body(text, j, rest_end, line_end)),
+                body: TypeAliasBody::Local(body),
+                templates,
                 dialect,
                 at_offset,
                 refused: false,
@@ -1023,6 +1048,7 @@ fn scan_type_alias_line(text: &str, line_start: usize, line_end: usize) -> Optio
             Some(TypeAliasDecl {
                 name: local.unwrap_or_else(|| name.clone()),
                 body: TypeAliasBody::Imported { owner, name },
+                templates: None,
                 dialect,
                 at_offset,
                 refused: false,
@@ -1069,6 +1095,11 @@ fn read_hyphenated_end(bytes: &[u8], mut j: usize, end: usize) -> usize {
 /// dangling `|` or `&` is where upstream declares the tag invalid — there
 /// `parseUnion` does *not* skip the newline before the next atomic — and the
 /// body floors here rather than being completed across the wrap.
+///
+/// The lines are joined with a **newline**, not a space (issue #1192): a `//`
+/// comment inside a wrapped shape (`id: int, // the key`) is a token phpdoc-
+/// parser 2.x reads only up to the end of its line, and a space join would have
+/// let it swallow every line after it.
 fn join_alias_body(text: &str, start: usize, end: usize, line_end: usize) -> String {
     let bytes = text.as_bytes();
     let mut body = text[start..end].to_owned();
@@ -1080,7 +1111,7 @@ fn join_alias_body(text: &str, start: usize, end: usize, line_end: usize) -> Str
         if !(is_unclosed(&body) || matches!(bytes[s], b'|' | b'&')) {
             break;
         }
-        body.push(' ');
+        body.push('\n');
         body.push_str(&text[s..e]);
         at = next;
     }
@@ -1151,11 +1182,49 @@ fn next_continuation(bytes: &[u8], mut line_end: usize) -> Option<(usize, usize,
 /// An **unterminated** quote leaves the state open to the end of the text, so
 /// the bytes after it never vote either. That is the safe direction: the tail
 /// that opened it is unfinished, and a body still inside a bracket keeps joining.
+///
+/// **A `//` comment is not read either** (issue #1192), for the same reason: it
+/// runs to the end of its line, and an apostrophe or a bracket in prose
+/// (`id: int, // the user's key`) must not open a quote or a bracket the type
+/// never opened.
 fn is_unclosed(body: &str) -> bool {
     let mut depth = 0i32;
+    bracket_walk(body, |b| {
+        match b {
+            b'{' | b'[' | b'(' | b'<' => depth += 1,
+            b'}' | b']' | b')' | b'>' => depth -= 1,
+            _ => {}
+        }
+        false
+    });
+    depth > 0
+}
+
+/// The end of the bracket `body` opens with (`<A, B>` of `<A, B> array{…}`),
+/// just past its closer, or `None` when it never closes. The same reading as
+/// [`is_unclosed`]: quoted spans and `//` comments do not vote.
+fn leading_bracket_end(body: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    bracket_walk(body, |b| {
+        match b {
+            b'{' | b'[' | b'(' | b'<' => depth += 1,
+            b'}' | b']' | b')' | b'>' => depth -= 1,
+            _ => return false,
+        }
+        depth == 0
+    })
+}
+
+/// Hand every byte of `body` that is **structural** — outside a quoted span and
+/// outside a `//` comment — to `f`, in order, until `f` returns `true`; answer
+/// the offset just past the byte it stopped on, or `None` when it never did.
+fn bracket_walk(body: &str, mut f: impl FnMut(u8) -> bool) -> Option<usize> {
+    let bytes = body.as_bytes();
     let mut quote = None;
     let mut escaped = false;
-    for b in body.bytes() {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
         if let Some(q) = quote {
             if escaped {
                 escaped = false;
@@ -1164,16 +1233,26 @@ fn is_unclosed(body: &str) -> bool {
             } else if b == q {
                 quote = None;
             }
+            i += 1;
             continue;
         }
         match b {
             b'\'' | b'"' => quote = Some(b),
-            b'{' | b'[' | b'(' | b'<' => depth += 1,
-            b'}' | b']' | b')' | b'>' => depth -= 1,
-            _ => {}
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            _ => {
+                if f(b) {
+                    return Some(i + 1);
+                }
+            }
         }
+        i += 1;
     }
-    depth > 0
+    None
 }
 
 /// Skip spaces and tabs from `i` up to `end`.

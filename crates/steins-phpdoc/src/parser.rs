@@ -68,6 +68,22 @@ pub fn parse_type(input: &str) -> PResult<TypeParse> {
     })
 }
 
+/// Parse a whole `<T, U of Bound = Default>` parameter list — a generic type
+/// alias's own parameters (issue #1192). Mirrors reference
+/// `TypeParser::parseTemplateTypes`, which phpdoc-parser 2.6 reads an alias's
+/// list with: the callable template grammar, comments and a trailing comma
+/// allowed. Unlike [`parse_type`] the list must be the whole input — what
+/// follows it in the tag is the alias body, which the caller has split off.
+pub fn parse_template_list(input: &str) -> PResult<Vec<TemplateParam>> {
+    let tokens = tokenize(input);
+    let mut p = Parser::new(tokens);
+    let list = p.parse_callable_templates()?;
+    if p.cur().kind != TokenKind::End {
+        return Err(p.error("trailing input after the template list"));
+    }
+    Ok(list)
+}
+
 struct Parser {
     tokens: Vec<Token>,
     index: usize,
