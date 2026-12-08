@@ -918,10 +918,11 @@ pub(crate) struct VarUsage {
     /// outcome reaches here" ([`terminating_guard_names`], the sided arms of an `if`)
     /// stand down. The right-operand rule needs no such guard — see `scan_var_usage`.
     goto_present: bool,
-    /// The arms of an `if` or `?:` also take the dead-arm shields of
-    /// [`with_dead_arm`]: set by the definite pass only, whose [`Self::settle`] sees
-    /// the whole scope's bindings. The presence pass settles one unit at a time, where
-    /// "never bound" would mean only "not bound in this unit".
+    /// The arms of an `if` or `?:`, an `elseif` body and the right operand of `&&`/`||`
+    /// also take the dead-arm shields of [`with_dead_arm`]: set by the definite pass
+    /// only, whose [`Self::settle`] sees the whole scope's bindings. The presence pass
+    /// settles one unit at a time, where "never bound" would mean only "not bound in
+    /// this unit".
     dead_arms: bool,
     dammed: bool,
 }
@@ -1189,8 +1190,47 @@ fn collect_bound_when(
                 any: false,
             }));
         }
+        // `isset($x) === true` is `isset($x)` itself (issue #1128).
+        Expression::Binary(b) => {
+            if let Some((operand, same)) = boolean_literal_comparison(b) {
+                collect_bound_when(operand, want_true == same, out, budget);
+            }
+        }
         _ => {}
     }
+}
+
+/// A comparison of an operand with a literal `true` or `false`, read as the operand
+/// itself: `Some((operand, same))`, where `same` says the comparison is true exactly
+/// when the operand is (`=== true`, `== true`, `!== false`, `!= false`, `<> false`, in
+/// either order), and `!same` that it is true exactly when the operand is false
+/// (`=== false`, `!== true` and the loose spellings). Issue #1128.
+///
+/// This is exact only for a `bool` operand: `$x == true` is the truthiness of `$x`, and
+/// `$x === true` is false for every non-`bool` `$x`. Every expression
+/// [`collect_bound_when`] proves anything of is one — an `isset`, an `empty`, a `!`, a
+/// `&&`/`||`, or another such comparison — and any other operand proves nothing on
+/// either side, so the recursion never has to ask.
+fn boolean_literal_comparison<'a, 'arena>(
+    b: &'a mago_syntax::cst::Binary<'arena>,
+) -> Option<(&'a Expression<'arena>, bool)> {
+    use mago_syntax::cst::{BinaryOperator as Op, Literal};
+    let equal = match b.operator {
+        Op::Identical(_) | Op::Equal(_) => true,
+        Op::NotIdentical(_) | Op::NotEqual(_) | Op::AngledNotEqual(_) => false,
+        _ => return None,
+    };
+    let literal = |e: &Expression<'_>| match e.unparenthesized() {
+        Expression::Literal(Literal::True(_)) => Some(true),
+        Expression::Literal(Literal::False(_)) => Some(false),
+        _ => None,
+    };
+    let (operand, value) = match (literal(b.lhs), literal(b.rhs)) {
+        (None, Some(value)) => (b.lhs, value),
+        (Some(value), None) => (b.rhs, value),
+        _ => return None,
+    };
+    Some((operand, equal == value))
 }
 
 fn is_logical_and(op: &mago_syntax::cst::BinaryOperator<'_>) -> bool {
@@ -1495,8 +1535,9 @@ pub(crate) fn scan_var_usage(node: &Node<'_, '_>, guarded: bool, shielded: &[Shi
 
         // The statement spelling of the same idiom. What the condition *proves*
         // (issue #929) is sided: the then-body takes its true outcome, the
-        // `elseif`/`else` clauses its false one, and that is the whole rule (issue
-        // #1108): `if (!isset($u)) { echo $u; }` is judged. A read AFTER the `if` is
+        // `elseif`/`else` clauses its false one, an `elseif` body its own condition's
+        // true outcome on top (issue #1120), and that is the whole rule (issue #1108):
+        // `if (!isset($u)) { echo $u; }` is judged. A read AFTER the `if` is
         // still judged too. With a `goto` in the scope the sided rule stands down and
         // the containment of `guard_tested_names` shields the whole body, including
         // its `elseif`/`else` clauses, in its place.
@@ -1511,24 +1552,31 @@ pub(crate) fn scan_var_usage(node: &Node<'_, '_>, guarded: bool, shielded: &[Shi
                 .flatten();
             let base = extended.as_deref().unwrap_or(shielded);
             let dead_arms = acc.dead_arms;
-            let sided = |want_true| {
+            let sided = |cond: &Expression<'_>, want_true| {
                 if goto_present {
                     Vec::new()
                 } else {
-                    with_dead_arm(bound_when(i.condition, want_true), dead_arms)
+                    with_dead_arm(bound_when(cond, want_true), dead_arms)
                 }
             };
-            let proved = extend_shield(base, sided(true));
+            let proved = extend_shield(base, sided(i.condition, true));
             let then = proved.as_deref().unwrap_or(base);
             scan_statement_seq(i.body.statements().iter(), guarded, then, acc);
-            let proved = extend_shield(base, sided(false));
-            let rest = proved.as_deref().unwrap_or(base);
+            // Each later clause is reached by every earlier condition coming out false,
+            // and an `elseif` body by its own coming out true (issue #1120).
+            let mut rest = extend_shield(base, sided(i.condition, false));
             for (cond, stmts) in i.body.else_if_clauses() {
-                scan_var_usage(&Node::Expression(cond), guarded, rest, acc);
-                scan_statement_seq(stmts.iter(), guarded, rest, acc);
+                let reached = rest.as_deref().unwrap_or(base);
+                scan_var_usage(&Node::Expression(cond), guarded, reached, acc);
+                let proved = extend_shield(reached, sided(cond, true));
+                let body = proved.as_deref().unwrap_or(reached);
+                scan_statement_seq(stmts.iter(), guarded, body, acc);
+                if let Some(next) = extend_shield(reached, sided(cond, false)) {
+                    rest = Some(next);
+                }
             }
             if let Some(stmts) = i.body.else_statements() {
-                scan_statement_seq(stmts.iter(), guarded, rest, acc);
+                scan_statement_seq(stmts.iter(), guarded, rest.as_deref().unwrap_or(base), acc);
             }
             return;
         }
@@ -1559,13 +1607,21 @@ pub(crate) fn scan_var_usage(node: &Node<'_, '_>, guarded: bool, shielded: &[Shi
         // names the left proves bound on that side. `isset($x) && $x > 1` and
         // `!isset($x) || print($x)` are silent; `isset($x) || print($x)` is not. Walked
         // directly rather than through `children`, so the stack guard is asked here.
+        //
+        // The right operand also takes the dead-arm shields of `with_dead_arm` (issue
+        // #1128): `isset($v) && print($u)` over a never-bound `$v` never evaluates its
+        // right operand. Unlike the arms of an `if` or `?:`, it keeps them under a
+        // `goto`, as it keeps the sided rule: a jump cannot land inside an expression,
+        // so the operand is reached only through its left, and "never bound" is the
+        // whole scope's.
         Node::Binary(b) if is_logical_and(&b.operator) || is_logical_or(&b.operator) => {
             if stack_guard::exhausted() {
                 return;
             }
             let lhs = acc.branch(|a| scan_var_usage(&Node::Expression(b.lhs), guarded, shielded, a));
             acc.uncond_bound.extend(lhs.iter().cloned());
-            let proved = extend_shield(shielded, bound_when(b.lhs, is_logical_and(&b.operator)));
+            let proved = bound_when(b.lhs, is_logical_and(&b.operator));
+            let proved = extend_shield(shielded, with_dead_arm(proved, acc.dead_arms));
             let inner = proved.as_deref().unwrap_or(shielded);
             let rhs = acc.branch(|a| scan_var_usage(&Node::Expression(b.rhs), guarded, inner, a));
             if let Some(refinement) = binary_info(&acc.infos, b, &lhs, &rhs) {
