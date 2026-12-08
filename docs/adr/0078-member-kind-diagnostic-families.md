@@ -610,11 +610,11 @@ attribute name resolves, as a class name does through the namespace and its `use
 imports, to the global `Override`. The finding sits at the member's name (a
 property's at its declaration) and the message names the member as PHP does.
 
-## Amendment (2026-12-08): an `elseif` takes its own condition's side, and the guard reads through a boolean comparison, a short-circuit operand and `$http_response_header` (issues #1120, #1128) — PENDING ratification
+## Amendment (2026-12-08): an `elseif` takes its own condition's side, and the guard reads through a boolean comparison and a short-circuit operand (issues #1120, #1128) — PENDING ratification
 
-**Status: PENDING ratification.** Five default-floor `variable.undefined` false
-positives of the sided rule (the 2026-10-03 and 2026-10-27 amendments) are decided
-row by row. Every row was run with `php` 8.6.0, the never-bound names never bound,
+**Status: PENDING ratification.** The default-floor `variable.undefined` false
+positives of the sided rule (the 2026-10-03 and 2026-10-27 amendments) that #1120
+and #1128 list are decided row by row: three rules land, the rest are left open. Every row was run with `php` 8.6.0, the never-bound names never bound,
 each function called with both values of its `bool` parameter.
 
 1. **`elseif` (#1120).** An `elseif` body takes `bound_when` of its own condition on
@@ -644,17 +644,6 @@ each function called with both values of its `bool` parameter.
    other outcome (`isset($v) || print($u)`, `!isset($v) && print($u)`), a read after
    the operator, and a `$v` bound elsewhere in the scope, by assignment or a by-ref
    argument (in a loop PHP warns on the second iteration), still report.
-4. **`isset($http_response_header)` (#1128).** Reproduced:
-   `if (isset($http_response_header)) { echo $u; }` reported, because
-   `always_bound` counts the name as possibly bound for `settle`. PHP 8.6 mints it
-   only in a frame that called an HTTP stream read, directly or through an engine
-   function, method or constructor (`file_get_contents`, `new SplFileObject`, a
-   dynamic call, an `array_map` callback), never through a call to a user function
-   that reads. So `settle` counts it possibly bound only when the scope holds a call
-   of any kind (function, method, static, nullsafe, `new`). A plain read of the name
-   is unchanged: still silent, though PHP 8.6 warns on it with no request made (and
-   deprecates it).
-
 **Left open**, each running clean in PHP 8.6 and still reported:
 
 - A name bound only inside the arm its own guard makes dead,
@@ -670,4 +659,15 @@ each function called with both values of its `bool` parameter.
   the rule reads.
 - The dead-arm rule on a terminating `if`:
   `if (!isset($v)) { return; } echo $u;` over a never-bound `$v`.
+- `isset($http_response_header)` as the guard,
+  `if (isset($http_response_header)) { echo $u; }`. PHP 8.6 mints the name only in a
+  frame that ran an HTTP stream read, so in a scope that runs none the arm is dead.
+  But code runs in the frame with no call node to show for it: a pipe into a
+  first-class callable, a string or a variable (`$url |> file_get_contents(...)`), a
+  `new` in a parameter default, an output handler on `echo`; after each, the guarded
+  read warns in PHP. "The scope runs no request" cannot be read off the text, and the
+  false positive
+  is too contrived to buy with lost true positives: `settle` keeps counting the name
+  as possibly bound, through `always_bound`. A plain read of the name stays silent,
+  though PHP 8.6 warns on it with no request made (and deprecates it).
 - A `goto` scope keeps its containment for the `if` and `?:` arms, as before.

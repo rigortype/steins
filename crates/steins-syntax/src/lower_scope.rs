@@ -913,18 +913,16 @@ pub(crate) struct VarUsage {
     /// (`preg_match($p, $s, $y)`, `parse_str($q, $y['k'])`), so [`Self::settle`] counts
     /// them as possibly bound.
     call_arg_roots: std::collections::HashSet<String>,
-    /// The scope calls something: a function, method or constructor, by any spelling.
-    /// Only a call can mint `$http_response_header` (see [`Self::settle`]).
-    calls: bool,
     /// The scope holds a `goto` or a label, which lands control after a guard, or inside
     /// one of its arms, without evaluating the condition: the rules that read "only this
     /// outcome reaches here" ([`terminating_guard_names`], the sided arms of an `if`)
     /// stand down. The right-operand rule needs no such guard — see `scan_var_usage`.
     goto_present: bool,
-    /// The arms of an `if` or `?:` also take the dead-arm shields of
-    /// [`with_dead_arm`]: set by the definite pass only, whose [`Self::settle`] sees
-    /// the whole scope's bindings. The presence pass settles one unit at a time, where
-    /// "never bound" would mean only "not bound in this unit".
+    /// The arms of an `if` or `?:`, an `elseif` body and the right operand of `&&`/`||`
+    /// also take the dead-arm shields of [`with_dead_arm`]: set by the definite pass
+    /// only, whose [`Self::settle`] sees the whole scope's bindings. The presence pass
+    /// settles one unit at a time, where "never bound" would mean only "not bound in
+    /// this unit".
     dead_arms: bool,
     dammed: bool,
 }
@@ -1013,19 +1011,10 @@ impl VarUsage {
     /// a callee binds by reference through a function-call argument, and the names PHP
     /// supplies ([`always_bound`]: the superglobals, `$GLOBALS`, `$this`), and either
     /// can make a disjunct hold.
-    ///
-    /// `$http_response_header` is the exception among those (issue #1128): PHP mints it
-    /// in the frame that called an HTTP stream-wrapper read, directly or through an
-    /// engine function, method or constructor (witnessed at 8.6: `file_get_contents`,
-    /// `new SplFileObject`, a dynamic call, an `array_map` callback; not a call to a user
-    /// function that reads). A scope that calls nothing never has it, so
-    /// `isset($http_response_header)` is false there on every run.
     pub(crate) fn settle(&mut self) {
         for (read, joints) in std::mem::take(&mut self.conditional) {
             let possibly_bound = |n: &String| {
-                let supplied =
-                    if n == "http_response_header" { self.calls } else { always_bound(n) };
-                supplied || self.bound.contains(n) || self.call_arg_roots.contains(n)
+                always_bound(n) || self.bound.contains(n) || self.call_arg_roots.contains(n)
             };
             if joints.iter().all(|joint| joint.iter().any(possibly_bound)) {
                 self.reads.push(read);
@@ -1418,7 +1407,6 @@ pub(crate) fn scan_var_usage(node: &Node<'_, '_>, guarded: bool, shielded: &[Shi
         | Node::Trait(_)
         | Node::Enum(_) => return,
         Node::AnonymousClass(ac) => {
-            acc.calls = true;
             if let Some(list) = ac.argument_list.as_ref() {
                 bind_partial_arguments(list, acc);
             }
@@ -1435,7 +1423,6 @@ pub(crate) fn scan_var_usage(node: &Node<'_, '_>, guarded: bool, shielded: &[Shi
         | Node::RequireConstruct(_)
         | Node::RequireOnceConstruct(_) => acc.dammed = true,
         Node::FunctionCall(fc) => {
-            acc.calls = true;
             // Out-parameter candidates, recorded whatever the guard state — a binding
             // form must not depend on its argument occurrence being collected as a
             // read. See `Scope::ref_arg_candidates`.
@@ -1544,10 +1531,7 @@ pub(crate) fn scan_var_usage(node: &Node<'_, '_>, guarded: bool, shielded: &[Shi
         }
         // `$o?->m($x = 1)` skips the arguments on a null receiver, but this pass cannot see
         // whether the receiver may be null, so they bind unconditionally (the silent side).
-        Node::NullSafeMethodCall(c) => {
-            acc.calls = true;
-            bind_call_arguments(&c.argument_list, acc);
-        }
+        Node::NullSafeMethodCall(c) => bind_call_arguments(&c.argument_list, acc),
 
         // The statement spelling of the same idiom. What the condition *proves*
         // (issue #929) is sided: the then-body takes its true outcome, the
@@ -1691,16 +1675,9 @@ pub(crate) fn scan_var_usage(node: &Node<'_, '_>, guarded: bool, shielded: &[Shi
         }
         Node::UnaryPostfix(up) => bind_lvalue_roots(up.operand, acc),
         // Calls whose target cannot be named here — see `bind_call_arguments`.
-        Node::MethodCall(c) => {
-            acc.calls = true;
-            bind_call_arguments(&c.argument_list, acc);
-        }
-        Node::StaticMethodCall(c) => {
-            acc.calls = true;
-            bind_call_arguments(&c.argument_list, acc);
-        }
+        Node::MethodCall(c) => bind_call_arguments(&c.argument_list, acc),
+        Node::StaticMethodCall(c) => bind_call_arguments(&c.argument_list, acc),
         Node::Instantiation(i) => {
-            acc.calls = true;
             if let Some(list) = i.argument_list.as_ref() {
                 bind_call_arguments(list, acc);
             }

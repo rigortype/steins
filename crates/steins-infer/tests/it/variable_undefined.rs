@@ -1083,23 +1083,21 @@ fn the_right_operand_a_guard_on_a_never_bound_name_makes_dead_reads_nothing() {
 }
 
 #[test]
-fn an_isset_of_http_response_header_guards_nothing_in_a_scope_that_calls_nothing() {
-    // PHP mints `$http_response_header` only in a frame that called an HTTP stream read,
-    // so with no call in the scope the guard is false on every run (php -r, 8.6).
-    for body in [
-        "if (isset($http_response_header)) { echo $u; }",
-        "isset($http_response_header) && print($u);",
-        "if (isset($http_response_header) || isset($w)) { echo $u; }",
+fn an_isset_of_http_response_header_is_judged_as_any_engine_name() {
+    // PHP mints `$http_response_header` in the frame that ran an HTTP stream read, and
+    // code runs in the frame with no call node in sight: a pipe into a first-class
+    // callable, a string or a variable, a `new` in a parameter default. The guard is
+    // therefore never read as dead (issue #1128, review of #1203). php -n witness (8.6),
+    // a local HTTP server answering: each warns on `$u`.
+    let read = "if (isset($http_response_header)) { echo $u; }";
+    for (params, before) in [
+        ("", "$r = 'http://127.0.0.1:8765/' |> file_get_contents(...);"),
+        ("", "$r = 'http://127.0.0.1:8765/' |> 'file_get_contents';"),
+        ("string $fn", "$r = 'http://127.0.0.1:8765/' |> $fn;"),
+        ("SplFileObject $o = new SplFileObject('http://127.0.0.1:8765/')", ""),
+        ("", "file_get_contents('http://127.0.0.1:8765/');"),
     ] {
-        silent(&format!("<?php\nfunction f(): void {{ {body} }}\n"));
-    }
-    // Any call may be that read, so the guarded read is judged.
-    for body in [
-        "file_get_contents('http://localhost/'); if (isset($http_response_header)) { echo $u; }",
-        "$o = new SplFileObject('http://localhost/'); isset($http_response_header) && print($u);",
-        "$g = 'file_get_contents'; $g('http://h/'); isset($http_response_header) && print($u);",
-    ] {
-        fires(&format!("<?php\nfunction f(): void {{ {body} }}\n"), "u");
+        fires(&format!("<?php\nfunction f({params}): void {{ {before} {read} }}\n"), "u");
     }
 }
 
@@ -1114,6 +1112,9 @@ fn the_guards_left_open_still_report() {
         "if (isset(K::$q)) { echo $u; }",
         // A boolean-valued ternary is not a comparison spelling.
         "if (isset($u) ? true : false) { echo $u; }",
+        // `$http_response_header` counts as possibly bound in every scope.
+        "if (isset($http_response_header)) { echo $u; }",
+        "isset($http_response_header) && print($u);",
     ] {
         let class = "class K { public static $q = null; }";
         fires(&format!("<?php\n{class}\nfunction f(): void {{ {body} }}\n"), "u");
