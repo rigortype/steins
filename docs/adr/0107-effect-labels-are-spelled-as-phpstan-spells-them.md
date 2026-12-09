@@ -91,7 +91,8 @@ now follow `nondeterministic.*`. `{global.read.setting.timezone, nondet.time}` i
   vocabulary is strictly less expressive, and it costs one extra string.
 - **`io.ipc` and `io.signal` hang under `io.process`**, where upstream puts `msg_send`,
   `sem_acquire`, `shm_attach`, `posix_kill` and `pcntl_alarm`. The move is monotone: every
-  envelope that admitted them still does, so a finding can only disappear.
+  envelope that admitted them still does, so the move itself can only silence a finding: a
+  declared or tolerated `io.process` now admits signal and IPC calls it used to report.
 - **`io.output.header` is `writes-global.headers`** (S2), crossing roots, because upstream has a
   name for exactly this state and ruling 1 decides the spelling.
 - **`sleep` is a root** (S2), recoloured from `io`, so `#[\Steins\Effect('io')]` over `sleep()`
@@ -158,6 +159,12 @@ The three upgrade behaviours, which the changelog states:
    (`effect.interop-unknown-label`), and `steins transform effects-envelope` refuses to touch it
    (`existing-tag-unreadable`).
 
+Two changes reach code that never used a retired spelling, and the changelog says so:
+`io.process` now admits `io.process.signal` and `io.process.ipc` (an
+`#[\Steins\Effect('io.process')]` over `posix_kill` was exceeded and is clean), and an interop tag spelled with a new name
+(`@phpstan-impure writes-global`) was unspecified and is a real bound, so findings can appear
+there from `contracts` up.
+
 Also: the annotate/check JSON and SARIF label strings change, and sorted sets re-order
 (no version field exists on them); `steins-effects-baseline.json` is version 3; the
 `.steins-baseline.jsonl` key carries no message and is unaffected; the `.steins/gen` store needs
@@ -176,6 +183,8 @@ the analyzer); fp-gate counts carry no label strings.
 
 ## 8. Amendment pointers
 
-Each ADR below carries a dated line at its head and an otherwise untouched body. ADR-0101 alone
+Each of these 18 ADRs carries a dated line at its head and an otherwise untouched body: 0006,
+0008, 0018, 0021, 0032, 0046, 0055, 0063, 0064, 0066, 0068, 0076, 0082, 0083, 0084, 0096, 0101
+and 0102. ADR-0101 alone
 has 125 lines naming a retiring label and ADR-0055 has 52, which is why the bodies stay as
 history. ADR-0019 and ADR-0067 name no retiring label (`exit` is upstream's name) and carry none.

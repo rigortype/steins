@@ -2,7 +2,7 @@
 
 > Amended 2026-12-10 by ADR-0107: the labels are `reads-global.<cell>` and `writes-global.<cell>`,
 > the `setting` parent is retired, `ini_get_all` is `reads-global`, and §5.4 is respelled
-> (ADR-0107); the encoding cell splits in ADR-0107's slice S4.
+> (ADR-0107); from slice S4, the encoding cell splits.
 
 **Status: proposed (2026-10-03), PENDING ratification.** Designed by the
 architect under the owner's standing delegation. Three owner rulings of
