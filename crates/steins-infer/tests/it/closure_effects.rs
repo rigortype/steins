@@ -80,7 +80,7 @@ fn register_shutdown_function_deferred_effects_propagate() {
     // the caller's set (ADR-0033: Deferred claims nothing about WHEN, not whether).
     //
     // TWO findings, and the pair is the point. Registering a handler writes the
-    // engine's dispatch table (`global.write`, effects_gaps.md §5), and what the
+    // engine's dispatch table (`writes-global`, effects_gaps.md §5), and what the
     // registered callback does is a second, independent effect carried by the
     // invocation shape. Reporting only the first would lose the deferred
     // propagation this test is about; reporting only the second would hide that
@@ -93,7 +93,7 @@ fn register_shutdown_function_deferred_effects_propagate() {
         "deferred callback effect propagates: {found:#?}"
     );
     assert!(
-        found.iter().any(|d| d.message.contains("global.write")
+        found.iter().any(|d| d.message.contains("writes-global")
             && d.message.contains("register_shutdown_function")),
         "…and registering it is itself a write: {found:#?}"
     );

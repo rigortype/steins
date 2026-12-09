@@ -61,7 +61,7 @@ fn a_labeled_impure_tag_is_exceeded_by_a_proven_label_outside_it() {
     // The clause is the tag as written: comma-space dot-paths, unquoted (ADR-0082 §4).
     assert_eq!(
         d.message,
-        "time() has effect nondet.time, but refresh() is declared @phpstan-impure io.db — nondet.time exceeds the envelope"
+        "time() has effect nondeterministic.time, but refresh() is declared @phpstan-impure io.db — nondeterministic.time exceeds the envelope"
     );
     assert_eq!(d.line, 3, "anchored at the offending call, as the attribute path anchors it");
 }
@@ -71,14 +71,14 @@ fn a_docblock_sourced_finding_never_names_the_attribute_syntax() {
     // A docblock reader must not be told about an attribute they never wrote.
     let src = concat!(
         "<?php\n",
-        "/** @phpstan-impure io.db, nondet.random */\n",
+        "/** @phpstan-impure io.db, nondeterministic.random */\n",
         "function refresh(): int { return time(); }\n",
     );
     let msgs: Vec<String> = of_id(src, EFFECT_ID).into_iter().map(|d| d.message).collect();
     assert_eq!(
         msgs,
         vec![
-            "time() has effect nondet.time, but refresh() is declared @phpstan-impure io.db, nondet.random — nondet.time exceeds the envelope".to_owned(),
+            "time() has effect nondeterministic.time, but refresh() is declared @phpstan-impure io.db, nondeterministic.random — nondeterministic.time exceeds the envelope".to_owned(),
         ],
         "the multi-label list is rendered in the tag's grammar, comma-space separated and unquoted"
     );
@@ -91,14 +91,14 @@ fn a_docblock_sourced_finding_never_names_the_attribute_syntax() {
 fn a_labeled_impure_tag_admits_the_label_it_names() {
     silent(concat!(
         "<?php\n",
-        "/** @phpstan-impure nondet.time */\n",
+        "/** @phpstan-impure nondeterministic.time */\n",
         "function refresh(): int { return time(); }\n",
     ));
 }
 
 #[test]
 fn an_interop_bound_subsumes_by_prefix() {
-    // `io` admits `io.fs.read`: segment-aware prefix subsumption (ADR-0082 §4).
+    // `io` admits `io.files.read`: segment-aware prefix subsumption (ADR-0082 §4).
     silent(concat!(
         "<?php\n",
         "/** @phpstan-impure io */\n",
@@ -108,35 +108,35 @@ fn an_interop_bound_subsumes_by_prefix() {
 
 #[test]
 fn an_interop_bound_does_not_subsume_a_sibling() {
-    // The other half of the same rule: `io.net` is not an ancestor of `io.fs.read`.
+    // The other half of the same rule: `io.network` is not an ancestor of `io.files.read`.
     let d = one_exceeded(concat!(
         "<?php\n",
-        "/** @phpstan-impure io.net */\n",
+        "/** @phpstan-impure io.network */\n",
         "function slurp(): string { return file_get_contents('/etc/hosts'); }\n",
     ));
     assert_eq!(
         d.message,
-        "file_get_contents() has effect io.fs.read, but slurp() is declared @phpstan-impure io.net — io.fs.read exceeds the envelope"
+        "file_get_contents() has effect io.files.read, but slurp() is declared @phpstan-impure io.network — io.files.read exceeds the envelope"
     );
 }
 
-/// Issue #318: `@phpstan-impure io.fs.read` used to admit a network read because
-/// the catalog row was `io.fs.read` regardless of argument. Both halves are
+/// Issue #318: `@phpstan-impure io.files.read` used to admit a network read because
+/// the catalog row was `io.files.read` regardless of argument. Both halves are
 /// asserted: the proven URL, and the proven local path that stays silent.
 #[test]
 fn an_interop_bound_is_exceeded_by_a_proven_wrapper_target() {
     let d = one_exceeded(concat!(
         "<?php\n",
-        "/** @phpstan-impure io.fs.read */\n",
+        "/** @phpstan-impure io.files.read */\n",
         "function fetch(): string { return file_get_contents('https://example.com/rates'); }\n",
     ));
     assert_eq!(
         d.message,
-        "file_get_contents() has effect io.net.http, but fetch() is declared @phpstan-impure io.fs.read — io.net.http exceeds the envelope"
+        "file_get_contents() has effect io.network.http, but fetch() is declared @phpstan-impure io.files.read — io.network.http exceeds the envelope"
     );
     silent(concat!(
         "<?php\n",
-        "/** @phpstan-impure io.fs.read */\n",
+        "/** @phpstan-impure io.files.read */\n",
         "function load(): string { return file_get_contents('/etc/hosts'); }\n",
     ));
 }
@@ -147,12 +147,12 @@ fn an_interop_bound_is_exceeded_by_a_proven_wrapper_target() {
 fn an_interop_bound_is_exceeded_by_an_unprovable_stream_resource() {
     let d = one_exceeded(concat!(
         "<?php\n",
-        "/** @phpstan-impure io.fs.read */\n",
+        "/** @phpstan-impure io.files.read */\n",
         "function pull($handle): string { return fread($handle, 8); }\n",
     ));
     assert_eq!(
         d.message,
-        "fread() has effect io, but pull() is declared @phpstan-impure io.fs.read — io exceeds the envelope"
+        "fread() has effect io, but pull() is declared @phpstan-impure io.files.read — io exceeds the envelope"
     );
 }
 
@@ -167,7 +167,7 @@ fn a_bare_pure_tag_is_the_empty_envelope() {
     ));
     assert_eq!(
         d.message,
-        "file_get_contents() has effect io.fs.read, but slurp() is declared @phpstan-pure"
+        "file_get_contents() has effect io.files.read, but slurp() is declared @phpstan-pure"
     );
 }
 
@@ -200,7 +200,10 @@ fn a_non_exhaustive_body_still_reports_its_proven_label() {
         "/** @phpstan-pure */\n",
         "function f(): int { unknown_thing(); return time(); }\n",
     ));
-    assert_eq!(d.message, "time() has effect nondet.time, but f() is declared @phpstan-pure");
+    assert_eq!(
+        d.message,
+        "time() has effect nondeterministic.time, but f() is declared @phpstan-pure"
+    );
 }
 
 // The attribute shadows the interop envelope (ADR-0082 §1).
@@ -212,30 +215,31 @@ fn an_attribute_envelope_shadows_the_interop_bound_for_checking() {
     silent(concat!(
         "<?php\n",
         "/** @phpstan-pure */\n",
-        "#[\\Steins\\Effect('nondet.time')]\n",
+        "#[\\Steins\\Effect('nondeterministic.time')]\n",
         "function f(): int { return time(); }\n",
     ));
 }
 
 #[test]
 fn a_docblock_tag_changes_nothing_about_the_attribute_path() {
-    // The attribute is wrong (`io.netw` is no label); the docblock beside it would
+    // The attribute is wrong (`io.netwrok` is no label); the docblock beside it would
     // have been satisfied. Both findings still come from the attribute alone.
     let src = concat!(
         "<?php\n",
         "/** @phpstan-impure io */\n",
-        "#[\\Steins\\Effect('io.netw')]\n",
+        "#[\\Steins\\Effect('io.netwrok')]\n",
         "function f(): string { return file_get_contents('/x'); }\n",
     );
     let unknown = of_id(src, UNKNOWN_LABEL_ID);
     assert_eq!(unknown.len(), 1, "the attribute's typo diagnostic is untouched, got: {unknown:#?}");
     assert_eq!(
         unknown[0].message,
-        "unknown effect label 'io.netw' in #[\\Steins\\Effect] on f() — did you mean 'io.net'?"
+        "unknown effect label 'io.netwrok' in #[\\Steins\\Effect] on f() — did you mean \
+         'io.network'?"
     );
     assert_eq!(
         one_exceeded(src).message,
-        "file_get_contents() has effect io.fs.read, but f() is declared #[\\Steins\\Effect('io.netw')] — io.fs.read exceeds the envelope",
+        "file_get_contents() has effect io.files.read, but f() is declared #[\\Steins\\Effect('io.netwrok')] — io.files.read exceeds the envelope",
         "the docblock's `io` would have admitted this — the attribute won"
     );
 }
@@ -246,10 +250,10 @@ fn a_docblock_tag_changes_nothing_about_the_attribute_path() {
 fn a_class_level_impure_bound_checks_a_method_that_says_nothing() {
     let src = concat!(
         "<?php\n",
-        "/** @phpstan-all-methods-impure io.net */\n",
+        "/** @phpstan-all-methods-impure io.network */\n",
         "class Client {\n",
         "    public function a(): string { return file_get_contents('/x'); }\n",
-        "    /** @phpstan-impure io.fs */\n",
+        "    /** @phpstan-impure io.files */\n",
         "    public function b(): string { return file_get_contents('/x'); }\n",
         "}\n",
     );
@@ -257,8 +261,8 @@ fn a_class_level_impure_bound_checks_a_method_that_says_nothing() {
     assert_eq!(f.len(), 1, "only the method with no tag of its own is bounded by the class, got: {f:#?}");
     assert_eq!(
         f[0].message,
-        "file_get_contents() has effect io.fs.read, but Client::a() is declared @phpstan-all-methods-impure io.net — io.fs.read exceeds the envelope",
-        "and `b`'s own `io.fs` tag REPLACES the class bound (nearest-wins, not conjunction)"
+        "file_get_contents() has effect io.files.read, but Client::a() is declared @phpstan-all-methods-impure io.network — io.files.read exceeds the envelope",
+        "and `b`'s own `io.files` tag REPLACES the class bound (nearest-wins, not conjunction)"
     );
 }
 
@@ -276,7 +280,7 @@ fn all_methods_pure_skips_a_void_method_and_checks_the_rest() {
     assert_eq!(f.len(), 1, "the void method is not covered — upstream's quirk, got: {f:#?}");
     assert_eq!(
         f[0].message,
-        "file_get_contents() has effect io.fs.read, but C::read() is declared @phpstan-all-methods-pure"
+        "file_get_contents() has effect io.files.read, but C::read() is declared @phpstan-all-methods-pure"
     );
 }
 
@@ -302,7 +306,7 @@ fn a_bare_all_methods_impure_tag_constrains_nothing() {
 fn an_unknown_label_makes_the_whole_tag_inert() {
     let src = concat!(
         "<?php\n",
-        "/** @phpstan-impure io.netw */\n",
+        "/** @phpstan-impure io.netwrok */\n",
         "function f(): int { return time(); }\n",
     );
     assert!(of_id(src, UNKNOWN_LABEL_ID).is_empty(), "typo reporting is not this rule's job");
@@ -311,7 +315,7 @@ fn an_unknown_label_makes_the_whole_tag_inert() {
     let iface = concat!(
         "<?php\n",
         "interface Repo {\n",
-        "    /** @phpstan-impure io.netw */\n",
+        "    /** @phpstan-impure io.netwrok */\n",
         "    public function find(int $id): string;\n",
         "}\n",
         "function g(Repo $r): string { return $r->find(1); }\n",
@@ -345,11 +349,11 @@ fn a_one_word_description_after_impure_is_harmless() {
 
 #[test]
 fn a_typoed_label_disables_the_whole_bound_not_part_of_it() {
-    // `io.db, io.netw` is NOT a claim of `io.db`: checking the known subset would
+    // `io.db, io.netwrok` is NOT a claim of `io.db`: checking the known subset would
     // hold the author to a narrower bound than they wrote, so the tag goes ⊤.
     silent(concat!(
         "<?php\n",
-        "/** @phpstan-impure io.db, io.netw */\n",
+        "/** @phpstan-impure io.db, io.netwrok */\n",
         "function refresh(): int { return time(); }\n",
     ));
 }
@@ -372,13 +376,14 @@ fn an_inert_method_tag_does_not_fall_back_to_the_class_tag() {
 #[test]
 fn the_attribute_spelling_still_names_the_attribute_in_its_unknown_label() {
     let f = of_id(
-        "<?php\n#[\\Steins\\Effect('io.netw')]\nfunction f(): void {}\n",
+        "<?php\n#[\\Steins\\Effect('io.netwrok')]\nfunction f(): void {}\n",
         UNKNOWN_LABEL_ID,
     );
     assert_eq!(f.len(), 1);
     assert_eq!(
         f[0].message,
-        "unknown effect label 'io.netw' in #[\\Steins\\Effect] on f() — did you mean 'io.net'?"
+        "unknown effect label 'io.netwrok' in #[\\Steins\\Effect] on f() — did you mean \
+         'io.network'?"
     );
 }
 
@@ -386,7 +391,7 @@ fn the_attribute_spelling_still_names_the_attribute_in_its_unknown_label() {
 
 #[test]
 fn an_interop_envelope_on_an_abstraction_never_widens_liskov() {
-    // The proven `io.fs.read` blows through the interface's docblock purity claim
+    // The proven `io.files.read` blows through the interface's docblock purity claim
     // and stays silent: upstream's tags don't propagate interface to implementation.
     let src = concat!(
         "<?php\n",
@@ -421,6 +426,6 @@ fn the_attribute_spelling_of_the_same_abstraction_does_widen_liskov() {
     assert_eq!(f.len(), 1, "the checked stratum conjoins across the hierarchy, got: {f:#?}");
     assert_eq!(
         f[0].message,
-        "FileReader::read() has proven effect io.fs.read but Reader::read() (its abstraction) is declared #[\\Steins\\Pure] — Liskov effect widening"
+        "FileReader::read() has proven effect io.files.read but Reader::read() (its abstraction) is declared #[\\Steins\\Pure] — Liskov effect widening"
     );
 }

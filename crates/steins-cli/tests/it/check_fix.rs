@@ -298,7 +298,7 @@ fn the_locale_fix_leaves_a_second_exceeding_label_standing() {
     assert!(fixed.stdout.contains("error[effect.envelope-exceeded]"), "{}", fixed.stdout);
     let rerun = run(&["check", "--no-php", "--profile", "contracts", proj.path()]);
     assert!(rerun.stdout.contains("rand()"), "{}", rerun.stdout);
-    assert!(!rerun.stdout.contains("setting.locale"), "{}", rerun.stdout);
+    assert!(!rerun.stdout.contains("reads-global.locale"), "{}", rerun.stdout);
 }
 
 const G_SRC: &str = "<?php\n/** @phpstan-pure */\nfunction f(float $x): string {\n    return sprintf('%.3g|%G', $x, $x);\n}\n";

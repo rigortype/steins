@@ -20,10 +20,10 @@ use crate::fold::foldable;
 
 /// The precision cell's read (ADR-0101 §3.15): the float renderers read it when the value they
 /// render is a float, `precision` or `serialize_precision` by the function, one label for both.
-const PRECISION_READ: &[&str] = &["global.read.setting.precision"];
+const PRECISION_READ: &[&str] = &["reads-global.precision"];
 /// The dumpers write to the output channel beside it.
 const OUTPUT_BUFFER_PRECISION_READ: &[&str] =
-    &["io.output.buffer", "global.read.setting.precision"];
+    &["io.output.buffer", "reads-global.precision"];
 
 /// The effect labels (ADR-0018 hierarchical dot-paths) a builtin carries, or
 /// `None` when **uncatalogued** (unknown effects, ADR-0005): `Some(&[])` is
@@ -48,12 +48,12 @@ const OUTPUT_BUFFER_PRECISION_READ: &[&str] =
 ///   the **precision cell** (below), which return mode does not remove.
 /// * `sleep`/`usleep` are `io`: an observable timing side effect.
 /// * The printf family reads the **locale cell** (ADR-0101): `sprintf` and
-///   `vsprintf` are `global.read.setting.locale`, and `printf`/`vprintf` carry it
+///   `vsprintf` are `reads-global.locale`, and `printf`/`vprintf` carry it
 ///   beside `io.output.buffer`, because `%f`, `%g` and `%G` render the locale's
-///   decimal point; all four also read `global.read.setting.precision`, which a
+///   decimal point; all four also read `reads-global.precision`, which a
 ///   `%s` of a float renders through. `localeconv`, `nl_langinfo` and `strcoll`
-///   read the locale, and `setlocale` is `global.write.setting.locale` with a coarse
-///   `global.read` for the environment block it consults for `''` or `null`. Both reads of
+///   read the locale, and `setlocale` is `writes-global.locale` with a coarse
+///   `reads-global` for the environment block it consults for `''` or `null`. Both reads of
 ///   the printf family are **conditional on the call** (a `'%d'` reads neither), so the row
 ///   is the upper bound a call site narrows and not a claim about every call: a literal
 ///   format with an `f`/`g`/`G` conversion proves the locale read, a literal that shows none
@@ -71,11 +71,11 @@ const OUTPUT_BUFFER_PRECISION_READ: &[&str] =
 /// * The preg family (ADR-0101 §3.10, S5): `preg_match`, `preg_match_all`, `preg_replace`,
 ///   `preg_replace_callback`, `preg_replace_callback_array`, `preg_filter`, `preg_split` and
 ///   `preg_grep` compile their pattern through the locale's character tables, so their row is
-///   `global.read.setting.locale` as an upper bound, and the literal pattern decides it at the
+///   `reads-global.locale` as an upper bound, and the literal pattern decides it at the
 ///   call ([`pattern_reads_locale`](crate::preg::pattern_reads_locale)). `preg_quote` and the
 ///   two `preg_last_error*` readers compile nothing.
 /// * The encoding readers (ADR-0101 §3.13, S6d): the 42 `mb_*`, `iconv_*` and HTML functions that
-///   take an `$encoding` carry `global.read.setting.encoding` as an upper bound, which the call
+///   take an `$encoding` carry `reads-global.encoding` as an upper bound, which the call
 ///   site proves for an omitted or `null` encoding, drops for a literal name, and leaves to the
 ///   `value-dependent-read` gap otherwise ([`setting_read_gate`](crate::setting_read_gate)).
 ///   `mb_internal_encoding`, `mb_regex_encoding`, `mb_http_output`, `mb_detect_order`,
@@ -85,8 +85,8 @@ const OUTPUT_BUFFER_PRECISION_READ: &[&str] =
 ///   state the cell holds.
 /// * The time family (ADR-0101 §3.14, S6b-1): `date`, `idate`, `mktime`, `strtotime`, `getdate`,
 ///   `localtime` and `strftime` read the **timezone cell** on every call, and the clock only
-///   where the timestamp is left out, so their row is `global.read.setting.timezone` beside
-///   `nondet.time` as an upper bound and a literal timestamp drops the clock
+///   where the timestamp is left out, so their row is `reads-global.timezone` beside
+///   `nondeterministic.time` as an upper bound and a literal timestamp drops the clock
 ///   ([`clock_gate`](crate::clock_gate)). `gmdate`, `gmmktime` and `gmstrftime` read UTC and carry
 ///   the clock alone. `date_default_timezone_get` reads the cell and `date_default_timezone_set`
 ///   writes it; `checkdate` reads nothing. `date_create*` and the `DateTime` constructors
@@ -94,7 +94,7 @@ const OUTPUT_BUFFER_PRECISION_READ: &[&str] =
 ///   ([`date_gate`](crate::date_gate)).
 /// * The float renderers (ADR-0101 §3.15, S6a): `strval`, `settype`, `implode`, `join`, `print_r`,
 ///   `var_export`, `json_encode`, `serialize`, `var_dump` and `debug_zval_dump` read
-///   `global.read.setting.precision` when the value they render is a float (`precision` for the
+///   `reads-global.precision` when the value they render is a float (`precision` for the
 ///   first four and `print_r`, `serialize_precision` for the rest; the one cell stands for both).
 ///   The read is **value-conditional**, so the row is the upper bound and the call site decides
 ///   it ([`precision_gate`](crate::precision_gate)). `number_format` and `round` read neither
@@ -110,63 +110,63 @@ const OUTPUT_BUFFER_PRECISION_READ: &[&str] =
 #[must_use]
 pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
     const EMPTY: &[&str] = &[];
-    const NONDET_RANDOM: &[&str] = &["nondet.random"];
-    const NONDET_TIME: &[&str] = &["nondet.time"];
+    const NONDET_RANDOM: &[&str] = &["nondeterministic.random"];
+    const NONDET_TIME: &[&str] = &["nondeterministic.time"];
     const IO_OUTPUT_BUFFER: &[&str] = &["io.output.buffer"];
     const IO: &[&str] = &["io"];
-    const GLOBAL_WRITE: &[&str] = &["global.write"];
-    const GLOBAL_READ: &[&str] = &["global.read"];
+    const GLOBAL_WRITE: &[&str] = &["writes-global"];
+    const GLOBAL_READ: &[&str] = &["reads-global"];
     // Ambient settings (ADR-0101): the locale cell, read implicitly by the
     // printf family's `f`/`g`/`G` conversions and by the locale readers, and
     // rewritten by `setlocale`.
-    const LOCALE_READ: &[&str] = &["global.read.setting.locale"];
+    const LOCALE_READ: &[&str] = &["reads-global.locale"];
     // `strftime` and `gmstrftime` name the days and months by the locale (`LC_TIME`) and, with
     // no timestamp, read the clock: the locale read beside the time family's argument-blind
-    // `nondet.time` (ADR-0101 §3.9, §3.14).
-    const LOCALE_READ_CLOCK: &[&str] = &["global.read.setting.locale", "nondet.time"];
+    // `nondeterministic.time` (ADR-0101 §3.9, §3.14).
+    const LOCALE_READ_CLOCK: &[&str] = &["reads-global.locale", "nondeterministic.time"];
     const LOCALE_TIMEZONE_READ_CLOCK: &[&str] =
-        &["global.read.setting.locale", "global.read.setting.timezone", "nondet.time"];
+        &["reads-global.locale", "reads-global.timezone", "nondeterministic.time"];
     // The timezone cell (ADR-0101 §3.14): the default zone `date_default_timezone_set` and the
     // `date.timezone` ini leave, read by every function that formats or builds a local time.
-    const TIMEZONE_READ: &[&str] = &["global.read.setting.timezone"];
-    const TIMEZONE_WRITE: &[&str] = &["global.write.setting.timezone"];
-    const TIMEZONE_READ_CLOCK: &[&str] = &["global.read.setting.timezone", "nondet.time"];
+    const TIMEZONE_READ: &[&str] = &["reads-global.timezone"];
+    const TIMEZONE_WRITE: &[&str] = &["writes-global.timezone"];
+    const TIMEZONE_READ_CLOCK: &[&str] = &["reads-global.timezone", "nondeterministic.time"];
     // The printf family also reads the `precision` ini when a `%s` renders a float
     // (`ini_set('precision', '3')` turns `1234.5678` into `1.23E+3`), the first
     // row to colour that cell (ADR-0101 D4, S3). Both reads are conditional on the
     // call, so the row is only the upper bound: the call site proves, drops or
     // gaps each of them (`format_reach`'s reading, `Frame::float_class`).
-    const PRINTF_READS: &[&str] = &["global.read.setting.locale", "global.read.setting.precision"];
+    const PRINTF_READS: &[&str] = &["reads-global.locale", "reads-global.precision"];
     // `setlocale` also reads the environment block when its locale is `''` or
     // `null` (`putenv("LC_ALL=fr_FR.ISO8859-1"); setlocale(LC_ALL, "")` answers
     // `fr_FR`), so the row carries the env cell's read (ADR-0101 S6c) beside the write.
-    const LOCALE_WRITE_ENV: &[&str] = &["global.write.setting.locale", "global.read.setting.env"];
+    const LOCALE_WRITE_ENV: &[&str] = &["writes-global.locale", "reads-global.env"];
     // The environment block (ADR-0101 S6c): `getenv` reads it at every arity and `putenv` writes
     // it. `$_ENV` is a startup copy that no call here reaches, so no row names it.
-    const ENV_READ: &[&str] = &["global.read.setting.env"];
-    const ENV_WRITE: &[&str] = &["global.write.setting.env"];
+    const ENV_READ: &[&str] = &["reads-global.env"];
+    const ENV_WRITE: &[&str] = &["writes-global.env"];
     // The encoding cell (ADR-0101 S6d): the default charset the `mb_*`, `iconv_*` and HTML
     // functions fall back to, and the mb-regex state. A reader that takes an `$encoding` carries
     // the read as an upper bound and the call site decides it (`setting_read_gate`); an accessor
     // carries the read and the write, and the call site drops the one its arity rules out.
-    const ENCODING_READ: &[&str] = &["global.read.setting.encoding"];
+    const ENCODING_READ: &[&str] = &["reads-global.encoding"];
     const ENCODING_READ_WRITE: &[&str] =
-        &["global.read.setting.encoding", "global.write.setting.encoding"];
-    const ENCODING_WRITE: &[&str] = &["global.write.setting.encoding"];
+        &["reads-global.encoding", "writes-global.encoding"];
+    const ENCODING_WRITE: &[&str] = &["writes-global.encoding"];
     // `printf`/`vprintf` write their rendering to the output channel AND read
     // the locale while rendering.
     const OUTPUT_BUFFER_PRINTF_READS: &[&str] = &[
         "io.output.buffer",
-        "global.read.setting.locale",
-        "global.read.setting.precision",
+        "reads-global.locale",
+        "reads-global.precision",
     ];
-    const IO_SIGNAL: &[&str] = &["io.signal"];
+    const IO_SIGNAL: &[&str] = &["io.process.signal"];
     const IO_OUTPUT_HEADER: &[&str] = &["io.output.header"];
-    const IO_IPC: &[&str] = &["io.ipc"];
+    const IO_IPC: &[&str] = &["io.process.ipc"];
     // `session_start` is composite (effects_gaps.md): file handler
-    // (`io.fs.write`), `Set-Cookie` header (`io.output.header`), `$_SESSION`/ini
-    // mutation (`global.write`).
-    const SESSION: &[&str] = &["io.fs.write", "io.output.header", "global.write"];
+    // (`io.files.write`), `Set-Cookie` header (`io.output.header`), `$_SESSION`/ini
+    // mutation (`writes-global`).
+    const SESSION: &[&str] = &["io.files.write", "io.output.header", "writes-global"];
     // Runs a child process and relays its output; unsettled OB-capturability
     // keeps parent `io.output` rather than `.buffer` (ADR-0083).
     const PROCESS_TO_OUTPUT: &[&str] = &["io.process", "io.output"];
@@ -177,7 +177,7 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
     // the two tables can be read side by side without one shadowing the other.
     const IO_DB_LABELS: &[&str] = &["io.db"];
     // `curl_exec`: response body to output unless `CURLOPT_RETURNTRANSFER`.
-    const NET_TO_OUTPUT: &[&str] = &["io.net", "io.output"];
+    const NET_TO_OUTPUT: &[&str] = &["io.network", "io.output"];
 
     let colored: Option<&'static [&'static str]> = match name.to_ascii_lowercase().as_str() {
         "rand" | "mt_rand" | "random_int" | "random_bytes" | "uniqid" | "shuffle" => {
@@ -187,9 +187,9 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
         // clock on every call. The functions that format or build a local time read the
         // **timezone cell** on every call (`get_timezone_info()`), and the clock only where the
         // call leaves a timestamp out, so their row is the upper bound over both and the call site
-        // drops `nondet.time` where a literal timestamp is supplied (`clock_gate`).
+        // drops `nondeterministic.time` where a literal timestamp is supplied (`clock_gate`).
         // The `gm*` spellings read UTC, not the cell: `gmdate` and `gmmktime` carry the clock.
-        // `mktime` keeps `nondet.time` at every arity (the seed's DST flag, `ClockGate`).
+        // `mktime` keeps `nondeterministic.time` at every arity (the seed's DST flag, `ClockGate`).
         "time" | "microtime" | "hrtime" | "gmdate" | "gmmktime" => Some(NONDET_TIME),
         "date" | "mktime" | "strtotime" | "idate" | "getdate" | "localtime" => {
             Some(TIMEZONE_READ_CLOCK)
@@ -205,7 +205,7 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
         // The **wrapper-capable** family (issue #318): every filesystem row.
         // Each reaches whatever the stream layer resolves its target to, so the
         // argument-blind row can only be the `io` parent (a stricter row would
-        // hide a network read under `io.fs.read`). [`narrowed_stream_labels`]
+        // hide a network read under `io.files.read`). [`narrowed_stream_labels`]
         // gives back the precise label once a call site proves its target.
         "file_get_contents" | "file_put_contents" | "fopen" | "copy" | "rename" | "readfile"
         | "fpassthru" | "fread" | "fgets" | "fwrite" | "fputs" | "unlink" | "mkdir" | "rmdir"
@@ -265,9 +265,9 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
         | "preg_replace_callback_array" | "preg_filter" | "preg_split" | "preg_grep" => {
             Some(LOCALE_READ)
         }
-        // The clock too, as the time family's `nondet.time` (dropped by a supplied timestamp); the
-        // locale half is decided by the format (`strftime_reads`). `strftime` also reads the
-        // timezone cell (`php_strftime` takes `get_timezone_info()` unless `gmt`), and
+        // The clock too, as the time family's `nondeterministic.time` (dropped by a supplied
+        // timestamp); the locale half is decided by the format (`strftime_reads`). `strftime` also
+        // reads the timezone cell (`php_strftime` takes `get_timezone_info()` unless `gmt`), and
         // `gmstrftime` formats UTC and does not.
         "strftime" => Some(LOCALE_TIMEZONE_READ_CLOCK),
         "gmstrftime" => Some(LOCALE_READ_CLOCK),
@@ -305,11 +305,11 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
         // the cell, narrows to the locale read alone (ADR-0101 D6, S4).
         "setlocale" => Some(LOCALE_WRITE_ENV),
         // Process-global state, no channel: seeding pair replaces RNG state;
-        // `clearstatcache` empties the stat cache. Drawing stays `nondet.random`.
+        // `clearstatcache` empties the stat cache. Drawing stays `nondeterministic.random`.
         "srand" | "mt_srand" | "clearstatcache" => Some(GLOBAL_WRITE),
         // Handler and wrapper REGISTRATION (effects_gaps.md §5): each writes a
         // slot of the engine's own dispatch table, which every later call in the
-        // process reads. `global.write` is the honest coarse colour — a finer
+        // process reads. `writes-global` is the honest coarse colour — a finer
         // node would claim a channel these do not touch by themselves.
         //
         // The write is the effect, not the eventual call: `register_shutdown_function`
@@ -402,7 +402,7 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
 /// `bcscale` and `error_reporting` read it on every call and write it when given a value. The
 /// `include_path` pair reads and writes its entry on every call (`set_include_path` returns the
 /// old value), `set_time_limit` writes `max_execution_time`, and `ini_get_all` reads the parent
-/// `global.read.setting`: its default lists every entry, `precision` and `date.timezone` among
+/// `reads-global`: its default lists every entry, `precision` and `date.timezone` among
 /// them, so no one cell names its read.
 /// The scale-free bcmath rounders (PHP 8.4+, ADR-0101 §3.20): `bcceil`, `bcfloor` and `bcround`
 /// take no scale and read no cell, witnessed under `bcscale` 0 and 7 and under two default zones
@@ -417,10 +417,10 @@ fn scale_free_row(name: &str) -> Option<&'static [&'static str]> {
 }
 
 fn ini_row(name: &str) -> Option<&'static [&'static str]> {
-    const INI_READ: &[&str] = &["global.read.setting.ini"];
-    const INI_WRITE: &[&str] = &["global.write.setting.ini"];
-    const INI_READ_WRITE: &[&str] = &["global.read.setting.ini", "global.write.setting.ini"];
-    const SETTING_READ: &[&str] = &["global.read.setting"];
+    const INI_READ: &[&str] = &["reads-global.ini"];
+    const INI_WRITE: &[&str] = &["writes-global.ini"];
+    const INI_READ_WRITE: &[&str] = &["reads-global.ini", "writes-global.ini"];
+    const SETTING_READ: &[&str] = &["reads-global"];
     match name.to_ascii_lowercase().as_str() {
         "bcadd" | "bccomp" | "bcdiv" | "bcdivmod" | "bcmod" | "bcmul" | "bcpow" | "bcpowmod"
         | "bcsqrt" | "bcsub" => Some(INI_READ),
@@ -483,7 +483,7 @@ fn precision_row(name: &str) -> Option<&'static [&'static str]> {
 /// A diagnostic raised on bad input does **not** disqualify a name: an
 /// `E_WARNING` or `E_DEPRECATED` runs an installed error handler, and that
 /// handler's effects belong to its registration (`set_error_handler` is
-/// `global.write`), as they do for every diagnostic the language's own
+/// `writes-global`), as they do for every diagnostic the language's own
 /// operators raise. The fold allowlist's rows hold the same rule
 /// (`preg_match` warns on a bad pattern, `strlen(null)` is deprecated).
 /// `array_flip` (a value neither `int` nor `string`), `array_key_exists` and
@@ -526,7 +526,7 @@ fn precision_row(name: &str) -> Option<&'static [&'static str]> {
 /// * The string family (`strcmp`, `ord`, `dirname`, …), for the `__toString`
 ///   its `string` parameters run under coercive typing.
 /// * `spl_object_id` and `spl_object_hash` answer object identity, which
-///   ADR-0008 counts as `nondet`.
+///   ADR-0008 counts as `nondeterministic`.
 ///
 /// Every name is matched case-insensitively, and an alias is listed with its
 /// target, since [`effect_labels`] matches a spelling.
@@ -685,14 +685,14 @@ pub fn narrowed_output_labels(name: &str, return_mode: bool) -> Option<&'static 
     match name.to_ascii_lowercase().as_str() {
         // The rendering still reads the precision cell (ADR-0101 §3.15), which the call site
         // decides by the value it shows.
-        "print_r" | "var_export" => Some(&["global.read.setting.precision"]),
+        "print_r" | "var_export" => Some(&["reads-global.precision"]),
         _ => None,
     }
 }
 
 /// The **narrowed** labels of a `setlocale` call that proves what it does to the cell, or
 /// `None`: the caller keeps [`effect_labels`]' row, which is the locale write beside a coarse
-/// `global.read` (ADR-0101).
+/// `reads-global` (ADR-0101).
 ///
 /// `setlocale($category, $locales)` takes the locale's name from the environment block only
 /// when it is `''` or `null` (`putenv("LC_ALL=fr_FR.…"); setlocale(LC_ALL, "")` answers
@@ -719,13 +719,13 @@ pub fn narrowed_setlocale_labels(
         return None;
     }
     if locale == "0" {
-        return Some(&["global.read.setting.locale"]);
+        return Some(&["reads-global.locale"]);
     }
     // C reads the name up to its first NUL, so `"\0C"` is `''` (the environment) and `"0\0x"`
     // is a locale named `0`.
     match locale.split('\0').next().unwrap_or_default() {
         "" | "0" => None,
-        _ => Some(&["global.write.setting.locale"]),
+        _ => Some(&["writes-global.locale"]),
     }
 }
 
@@ -747,23 +747,23 @@ pub enum StreamTarget<'a> {
 /// site that proves its target (issue #318), or `None` — the caller then keeps
 /// [`effect_labels`]' sound `io` default. Costs no precision on ordinary code:
 /// a constant target reaches exactly one channel
-/// (`file_get_contents('/etc/hosts')` is `io.fs.read`, `file_get_contents('https://…')`
-/// is `io.net.http`).
+/// (`file_get_contents('/etc/hosts')` is `io.files.read`, `file_get_contents('https://…')`
+/// is `io.network.http`).
 ///
 /// `first`/`second` are the call's first two positional arguments in
 /// proven-constant form; the second's meaning is the row's business (`fopen`'s
 /// mode string, `copy`/`rename`'s destination). Each target reads through
 /// **its own role's** direction: `copy('/a', '/b')` earns
-/// `["io.fs.read", "io.fs.write"]`; `rename` writes on both sides.
+/// `["io.files.read", "io.files.write"]`; `rename` writes on both sides.
 ///
 /// # The scheme table
 ///
 /// | target | narrowed to |
 /// | --- | --- |
-/// | no scheme (a plain path), `file://`, `zlib://`, `phar://`, `glob://`, `compress.*://`, `php://temp` | that target's own `io.fs.*` direction (`fopen` composes it from a literal mode) |
-/// | `http://`, `https://` | `io.net.http` |
-/// | `ftp://`, `ftps://`, `ssh2.*://`, `tcp://`, `udp://`, `ssl://`, `tls://` | `io.net` |
-/// | `unix://`, `udg://` | `io.ipc` |
+/// | no scheme (a plain path), `file://`, `zlib://`, `phar://`, `glob://`, `compress.*://`, `php://temp` | that target's own `io.files.*` direction (`fopen` composes it from a literal mode) |
+/// | `http://`, `https://` | `io.network.http` |
+/// | `ftp://`, `ftps://`, `ssh2.*://`, `tcp://`, `udp://`, `ssl://`, `tls://` | `io.network` |
+/// | `unix://`, `udg://` | `io.process.ipc` |
 /// | `expect://` | `io.process` |
 /// | `php://output` | `io.output.buffer` |
 /// | `php://stdout` / `php://stderr` | `io.output.stdout` / `io.output.stderr` |
@@ -820,7 +820,7 @@ pub fn narrowed_stream_labels(
 struct StreamRow {
     /// The form argument 0 must have for this row to narrow at all.
     form: TargetForm,
-    /// The `io.fs.*` label argument 0 earns when its target has no scheme (or a
+    /// The `io.files.*` label argument 0 earns when its target has no scheme (or a
     /// filesystem-family one).
     direction: FsDirection,
     /// What argument 1 is.
@@ -850,7 +850,7 @@ enum FsDirection {
     Read,
     Write,
     /// `fopen`: composed from the mode string when that is a literal too, and
-    /// the parent `io.fs` when it is not.
+    /// the parent `io.files` when it is not.
     FromMode,
 }
 
@@ -949,17 +949,17 @@ fn path_labels(
     };
     let scheme = scheme.to_ascii_lowercase();
     match scheme.as_str() {
-        "http" | "https" => Some(vec!["io.net.http"]),
-        "ftp" | "ftps" | "tcp" | "udp" | "ssl" | "tls" => Some(vec!["io.net"]),
+        "http" | "https" => Some(vec!["io.network.http"]),
+        "ftp" | "ftps" | "tcp" | "udp" | "ssl" | "tls" => Some(vec!["io.network"]),
         // Filesystem (`unix://`) / abstract (`udg://`) domain sockets are
-        // cross-process state: `io.ipc`, NOT `io.net`.
-        "unix" | "udg" => Some(vec!["io.ipc"]),
+        // cross-process state: `io.process.ipc`, NOT `io.network`.
+        "unix" | "udg" => Some(vec!["io.process.ipc"]),
         "expect" => Some(vec!["io.process"]),
         // A `data:` URI is its own content — nothing read from anywhere.
         "data" => Some(vec!["mutate.local"]),
         "file" | "zlib" | "phar" | "glob" => Some(fs_labels(direction, mode)),
         "php" => php_labels(target, row, direction, mode, allow_filter),
-        _ if scheme.starts_with("ssh2.") => Some(vec!["io.net"]),
+        _ if scheme.starts_with("ssh2.") => Some(vec!["io.network"]),
         _ if scheme.starts_with("compress.") => Some(fs_labels(direction, mode)),
         // Unknown scheme, registered userland ones included (D-W1): no narrowing.
         _ => None,
@@ -1012,29 +1012,29 @@ fn php_labels(
 /// is an ordinary file.
 fn fs_labels(direction: FsDirection, mode: Option<StreamTarget<'_>>) -> Vec<&'static str> {
     match direction {
-        FsDirection::Read => vec!["io.fs.read"],
-        FsDirection::Write => vec!["io.fs.write"],
+        FsDirection::Read => vec!["io.files.read"],
+        FsDirection::Write => vec!["io.files.write"],
         FsDirection::FromMode => match mode {
             Some(StreamTarget::Literal(m)) => mode_labels(m),
             // An unprovable mode leaves the direction unknown — the parent
-            // `io.fs`, which is exactly what the row said before issue #318.
-            _ => vec!["io.fs"],
+            // `io.files`, which is exactly what the row said before issue #318.
+            _ => vec!["io.files"],
         },
     }
 }
 
 /// `fopen`'s mode string, read for its direction: `r` reads, `w`/`a`/`x`/`c`
-/// write, and a `+` anywhere opens both, which is the parent `io.fs`. The
+/// write, and a `+` anywhere opens both, which is the parent `io.files`. The
 /// `b`/`t`/`e` suffixes decide line endings and `close-on-exec`, not direction.
-/// Modes are lowercase in PHP; anything else is not a mode and stays `io.fs`.
+/// Modes are lowercase in PHP; anything else is not a mode and stays `io.files`.
 fn mode_labels(mode: &str) -> Vec<&'static str> {
     if mode.contains('+') {
-        return vec!["io.fs"];
+        return vec!["io.files"];
     }
     match mode.as_bytes().first() {
-        Some(b'r') => vec!["io.fs.read"],
-        Some(b'w' | b'a' | b'x' | b'c') => vec!["io.fs.write"],
-        _ => vec!["io.fs"],
+        Some(b'r') => vec!["io.files.read"],
+        Some(b'w' | b'a' | b'x' | b'c') => vec!["io.files.write"],
+        _ => vec!["io.files"],
     }
 }
 
@@ -1088,8 +1088,8 @@ fn scheme_of(target: &str) -> Option<&str> {
 /// `parent::__construct(...)` run. `new PDO(...)` connects (`io.db`), and
 /// `new DateTime(...)` reads the default zone unless a `DateTimeZone` is passed
 /// or its string names a zone and every field, and the clock unless the string
-/// fills every field, so its row is `{global.read.setting.timezone,
-/// nondet.time}` as the upper bound the call site narrows (ADR-0101 §3.17,
+/// fills every field, so its row is `{reads-global.timezone,
+/// nondeterministic.time}` as the upper bound the call site narrows (ADR-0101 §3.17,
 /// [`date_method_gate`](crate::date_method_gate)). Every engine `Throwable`'s
 /// constructor only stores its arguments, and so does each constructor of the
 /// catalogued-pure containers here; `stdClass` has none. Any other engine
@@ -1111,7 +1111,7 @@ fn scheme_of(target: &str) -> Option<&str> {
 pub fn method_effect_labels(class: &str, method: &str) -> Option<&'static [&'static str]> {
     const EMPTY: &[&str] = &[];
     const IO_DB: &[&str] = &["io.db"];
-    const TIMEZONE_READ_CLOCK: &[&str] = &["global.read.setting.timezone", "nondet.time"];
+    const TIMEZONE_READ_CLOCK: &[&str] = &["reads-global.timezone", "nondeterministic.time"];
     const MUTATE: &[&str] = &["mutate"];
 
     match (class.to_ascii_lowercase().as_str(), method.to_ascii_lowercase().as_str()) {
@@ -1497,9 +1497,9 @@ impl CallbackCarriers {
 /// $s)` writes nothing, `preg_match($p, $s, $m)` writes `$m`. A position
 /// contributes only if the call supplies it (arity leg); what it contributes
 /// depends on argument `p`'s *lvalue root* (target leg: a calling-frame
-/// binding earns `mutate.local`, a superglobal earns `global.write`, anything
+/// binding earns `mutate.local`, a superglobal earns `writes-global`, anything
 /// else earns the conservative parent `mutate`). A builtin may carry both an
-/// unconditional color and an out-param row (`shuffle` is `nondet.random`
+/// unconditional color and an out-param row (`shuffle` is `nondeterministic.random`
 /// *and* writes argument 0).
 ///
 /// Rows are transcribed from the php-src stubs at `PINNED_PHP`, restricted to
@@ -2057,12 +2057,12 @@ mod tests {
 
     /// `printf` and `vprintf`: the output label beside the two setting reads of the family.
     const PRINTF_OUTPUT: [&str; 3] =
-        ["io.output.buffer", "global.read.setting.locale", "global.read.setting.precision"];
+        ["io.output.buffer", "reads-global.locale", "reads-global.precision"];
 
     #[test]
     fn colored_builtins_carry_their_label() {
-        assert_eq!(effect_labels("rand"), Some(&["nondet.random"][..]));
-        assert_eq!(effect_labels("time"), Some(&["nondet.time"][..]));
+        assert_eq!(effect_labels("rand"), Some(&["nondeterministic.random"][..]));
+        assert_eq!(effect_labels("time"), Some(&["nondeterministic.time"][..]));
         assert_eq!(effect_labels("file_get_contents"), Some(&["io"][..]));
         assert_eq!(effect_labels("file_put_contents"), Some(&["io"][..]));
         assert_eq!(effect_labels("fopen"), Some(&["io"][..]));
@@ -2072,22 +2072,22 @@ mod tests {
         assert_eq!(effect_labels("mkdir"), Some(&["io"][..]));
         assert_eq!(
             super::narrowed_stream_labels("unlink", Some(Literal("/tmp/x")), None),
-            Some(vec!["io.fs.write"])
+            Some(vec!["io.files.write"])
         );
         assert_eq!(
             super::narrowed_stream_labels("file_exists", Some(Literal("/tmp/x")), None),
-            Some(vec!["io.fs.read"])
+            Some(vec!["io.files.read"])
         );
         assert_eq!(effect_labels("printf"), Some(&PRINTF_OUTPUT[..]));
         assert_eq!(effect_labels("error_log"), Some(&["io"][..]));
         assert_eq!(
             effect_labels("setlocale"),
-            Some(&["global.write.setting.locale", "global.read.setting.env"][..])
+            Some(&["writes-global.locale", "reads-global.env"][..])
         );
-        assert_eq!(effect_labels("getenv"), Some(&["global.read.setting.env"][..]));
-        assert_eq!(effect_labels("srand"), Some(&["global.write"][..]));
-        assert_eq!(effect_labels("mt_srand"), Some(&["global.write"][..]));
-        assert_eq!(effect_labels("clearstatcache"), Some(&["global.write"][..]));
+        assert_eq!(effect_labels("getenv"), Some(&["reads-global.env"][..]));
+        assert_eq!(effect_labels("srand"), Some(&["writes-global"][..]));
+        assert_eq!(effect_labels("mt_srand"), Some(&["writes-global"][..]));
+        assert_eq!(effect_labels("clearstatcache"), Some(&["writes-global"][..]));
     }
 
     /// ADR-0101 §2.4: the locale cell's rows. The printf family reads it (and, with
@@ -2097,9 +2097,9 @@ mod tests {
     /// `null`), and the three readers report it.
     #[test]
     fn the_locale_cell_rows() {
-        const READ: Option<&[&str]> = Some(&["global.read.setting.locale"]);
+        const READ: Option<&[&str]> = Some(&["reads-global.locale"]);
         const PRINTF: Option<&[&str]> =
-            Some(&["global.read.setting.locale", "global.read.setting.precision"]);
+            Some(&["reads-global.locale", "reads-global.precision"]);
         let output = Some(&PRINTF_OUTPUT[..]);
         for name in ["localeconv", "nl_langinfo", "strcoll"] {
             assert_eq!(effect_labels(name), READ, "{name}");
@@ -2114,7 +2114,7 @@ mod tests {
         assert_eq!(effect_labels("vprintf"), effect_labels("printf"));
         assert_eq!(
             effect_labels("setlocale"),
-            Some(&["global.write.setting.locale", "global.read.setting.env"][..]),
+            Some(&["writes-global.locale", "reads-global.env"][..]),
             "the write, and the environment read of `''` and `null`"
         );
         // Every label the rows use is a registry entry.
@@ -2135,7 +2135,7 @@ mod tests {
     /// `ctype_xdigit` carry nothing, and `number_format` is certified with no row.
     #[test]
     fn the_locale_readers_beyond_printf() {
-        const READ: Option<&[&str]> = Some(&["global.read.setting.locale"]);
+        const READ: Option<&[&str]> = Some(&["reads-global.locale"]);
         for name in [
             "ctype_alnum", "ctype_alpha", "ctype_cntrl", "ctype_graph", "ctype_lower",
             "ctype_print", "ctype_punct", "ctype_space", "ctype_upper", "basename", "BaseName",
@@ -2146,11 +2146,11 @@ mod tests {
         }
         assert_eq!(
             effect_labels("gmstrftime"),
-            Some(&["global.read.setting.locale", "nondet.time"][..])
+            Some(&["reads-global.locale", "nondeterministic.time"][..])
         );
         assert_eq!(
             effect_labels("strftime"),
-            Some(&["global.read.setting.locale", "global.read.setting.timezone", "nondet.time"][..])
+            Some(&["reads-global.locale", "reads-global.timezone", "nondeterministic.time"][..])
         );
         for name in ["ctype_digit", "ctype_xdigit", "natsort", "usort", "array_multisort"] {
             assert_eq!(effect_labels(name), None, "{name} has no row");
@@ -2168,13 +2168,13 @@ mod tests {
     /// which reads the cell and writes nothing.
     #[test]
     fn a_literal_locale_narrows_setlocale_to_the_write() {
-        let write = Some(&["global.write.setting.locale"][..]);
+        let write = Some(&["writes-global.locale"][..]);
         for locale in ["C", "de_DE.UTF-8", "LC_ALL=C", "0.", " "] {
             assert_eq!(super::narrowed_setlocale_labels("setlocale", locale, 2), write, "{locale:?}");
             assert_eq!(super::narrowed_setlocale_labels("SetLocale", locale, 2), write);
         }
         assert_eq!(super::narrowed_setlocale_labels("setlocale", "", 2), None, "the environment");
-        let read = Some(&["global.read.setting.locale"][..]);
+        let read = Some(&["reads-global.locale"][..]);
         assert_eq!(super::narrowed_setlocale_labels("setlocale", "0", 2), read, "the query form");
         assert_eq!(super::narrowed_setlocale_labels("SETLOCALE", "0", 2), read);
         assert_eq!(super::narrowed_setlocale_labels("setlocale", "0", 3), None, "a fallback locale");
@@ -2192,20 +2192,20 @@ mod tests {
 
     /// Sibling rows the locale slice must not move: the output flushers keep the plain output
     /// label, the dumpers carry it beside the precision read (ADR-0101 §3.15), the other global
-    /// writers stay `global.write`, and the reads of other cells stay `global.read`.
+    /// writers stay `writes-global`, and the reads of other cells stay `reads-global`.
     #[test]
     fn the_locale_cell_leaves_its_neighbours_alone() {
         for name in ["flush", "ob_flush"] {
             assert_eq!(effect_labels(name), Some(&["io.output.buffer"][..]), "{name}");
         }
         for name in ["print_r", "var_dump", "var_export", "debug_zval_dump"] {
-            let both = &["io.output.buffer", "global.read.setting.precision"][..];
+            let both = &["io.output.buffer", "reads-global.precision"][..];
             assert_eq!(effect_labels(name), Some(both), "{name}");
         }
         for name in ["ini_set", "ini_alter", "ini_restore"] {
-            assert_eq!(effect_labels(name), Some(&["global.write"][..]), "{name}");
+            assert_eq!(effect_labels(name), Some(&["writes-global"][..]), "{name}");
         }
-        assert_eq!(effect_labels("ini_get"), Some(&["global.read"][..]));
+        assert_eq!(effect_labels("ini_get"), Some(&["reads-global"][..]));
     }
 
     /// ADR-0101 §3.14, S6b-1: the time family. The functions that format or build a local time
@@ -2215,23 +2215,23 @@ mod tests {
     /// bound their call narrows (S6b-2, §3.17).
     #[test]
     fn the_time_family_reads_the_timezone_cell_and_the_clock() {
-        const ZONE: &str = "global.read.setting.timezone";
+        const ZONE: &str = "reads-global.timezone";
         for name in ["date", "DATE", "mktime", "strtotime", "idate", "getdate", "localtime"] {
-            assert_eq!(effect_labels(name), Some(&[ZONE, "nondet.time"][..]), "{name}");
+            assert_eq!(effect_labels(name), Some(&[ZONE, "nondeterministic.time"][..]), "{name}");
         }
         for name in ["time", "microtime", "hrtime", "gmdate", "gmmktime"] {
-            assert_eq!(effect_labels(name), Some(&["nondet.time"][..]), "{name}");
+            assert_eq!(effect_labels(name), Some(&["nondeterministic.time"][..]), "{name}");
         }
         assert_eq!(effect_labels("date_default_timezone_get"), Some(&[ZONE][..]));
         assert_eq!(
             effect_labels("date_default_timezone_set"),
-            Some(&["global.write.setting.timezone"][..])
+            Some(&["writes-global.timezone"][..])
         );
         assert_eq!(effect_labels("checkdate"), None);
         for name in ["date_create", "date_create_immutable", "date_create_from_format"] {
-            assert_eq!(effect_labels(name), Some(&[ZONE, "nondet.time"][..]), "{name}");
+            assert_eq!(effect_labels(name), Some(&[ZONE, "nondeterministic.time"][..]), "{name}");
         }
-        let row = Some(&[ZONE, "nondet.time"][..]);
+        let row = Some(&[ZONE, "nondeterministic.time"][..]);
         assert_eq!(method_effect_labels("DateTime", "__construct"), row);
     }
 
@@ -2242,15 +2242,15 @@ mod tests {
     /// `docs/internal-spec/catalog.md`).
     #[test]
     fn the_env_cell_has_a_read_row_and_a_write_row() {
-        assert_eq!(effect_labels("getenv"), Some(&["global.read.setting.env"][..]));
-        assert_eq!(effect_labels("putenv"), Some(&["global.write.setting.env"][..]));
+        assert_eq!(effect_labels("getenv"), Some(&["reads-global.env"][..]));
+        assert_eq!(effect_labels("putenv"), Some(&["writes-global.env"][..]));
         assert_eq!(
             effect_labels("setlocale"),
-            Some(&["global.write.setting.locale", "global.read.setting.env"][..])
+            Some(&["writes-global.locale", "reads-global.env"][..])
         );
         for name in ["apache_getenv", "apache_setenv", "ini_get"] {
             let labels = effect_labels(name).unwrap_or(&[]);
-            assert!(!labels.iter().any(|l| l.contains(".setting.env")), "{name}: {labels:?}");
+            assert!(!labels.iter().any(|l| l.contains("global.env")), "{name}: {labels:?}");
         }
     }
 
@@ -2261,8 +2261,8 @@ mod tests {
     /// (ADR-0101 §3.20).
     #[test]
     fn the_residue_cell_has_its_rows() {
-        let read = "global.read.setting.ini";
-        let write = "global.write.setting.ini";
+        let read = "reads-global.ini";
+        let write = "writes-global.ini";
         for name in ["bcadd", "bcsub", "bcpowmod", "bcsqrt", "bcdivmod", "get_include_path"] {
             assert_eq!(effect_labels(name), Some(&[read][..]), "{name}");
         }
@@ -2270,7 +2270,7 @@ mod tests {
             assert_eq!(effect_labels(name), Some(&[read, write][..]), "{name}");
         }
         assert_eq!(effect_labels("set_time_limit"), Some(&[write][..]));
-        assert_eq!(effect_labels("ini_get_all"), Some(&["global.read.setting"][..]));
+        assert_eq!(effect_labels("ini_get_all"), Some(&["reads-global"][..]));
         for name in ["bcceil", "bcfloor", "bcround"] {
             assert_eq!(effect_labels(name), Some(&[][..]), "{name} takes no scale: empty row");
         }
@@ -2425,7 +2425,7 @@ mod tests {
     ///
     /// Paired with the read side of the same table, so the test says what the
     /// colour means rather than repeating the list: registering is
-    /// `global.write`, and the eventual invocation is somebody else's effect —
+    /// `writes-global`, and the eventual invocation is somebody else's effect —
     /// `invocation_shape` is what carries it (ADR-0033).
     #[test]
     fn registering_a_handler_writes_global_state() {
@@ -2441,22 +2441,22 @@ mod tests {
             "register_tick_function",
             "unregister_tick_function",
         ] {
-            assert_eq!(effect_labels(name), Some(&["global.write"][..]), "{name} writes dispatch state");
+            assert_eq!(effect_labels(name), Some(&["writes-global"][..]), "{name} writes dispatch state");
         }
         // The seeding pair sits on the same colour for the same reason, and the
         // DRAW stays nondeterministic — writing the RNG state is not reading it.
-        assert_eq!(effect_labels("mt_srand"), Some(&["global.write"][..]));
-        assert_eq!(effect_labels("mt_rand"), Some(&["nondet.random"][..]));
+        assert_eq!(effect_labels("mt_srand"), Some(&["writes-global"][..]));
+        assert_eq!(effect_labels("mt_rand"), Some(&["nondeterministic.random"][..]));
     }
 
     #[test]
     fn effect_labels_are_case_insensitive() {
-        assert_eq!(effect_labels("RAND"), Some(&["nondet.random"][..]));
+        assert_eq!(effect_labels("RAND"), Some(&["nondeterministic.random"][..]));
         assert_eq!(effect_labels("File_Put_Contents"), Some(&["io"][..]));
         assert_eq!(effect_labels("STRTOLOWER"), Some(&[][..]));
         assert_eq!(
             super::narrowed_stream_labels("UnLink", Some(Literal("/tmp/x")), None),
-            Some(vec!["io.fs.write"])
+            Some(vec!["io.files.write"])
         );
     }
 
@@ -2503,7 +2503,7 @@ mod tests {
     #[test]
     fn constructor_rows_cover_the_connection_the_clock_and_the_stores() {
         assert_eq!(method_effect_labels("PDO", "__construct"), Some(&["io.db"][..]));
-        let time = Some(&["global.read.setting.timezone", "nondet.time"][..]);
+        let time = Some(&["reads-global.timezone", "nondeterministic.time"][..]);
         assert_eq!(method_effect_labels("DateTimeImmutable", "__CONSTRUCT"), time);
         assert_eq!(method_effect_labels("datetime", "__construct"), time);
         assert_eq!(method_effect_labels("ArrayObject", "__construct"), Some(&[][..]));
@@ -2515,7 +2515,7 @@ mod tests {
     /// copying factories read nothing.
     #[test]
     fn the_date_factories_share_the_constructors_clock_row() {
-        let time = Some(&["global.read.setting.timezone", "nondet.time"][..]);
+        let time = Some(&["reads-global.timezone", "nondeterministic.time"][..]);
         for name in [
             "date_create",
             "date_create_immutable",
@@ -3384,7 +3384,7 @@ mod tests {
 
     #[test]
     fn the_two_catalog_axes_are_independent() {
-        assert_eq!(effect_labels("shuffle"), Some(&["nondet.random"][..]));
+        assert_eq!(effect_labels("shuffle"), Some(&["nondeterministic.random"][..]));
         assert_eq!(out_params("shuffle"), Some(&[0][..]));
         assert_eq!(out_params("rand"), None);
         // A by-ref row is not an effect color: `similar_text` writes argument 2
@@ -3394,20 +3394,20 @@ mod tests {
         // tables since ADR-0101 §3.10.)
         assert_eq!(out_params("similar_text"), Some(&[2][..]));
         assert_eq!(effect_labels("similar_text"), None);
-        assert_eq!(effect_labels("preg_match"), Some(&["global.read.setting.locale"][..]));
+        assert_eq!(effect_labels("preg_match"), Some(&["reads-global.locale"][..]));
         assert_eq!(effect_labels("preg_quote"), Some(&[][..]), "foldable and compiling nothing");
     }
 
     #[test]
     fn new_effect_labels_color_the_mined_functions() {
-        assert_eq!(effect_labels("pcntl_signal"), Some(&["io.signal"][..]));
-        assert_eq!(effect_labels("posix_kill"), Some(&["io.signal"][..]));
+        assert_eq!(effect_labels("pcntl_signal"), Some(&["io.process.signal"][..]));
+        assert_eq!(effect_labels("posix_kill"), Some(&["io.process.signal"][..]));
         assert_eq!(effect_labels("header"), Some(&["io.output.header"][..]));
         assert_eq!(effect_labels("setcookie"), Some(&["io.output.header"][..]));
-        assert_eq!(effect_labels("shmop_write"), Some(&["io.ipc"][..]));
+        assert_eq!(effect_labels("shmop_write"), Some(&["io.process.ipc"][..]));
         assert_eq!(
             effect_labels("session_start"),
-            Some(&["io.fs.write", "io.output.header", "global.write"][..])
+            Some(&["io.files.write", "io.output.header", "writes-global"][..])
         );
     }
 
@@ -3420,11 +3420,11 @@ mod tests {
         assert_eq!(effect_labels("fpassthru"), Some(&["io"][..]));
         assert_eq!(
             super::narrowed_stream_labels("readfile", Some(Literal("/tmp/x")), None),
-            Some(vec!["io.fs.read", "io.output.buffer"])
+            Some(vec!["io.files.read", "io.output.buffer"])
         );
         assert_eq!(effect_labels("system"), Some(&["io.process", "io.output"][..]));
         assert_eq!(effect_labels("passthru"), Some(&["io.process", "io.output"][..]));
-        assert_eq!(effect_labels("curl_exec"), Some(&["io.net", "io.output"][..]));
+        assert_eq!(effect_labels("curl_exec"), Some(&["io.network", "io.output"][..]));
         assert_eq!(
             failure_arms("curl_exec"),
             Some(FailureArms::Causes(&[FailureCause::Environment]))
@@ -3436,7 +3436,7 @@ mod tests {
         // alone at a call site that proves it (the output label goes, ADR-0101 §3.15), and to
         // nothing anywhere else.
         for name in ["print_r", "var_export", "PRINT_R"] {
-            let precision = &["global.read.setting.precision"][..];
+            let precision = &["reads-global.precision"][..];
             assert_eq!(super::narrowed_output_labels(name, true), Some(precision));
             assert_eq!(super::narrowed_output_labels(name, false), None);
         }
@@ -3466,31 +3466,31 @@ mod tests {
     fn a_literal_local_path_narrows_to_the_rows_own_direction() {
         // The positive control the whole widening rests on: ordinary code keeps
         // the precise label it had before the row moved to `io`.
-        assert_eq!(narrowed("file_get_contents", Some(Literal("/etc/passwd")), None), Some(vec!["io.fs.read"]));
-        assert_eq!(narrowed("file_put_contents", Some(Literal("out.txt")), None), Some(vec!["io.fs.write"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("/etc/passwd")), None), Some(vec!["io.files.read"]));
+        assert_eq!(narrowed("file_put_contents", Some(Literal("out.txt")), None), Some(vec!["io.files.write"]));
         // Relative, dot-prefixed and Windows-flavored spellings are all paths.
-        assert_eq!(narrowed("file_get_contents", Some(Literal("./cfg/app.ini")), None), Some(vec!["io.fs.read"]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("C:\\tmp\\x")), None), Some(vec!["io.fs.read"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("./cfg/app.ini")), None), Some(vec!["io.files.read"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("C:\\tmp\\x")), None), Some(vec!["io.files.read"]));
         // A path that merely CONTAINS `://` is still a path — the scheme grammar
         // rejects the slashes before it.
-        assert_eq!(narrowed("file_get_contents", Some(Literal("/var/log/http://odd")), None), Some(vec!["io.fs.read"]));
-        assert_eq!(narrowed("File_Get_Contents", Some(Literal("/x")), None), Some(vec!["io.fs.read"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("/var/log/http://odd")), None), Some(vec!["io.files.read"]));
+        assert_eq!(narrowed("File_Get_Contents", Some(Literal("/x")), None), Some(vec!["io.files.read"]));
     }
 
     #[test]
     fn a_url_scheme_narrows_off_the_filesystem_entirely() {
-        assert_eq!(narrowed("file_get_contents", Some(Literal("https://example.com/r")), None), Some(vec!["io.net.http"]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("HTTP://example.com")), None), Some(vec!["io.net.http"]));
-        assert_eq!(narrowed("file_put_contents", Some(Literal("ftp://h/f")), None), Some(vec!["io.net"]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("ssh2.sftp://h/f")), None), Some(vec!["io.net"]));
-        assert_eq!(narrowed("fopen", Some(Literal("tcp://h:9000")), Some(Literal("r"))), Some(vec!["io.net"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("https://example.com/r")), None), Some(vec!["io.network.http"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("HTTP://example.com")), None), Some(vec!["io.network.http"]));
+        assert_eq!(narrowed("file_put_contents", Some(Literal("ftp://h/f")), None), Some(vec!["io.network"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("ssh2.sftp://h/f")), None), Some(vec!["io.network"]));
+        assert_eq!(narrowed("fopen", Some(Literal("tcp://h:9000")), Some(Literal("r"))), Some(vec!["io.network"]));
         // Domain sockets are cross-process state, not network transport.
-        assert_eq!(narrowed("fopen", Some(Literal("unix:///tmp/s.sock")), Some(Literal("r"))), Some(vec!["io.ipc"]));
-        assert_eq!(narrowed("fopen", Some(Literal("udg:///tmp/s.sock")), Some(Literal("r"))), Some(vec!["io.ipc"]));
+        assert_eq!(narrowed("fopen", Some(Literal("unix:///tmp/s.sock")), Some(Literal("r"))), Some(vec!["io.process.ipc"]));
+        assert_eq!(narrowed("fopen", Some(Literal("udg:///tmp/s.sock")), Some(Literal("r"))), Some(vec!["io.process.ipc"]));
         assert_eq!(narrowed("fopen", Some(Literal("expect://ls")), Some(Literal("r"))), Some(vec!["io.process"]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("compress.zlib:///tmp/a.gz")), None), Some(vec!["io.fs.read"]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("phar:///app.phar/x")), None), Some(vec!["io.fs.read"]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("file:///etc/hosts")), None), Some(vec!["io.fs.read"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("compress.zlib:///tmp/a.gz")), None), Some(vec!["io.files.read"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("phar:///app.phar/x")), None), Some(vec!["io.files.read"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("file:///etc/hosts")), None), Some(vec!["io.files.read"]));
     }
 
     #[test]
@@ -3503,8 +3503,8 @@ mod tests {
         assert_eq!(narrowed("file_get_contents", Some(Literal("php://memory")), None), Some(vec!["mutate.local"]));
         assert_eq!(narrowed("file_get_contents", Some(Literal("data://text/plain,hi")), None), Some(vec!["mutate.local"]));
         // `php://temp` spills to a real file past its threshold.
-        assert_eq!(narrowed("fopen", Some(Literal("php://temp")), Some(Literal("w"))), Some(vec!["io.fs.write"]));
-        assert_eq!(narrowed("fopen", Some(Literal("php://temp/maxmemory:1024")), Some(Literal("w"))), Some(vec!["io.fs.write"]));
+        assert_eq!(narrowed("fopen", Some(Literal("php://temp")), Some(Literal("w"))), Some(vec!["io.files.write"]));
+        assert_eq!(narrowed("fopen", Some(Literal("php://temp/maxmemory:1024")), Some(Literal("w"))), Some(vec!["io.files.write"]));
         assert_eq!(narrowed("file_put_contents", Some(Literal("PHP://StdOut")), None), Some(vec!["io.output.stdout"]));
         assert_eq!(narrowed("fopen", Some(Literal("php://fd/3")), Some(Literal("r"))), None);
     }
@@ -3513,11 +3513,11 @@ mod tests {
     fn a_filter_chain_resolves_its_resource_exactly_one_step() {
         assert_eq!(
             narrowed("file_get_contents", Some(Literal("php://filter/read=convert.base64-encode/resource=https://example.com/r")), None),
-            Some(vec!["io.net.http"])
+            Some(vec!["io.network.http"])
         );
         assert_eq!(
             narrowed("file_get_contents", Some(Literal("php://filter/resource=/etc/hosts")), None),
-            Some(vec!["io.fs.read"])
+            Some(vec!["io.files.read"])
         );
         // One step, no more: a filter naming another filter stops at `None`.
         assert_eq!(
@@ -3540,17 +3540,17 @@ mod tests {
 
     #[test]
     fn fopen_composes_its_direction_from_a_literal_mode() {
-        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("r"))), Some(vec!["io.fs.read"]));
-        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("rb"))), Some(vec!["io.fs.read"]));
-        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("w"))), Some(vec!["io.fs.write"]));
-        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("a"))), Some(vec!["io.fs.write"]));
-        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("xb"))), Some(vec!["io.fs.write"]));
+        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("r"))), Some(vec!["io.files.read"]));
+        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("rb"))), Some(vec!["io.files.read"]));
+        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("w"))), Some(vec!["io.files.write"]));
+        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("a"))), Some(vec!["io.files.write"]));
+        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("xb"))), Some(vec!["io.files.write"]));
         // A `+` opens both directions: the parent.
-        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("r+"))), Some(vec!["io.fs"]));
-        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("w+b"))), Some(vec!["io.fs"]));
-        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), None), Some(vec!["io.fs"]));
-        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Constant("SOME_MODE"))), Some(vec!["io.fs"]));
-        assert_eq!(narrowed("fopen", Some(Literal("https://h/r")), None), Some(vec!["io.net.http"]));
+        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("r+"))), Some(vec!["io.files"]));
+        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Literal("w+b"))), Some(vec!["io.files"]));
+        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), None), Some(vec!["io.files"]));
+        assert_eq!(narrowed("fopen", Some(Literal("/tmp/x")), Some(Constant("SOME_MODE"))), Some(vec!["io.files"]));
+        assert_eq!(narrowed("fopen", Some(Literal("https://h/r")), None), Some(vec!["io.network.http"]));
     }
 
     #[test]
@@ -3571,20 +3571,20 @@ mod tests {
     fn the_two_target_rows_read_each_side_in_its_own_role() {
         assert_eq!(
             narrowed("copy", Some(Literal("/a")), Some(Literal("/b"))),
-            Some(vec!["io.fs.read", "io.fs.write"])
+            Some(vec!["io.files.read", "io.files.write"])
         );
-        assert_eq!(narrowed("rename", Some(Literal("/a")), Some(Literal("/b"))), Some(vec!["io.fs.write"]));
+        assert_eq!(narrowed("rename", Some(Literal("/a")), Some(Literal("/b"))), Some(vec!["io.files.write"]));
         assert_eq!(
             narrowed("copy", Some(Literal("https://h/a")), Some(Literal("/b"))),
-            Some(vec!["io.net.http", "io.fs.write"])
+            Some(vec!["io.network.http", "io.files.write"])
         );
         assert_eq!(
             narrowed("copy", Some(Literal("/a")), Some(Literal("ssh2.sftp://h/b"))),
-            Some(vec!["io.fs.read", "io.net"])
+            Some(vec!["io.files.read", "io.network"])
         );
         assert_eq!(
             narrowed("rename", Some(Literal("ftp://h/a")), Some(Literal("/b"))),
-            Some(vec!["io.net", "io.fs.write"])
+            Some(vec!["io.network", "io.files.write"])
         );
         // One side unprovable: `io` default, whose union with anything is `io`.
         assert_eq!(narrowed("copy", Some(Literal("/a")), None), None);
@@ -3596,21 +3596,21 @@ mod tests {
     #[test]
     fn the_stat_and_unlink_family_narrows_by_scheme_but_not_by_pseudo_stream() {
         for name in ["unlink", "mkdir", "rmdir", "touch"] {
-            assert_eq!(narrowed(name, Some(Literal("/tmp/x")), None), Some(vec!["io.fs.write"]), "{name}");
+            assert_eq!(narrowed(name, Some(Literal("/tmp/x")), None), Some(vec!["io.files.write"]), "{name}");
         }
         for name in ["scandir", "file_exists", "is_file", "is_dir"] {
-            assert_eq!(narrowed(name, Some(Literal("/tmp/x")), None), Some(vec!["io.fs.read"]), "{name}");
+            assert_eq!(narrowed(name, Some(Literal("/tmp/x")), None), Some(vec!["io.files.read"]), "{name}");
         }
-        assert_eq!(narrowed("unlink", Some(Literal("ssh2.sftp://h/x")), None), Some(vec!["io.net"]));
-        assert_eq!(narrowed("mkdir", Some(Literal("ftp://h/d")), None), Some(vec!["io.net"]));
-        assert_eq!(narrowed("file_exists", Some(Literal("ssh2.sftp://h/x")), None), Some(vec!["io.net"]));
-        assert_eq!(narrowed("is_dir", Some(Literal("ftp://h/d")), None), Some(vec!["io.net"]));
+        assert_eq!(narrowed("unlink", Some(Literal("ssh2.sftp://h/x")), None), Some(vec!["io.network"]));
+        assert_eq!(narrowed("mkdir", Some(Literal("ftp://h/d")), None), Some(vec!["io.network"]));
+        assert_eq!(narrowed("file_exists", Some(Literal("ssh2.sftp://h/x")), None), Some(vec!["io.network"]));
+        assert_eq!(narrowed("is_dir", Some(Literal("ftp://h/d")), None), Some(vec!["io.network"]));
         // A `php://` target is not a question these functions ask.
         assert_eq!(narrowed("unlink", Some(Literal("php://stdout")), None), None);
         assert_eq!(narrowed("is_file", Some(Literal("php://input")), None), None);
         assert_eq!(narrowed("file_exists", Some(Literal("php://filter/resource=/x")), None), None);
-        assert_eq!(narrowed("mkdir", Some(Literal("/tmp/d")), Some(Literal("0777"))), Some(vec!["io.fs.write"]));
-        assert_eq!(narrowed("scandir", Some(Literal("/tmp")), Some(Literal("1"))), Some(vec!["io.fs.read"]));
+        assert_eq!(narrowed("mkdir", Some(Literal("/tmp/d")), Some(Literal("0777"))), Some(vec!["io.files.write"]));
+        assert_eq!(narrowed("scandir", Some(Literal("/tmp")), Some(Literal("1"))), Some(vec!["io.files.read"]));
         assert_eq!(narrowed("unlink", Some(Constant("STDOUT")), None), None);
     }
 
@@ -3728,7 +3728,7 @@ mod tests {
             "array_search", "array_combine",
             // `string` parameters, converted through `__toString`.
             "strcmp", "ord", "dirname",
-            // Object identity is `nondet` (ADR-0008).
+            // Object identity is `nondeterministic` (ADR-0008).
             "spl_object_id", "spl_object_hash",
         ] {
             assert_eq!(effect_labels(name), None, "{name} must stay uncatalogued");

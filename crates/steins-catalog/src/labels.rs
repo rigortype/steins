@@ -32,12 +32,18 @@ pub fn known_labels() -> &'static [&'static str] {
 /// equal the plugin's composer vendor name (ADR-0068 §2), which is what the
 /// vendor-root rule checks against this list.
 ///
-/// `global` is a root even though only `global.read`/`global.write` and their
-/// `setting` children are registry entries — root ownership applies to the
-/// namespace.
+/// The roots are PHPStan 2.4's own (`io`, `nondeterministic`, `reads-global`,
+/// `writes-global`, `exit`), `mutate` until its placement lands, and the Steins
+/// extensions upstream has no name for (`eval`, `ffi`, `failure`; ADR-0107).
+/// The roots this project retired (`global`, `nondet`, `output`) are **not**
+/// listed, and stay reserved by their [`retired_label_under`] rows: a plugin may
+/// neither refine one nor claim one as a vendor root (ADR-0068 §2).
 #[must_use]
 pub fn core_roots() -> &'static [&'static str] {
-    &["eval", "exit", "failure", "ffi", "global", "io", "mutate", "nondet"]
+    &[
+        "eval", "exit", "failure", "ffi", "io", "mutate", "nondeterministic", "reads-global",
+        "writes-global",
+    ]
 }
 
 /// Whether `label` lies under some [`core_roots`] entry — equal to a root, or a
@@ -51,7 +57,8 @@ pub fn is_core_label(label: &str) -> bool {
 /// The builtin label table [`known_labels`] returns, shared with [`LabelRegistry`]
 /// so the builtin-only and extended views cannot drift.
 const BUILTIN_LABELS: &[&str] = {
-    // Sorted; ADR-0018's taxonomy plus every label `effect_labels` uses.
+    // Sorted; ADR-0018's taxonomy plus every label `effect_labels` uses, spelled as PHPStan
+    // 2.4 spells them (ADR-0107).
     &[
         // Code-as-data escape hatch beside `ffi` (ADR-0046 amendment): an
         // `eval(...)` site. Its payload is unseen, so the body is also `…?`.
@@ -65,41 +72,16 @@ const BUILTIN_LABELS: &[&str] = {
         "failure.resource",
         // Opaque native boundary (FFI, effects_gaps.md §3): OO-only.
         "ffi",
-        "global.read",
-        // Ambient settings (ADR-0101): process-owned cells a builtin reads
-        // implicitly and only the script's own calls rewrite. A cell's label is
-        // registered in the slice that colours its first row, never ahead of one.
-        "global.read.setting",
-        // The default charset and the mbstring and iconv entries: the first row is `ini_get` of
-        // one of those names (S6-core); the `$encoding` readers colour it from S6d.
-        "global.read.setting.encoding",
-        // The process environment block: `getenv` reads it (S6c: the first row of the cell; no
-        // ini entry feeds it).
-        "global.read.setting.env",
-        "global.read.setting.ini", // `ini_get('include_path')`, `bcmath.scale`, `error_reporting`.
-        "global.read.setting.locale", // LC_* as `setlocale` leaves it.
-        // `precision`, as a `%s` of a float reads it (S3: the first row to colour it).
-        "global.read.setting.precision",
-        "global.read.setting.timezone", // `ini_get('date.timezone')` (S6-core).
-        "global.write",
-        "global.write.setting",
-        "global.write.setting.encoding",
-        "global.write.setting.env", // `putenv` rewrites the block `getenv` reads (S6c).
-        "global.write.setting.ini",
-        "global.write.setting.locale",
-        "global.write.setting.precision", // `ini_set('precision', …)` (S6-core).
-        "global.write.setting.timezone",
         "io",
         "io.db",
-        "io.fs",
-        "io.fs.read",
-        "io.fs.write",
+        "io.files",
+        "io.files.read",
+        "io.files.write",
         // Ambient input channel (ADR-0083, issue #318), from
-        // [`narrowed_stream_labels`]; `$_GET` reads stay `global.read`.
+        // [`narrowed_stream_labels`]; `$_GET` reads stay `reads-global`.
         "io.input",
-        "io.ipc", // System-V / shared-memory IPC (effects_gaps.md §4).
-        "io.net",
-        "io.net.http",
+        "io.network",
+        "io.network.http",
         // Ambient output channel (ADR-0083); children split on `ob_start()` capture.
         "io.output",
         "io.output.buffer", // OB-layer output — the only `ob_start()`-deductible.
@@ -107,21 +89,44 @@ const BUILTIN_LABELS: &[&str] = {
         "io.output.stderr", // Process-fd writes, which OB cannot touch.
         "io.output.stdout",
         "io.process",
-        "io.signal", // Signal delivery/handling (pcntl/posix; effects_gaps.md §1).
+        "io.process.ipc", // System-V / shared-memory IPC (effects_gaps.md §4).
+        "io.process.signal", // Signal delivery/handling (pcntl/posix; effects_gaps.md §1).
         "mutate",
         // By-ref out-parameter write into the calling frame's own binding
         // (ADR-0063 §2.3); non-local targets stop at parent `mutate` (ADR-0055 §1).
         "mutate.local",
-        "nondet",
-        "nondet.random",
-        "nondet.time",
+        "nondeterministic",
+        "nondeterministic.random",
+        "nondeterministic.time",
+        "reads-global",
+        // Ambient settings (ADR-0101): process-owned cells a builtin reads
+        // implicitly and only the script's own calls rewrite. A cell's label is
+        // registered in the slice that colours its first row, never ahead of one.
+        // The default charset and the mbstring and iconv entries: the first row is `ini_get` of
+        // one of those names (S6-core); the `$encoding` readers colour it from S6d.
+        "reads-global.encoding",
+        // The process environment block: `getenv` reads it (S6c: the first row of the cell; no
+        // ini entry feeds it).
+        "reads-global.env",
+        "reads-global.ini", // `ini_get('include_path')`, `bcmath.scale`, `error_reporting`.
+        "reads-global.locale", // LC_* as `setlocale` leaves it.
+        // `precision`, as a `%s` of a float reads it (S3: the first row to colour it).
+        "reads-global.precision",
+        "reads-global.timezone", // `ini_get('date.timezone')` (S6-core).
+        "writes-global",
+        "writes-global.encoding",
+        "writes-global.env", // `putenv` rewrites the block `getenv` reads (S6c).
+        "writes-global.ini",
+        "writes-global.locale",
+        "writes-global.precision", // `ini_set('precision', …)` (S6-core).
+        "writes-global.timezone",
     ]
 };
 
 /// Whether `envelope_label` **subsumes** `effect_label` under ADR-0018 prefix
 /// subsumption: true iff they are equal, or `effect_label` extends
 /// `envelope_label` by a dot-path segment (a declared `io` admits an inferred
-/// `io.net.http`). Segment-aware, so `io` does **not** subsume `iota`.
+/// `io.network.http`). Segment-aware, so `io` does **not** subsume `iota`.
 #[must_use]
 pub fn subsumes(envelope_label: &str, effect_label: &str) -> bool {
     effect_label == envelope_label
@@ -133,7 +138,7 @@ pub fn subsumes(envelope_label: &str, effect_label: &str) -> bool {
 /// Whether a declared envelope `label` is **known** to the registry: it is a
 /// registry entry, or an ancestor of one (an internal taxonomy path). Since the
 /// registry already lists every internal node, the ancestor clause matters only
-/// for labels finer than the registry taxonomy — `io.netw` is neither a node nor
+/// for labels finer than the registry taxonomy — `io.netwrok` is neither a node nor
 /// an ancestor of one, so it stays unknown (→ `effect.unknown-label`), while
 /// every registry root is accepted.
 #[must_use]
@@ -142,7 +147,7 @@ pub fn is_known_label(label: &str) -> bool {
 }
 
 /// The registry label nearest to an unknown `label`, for a typo suggestion
-/// (`io.netw` → `io.net`). Returns `None` when nothing is close. The metric is a
+/// (`io.netwrok` → `io.network`). Returns `None` when nothing is close. The metric is a
 /// simple Levenshtein distance capped so only genuinely near names suggest.
 #[must_use]
 pub fn nearest_label(label: &str) -> Option<&'static str> {
@@ -184,7 +189,8 @@ pub struct RetiredLabel {
 /// **A row is appended whenever a taxonomy node moves or is renamed**: the
 /// Levenshtein suggestion of [`nearest_label`] cannot reach a rename more than
 /// two edits away. The first two rows are ADR-0083's move of the ambient
-/// output channel under `io` (`output` → `io.output.*`, distance 3).
+/// output channel under `io` (`output` → `io.output.*`, distance 3); the rest
+/// are ADR-0107's respelling to PHPStan 2.4's names.
 const RETIRED_LABELS: &[RetiredLabel] = &[
     // ADR-0083 split `output` over three children on one question (can
     // `ob_start()` capture this?), so there is no single replacement to name.
@@ -194,12 +200,74 @@ const RETIRED_LABELS: &[RetiredLabel] = &[
                    header()/setcookie(), or the umbrella io.output",
     },
     RetiredLabel { spelling: "output.header", guidance: "io.output.header" },
+    // ADR-0107: the spelling moved to PHPStan 2.4's. A row per retired node, each naming
+    // what to write; the `setting` parents have no one-label successor.
+    RetiredLabel {
+        spelling: "global",
+        guidance: "reads-global and writes-global (there is no single label for both)",
+    },
+    RetiredLabel { spelling: "global.read", guidance: "reads-global" },
+    RetiredLabel {
+        spelling: "global.read.setting",
+        guidance: "reads-global, or the cells you mean: reads-global.locale, .precision, \
+                   .timezone, .encoding, .env, .ini",
+    },
+    RetiredLabel { spelling: "global.read.setting.encoding", guidance: "reads-global.encoding" },
+    RetiredLabel { spelling: "global.read.setting.env", guidance: "reads-global.env" },
+    RetiredLabel { spelling: "global.read.setting.ini", guidance: "reads-global.ini" },
+    RetiredLabel { spelling: "global.read.setting.locale", guidance: "reads-global.locale" },
+    RetiredLabel {
+        spelling: "global.read.setting.precision",
+        guidance: "reads-global.precision",
+    },
+    RetiredLabel { spelling: "global.read.setting.timezone", guidance: "reads-global.timezone" },
+    RetiredLabel { spelling: "global.write", guidance: "writes-global" },
+    RetiredLabel {
+        spelling: "global.write.setting",
+        guidance: "writes-global, or the cells you mean: writes-global.locale, .precision, \
+                   .timezone, .encoding, .env, .ini",
+    },
+    RetiredLabel { spelling: "global.write.setting.encoding", guidance: "writes-global.encoding" },
+    RetiredLabel { spelling: "global.write.setting.env", guidance: "writes-global.env" },
+    RetiredLabel { spelling: "global.write.setting.ini", guidance: "writes-global.ini" },
+    RetiredLabel { spelling: "global.write.setting.locale", guidance: "writes-global.locale" },
+    RetiredLabel {
+        spelling: "global.write.setting.precision",
+        guidance: "writes-global.precision",
+    },
+    RetiredLabel {
+        spelling: "global.write.setting.timezone",
+        guidance: "writes-global.timezone",
+    },
+    RetiredLabel { spelling: "io.fs", guidance: "io.files" },
+    RetiredLabel { spelling: "io.fs.read", guidance: "io.files.read" },
+    RetiredLabel { spelling: "io.fs.write", guidance: "io.files.write" },
+    RetiredLabel { spelling: "io.ipc", guidance: "io.process.ipc" },
+    RetiredLabel { spelling: "io.net", guidance: "io.network" },
+    RetiredLabel { spelling: "io.net.http", guidance: "io.network.http" },
+    RetiredLabel { spelling: "io.signal", guidance: "io.process.signal" },
+    RetiredLabel { spelling: "nondet", guidance: "nondeterministic" },
+    RetiredLabel { spelling: "nondet.random", guidance: "nondeterministic.random" },
+    RetiredLabel { spelling: "nondet.time", guidance: "nondeterministic.time" },
 ];
 
 /// The retirement row for `label`, if this project retired that spelling.
 #[must_use]
 pub fn retired_label(label: &str) -> Option<&'static RetiredLabel> {
     RETIRED_LABELS.iter().find(|r| r.spelling == label)
+}
+
+/// The retirement row for `label` **or for its nearest retired ancestor** — the
+/// row of `io.fs` for `io.fs.s3`, which a plugin or a project might still write
+/// under the retired node. A refinement of a retired node names nothing in the
+/// new taxonomy, so a surface that refuses retired spellings (the configuration,
+/// a plugin manifest) refuses it too.
+#[must_use]
+pub fn retired_label_under(label: &str) -> Option<&'static RetiredLabel> {
+    RETIRED_LABELS
+        .iter()
+        .filter(|r| subsumes(r.spelling, label))
+        .max_by_key(|r| r.spelling.len())
 }
 
 /// Why an unrecognized label reads as an **attempt at a label** rather than as
@@ -330,7 +398,8 @@ mod tests {
     use crate::StreamTarget::{Constant, Literal};
     use crate::{effect_labels, narrowed_stream_labels as narrowed};
     use super::{
-        LabelIntent, is_core_label, is_known_label, nearest_label, retired_label, subsumes,
+        LabelIntent, is_core_label, is_known_label, nearest_label, retired_label,
+        retired_label_under, subsumes,
     };
 
     #[test]
@@ -338,28 +407,28 @@ mod tests {
         assert!(is_known_label("io.db"));
         assert!(subsumes("io", "io.db"), "coarse io admits io.db");
         assert!(!subsumes("io.db", "io"), "and not the other way round");
-        assert!(!subsumes("io.fs", "io.db"), "siblings do not subsume");
+        assert!(!subsumes("io.files", "io.db"), "siblings do not subsume");
     }
 
     #[test]
     fn subsumption_is_prefix_and_segment_aware() {
         assert!(subsumes("io", "io"), "equal labels subsume");
-        assert!(subsumes("io", "io.fs.write"), "coarse admits fine");
-        assert!(subsumes("nondet", "nondet.random"));
-        assert!(subsumes("io.fs.read", "io.fs.read"));
-        assert!(!subsumes("io.fs.read", "io.fs.write"), "siblings do not subsume");
-        assert!(!subsumes("io.net", "io"), "fine does not admit coarse");
+        assert!(subsumes("io", "io.files.write"), "coarse admits fine");
+        assert!(subsumes("nondeterministic", "nondeterministic.random"));
+        assert!(subsumes("io.files.read", "io.files.read"));
+        assert!(!subsumes("io.files.read", "io.files.write"), "siblings do not subsume");
+        assert!(!subsumes("io.network", "io"), "fine does not admit coarse");
         assert!(!subsumes("io", "iota"), "non-segment prefix is not subsumption");
-        assert!(!subsumes("io.net", "io.netw"), "io.net does not subsume io.netw");
+        assert!(!subsumes("io.network", "io.netwrok"), "io.network does not subsume io.netwrok");
     }
 
     #[test]
     fn registry_roots_are_known() {
         for label in [
-            "io.output", "io", "io.fs", "io.fs.read", "io.fs.write", "io.net", "io.net.http",
-            "io.db", "io.process", "global.read", "global.write", "nondet", "nondet.random",
-            "nondet.time", "exit", "mutate", "eval", "global.read.setting",
-            "global.read.setting.locale", "global.write.setting", "global.write.setting.locale",
+            "io.output", "io", "io.files", "io.files.read", "io.files.write", "io.network",
+            "io.network.http", "io.db", "io.process", "reads-global", "writes-global",
+            "nondeterministic", "nondeterministic.random", "nondeterministic.time", "exit",
+            "mutate", "eval", "reads-global.locale", "writes-global.locale",
         ] {
             assert!(is_known_label(label), "{label} should be a known registry label");
         }
@@ -367,14 +436,14 @@ mod tests {
 
     #[test]
     fn typos_and_private_labels_are_unknown() {
-        assert!(!is_known_label("io.netw"), "typo is unknown");
+        assert!(!is_known_label("io.netwrok"), "typo is unknown");
         assert!(!is_known_label("email.send"), "private/plugin label is unknown for now");
-        assert!(!is_known_label("nondet.rand"), "close typo still unknown");
+        assert!(!is_known_label("nondeterministic.rand"), "close typo still unknown");
     }
 
     #[test]
     fn nearest_label_suggests_the_obvious_typo() {
-        assert_eq!(nearest_label("io.netw"), Some("io.net"));
+        assert_eq!(nearest_label("io.netwrok"), Some("io.network"));
         assert_eq!(nearest_label("io.outpt"), Some("io.output"));
         assert_eq!(nearest_label("completely-different"), None);
         // The retired ADR-0083 spelling is NOT a near miss (distance 3, past
@@ -394,7 +463,7 @@ mod tests {
         );
         assert_eq!(retired_label("output.header").map(|r| r.guidance), Some("io.output.header"));
         assert_eq!(retired_label("io.output"), None);
-        assert_eq!(retired_label("io.netw"), None);
+        assert_eq!(retired_label("io.netwrok"), None);
         assert_eq!(retired_label("database"), None);
         for label in ["io.output", "io.output.buffer", "io.output.header"] {
             assert!(is_known_label(label), "{label} is named as a replacement");
@@ -411,8 +480,11 @@ mod tests {
         assert_eq!(r.label_intent("database", &alone), None);
         assert_eq!(r.label_intent("todo", &alone), None);
         // (a) near a known label.
-        assert_eq!(r.label_intent("io.netw", &alone), Some(LabelIntent::Near("io.net")));
-        assert_eq!(r.label_intent("nondet.tyme", &alone), Some(LabelIntent::Near("nondet.time")));
+        assert_eq!(r.label_intent("io.netwrok", &alone), Some(LabelIntent::Near("io.network")));
+        assert_eq!(
+            r.label_intent("nondeterministic.tyme", &alone),
+            Some(LabelIntent::Near("nondeterministic.time"))
+        );
         // (b) a recognized sibling in the same list turns even prose-shaped
         // `database` into evidence — the deliberately aggressive signal.
         let beside = vec!["io.db".to_owned(), "database".to_owned()];
@@ -437,13 +509,13 @@ mod tests {
     fn the_builtin_registry_answers_exactly_as_the_free_functions_do() {
         let r = super::LabelRegistry::builtin();
         assert!(r.is_builtin_only());
-        for label in ["io", "io.db", "nondet.time", "exit", "mutate.local"] {
+        for label in ["io", "io.db", "nondeterministic.time", "exit", "mutate.local"] {
             assert_eq!(r.is_known(label), is_known_label(label), "{label}");
         }
-        for label in ["io.netw", "email.send", "acme.cache"] {
+        for label in ["io.netwrok", "email.send", "acme.cache"] {
             assert!(!r.is_known(label), "{label} is not in the closed set");
         }
-        assert_eq!(r.nearest("io.netw"), Some("io.net"));
+        assert_eq!(r.nearest("io.netwrok"), Some("io.network"));
     }
 
     #[test]
@@ -462,7 +534,7 @@ mod tests {
         // ADR-0068 §2: descendants of these are open to any plugin.
         assert!(is_core_label("io.redis"));
         assert!(is_core_label("io"));
-        assert!(is_core_label("global.write"));
+        assert!(is_core_label("writes-global"));
         assert!(!is_core_label("acme.cache"));
         assert!(!is_core_label("output"));
         assert!(is_core_label("io.output.buffer"));
@@ -475,43 +547,46 @@ mod tests {
         assert!(!is_core_label("evaluator"));
     }
 
-    /// ADR-0101: the setting cells hang under the two `global` labels, so a
-    /// declared `global`, `global.read` or `global.write` admits them by prefix
-    /// and nothing else does.
+    /// ADR-0101, ADR-0107: the setting cells hang directly under the two verb
+    /// roots, so a declared `reads-global` or `writes-global` admits them by
+    /// prefix and nothing else does.
     #[test]
     fn the_setting_labels_are_registered_and_ride_the_global_prefixes() {
         for label in [
-            "global.read.setting", "global.read.setting.locale",
-            "global.read.setting.precision", "global.read.setting.timezone",
-            "global.read.setting.encoding", "global.read.setting.env", "global.read.setting.ini",
-            "global.write.setting", "global.write.setting.locale", "global.write.setting.precision",
-            "global.write.setting.timezone", "global.write.setting.encoding",
-            "global.write.setting.env", "global.write.setting.ini",
+            "reads-global", "reads-global.locale",
+            "reads-global.precision", "reads-global.timezone",
+            "reads-global.encoding", "reads-global.env", "reads-global.ini",
+            "writes-global", "writes-global.locale", "writes-global.precision",
+            "writes-global.timezone", "writes-global.encoding",
+            "writes-global.env", "writes-global.ini",
         ] {
             assert!(is_known_label(label), "{label}");
             assert!(is_core_label(label), "{label} is under a core root");
         }
-        assert!(subsumes("global.read", "global.read.setting.locale"));
-        assert!(subsumes("global.read.setting", "global.read.setting.locale"));
-        assert!(subsumes("global.write", "global.write.setting.locale"));
-        assert!(!subsumes("global.read", "global.write.setting.locale"), "a write is not a read");
-        assert!(!subsumes("global.write", "global.read.setting.locale"), "a read is not a write");
-        assert!(!subsumes("global.read.setting.locale", "global.read.setting"), "fine is not coarse");
-        assert!(!is_known_label("global.read.settings"), "a typo stays unknown");
-        assert!(is_known_label("global.read.setting.env"), "registered with getenv (S6c)");
-        assert!(is_known_label("global.write.setting.env"), "registered with putenv (S6c)");
-        assert!(is_known_label("global.read.setting.precision"), "registered with its first row");
-        assert!(subsumes("global.read.setting", "global.read.setting.precision"));
-        assert!(!subsumes("global.read.setting.locale", "global.read.setting.precision"));
+        assert!(subsumes("reads-global", "reads-global.locale"));
+        assert!(subsumes("writes-global", "writes-global.locale"));
+        assert!(!subsumes("reads-global", "writes-global.locale"), "a write is not a read");
+        assert!(!subsumes("writes-global", "reads-global.locale"), "a read is not a write");
+        assert!(!subsumes("reads-global.locale", "reads-global"), "fine is not coarse");
+        assert!(!is_known_label("reads-global.settings"), "a typo stays unknown");
+        assert!(!is_known_label("reads-global.setting"), "the `setting` parent is retired");
+        assert!(!is_known_label("writes-global.setting"), "the `setting` parent is retired");
+        assert!(is_known_label("reads-global.env"), "registered with getenv (S6c)");
+        assert!(is_known_label("writes-global.env"), "registered with putenv (S6c)");
+        assert!(is_known_label("reads-global.precision"), "registered with its first row");
+        assert!(subsumes("reads-global", "reads-global.precision"));
+        assert!(!subsumes("reads-global.locale", "reads-global.precision"));
     }
 
     #[test]
     fn new_effect_labels_are_registered_and_subsume() {
-        for label in ["ffi", "io.signal", "io.ipc", "io.output.header", "io.input"] {
+        for label in
+            ["ffi", "io.process.signal", "io.process.ipc", "io.output.header", "io.input"]
+        {
             assert!(is_known_label(label), "{label} should be a known registry label");
         }
-        assert!(subsumes("io", "io.signal"), "coarse io admits io.signal");
-        assert!(subsumes("io", "io.ipc"), "coarse io admits io.ipc");
+        assert!(subsumes("io", "io.process.signal"), "coarse io admits io.process.signal");
+        assert!(subsumes("io", "io.process.ipc"), "coarse io admits io.process.ipc");
         assert!(
             subsumes("io.output", "io.output.buffer"),
             "coarse io.output admits io.output.buffer"
@@ -523,7 +598,7 @@ mod tests {
             !subsumes("io.output.buffer", "io.output.header"),
             "headers are outside the OB-capturable family"
         );
-        assert!(!subsumes("io.signal", "io.ipc"), "siblings do not subsume");
+        assert!(!subsumes("io.process.signal", "io.process.ipc"), "siblings do not subsume");
         assert!(!subsumes("io", "ffi"));
     }
 
@@ -572,5 +647,92 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every label of the registry as it stood before the respelling of ADR-0107
+    /// (and the one accepted ancestor, `global`).
+    const PRE_RUN_LABELS: &[&str] = &[
+        "eval", "exit", "failure", "failure.environment", "failure.input", "failure.resource",
+        "ffi", "global", "global.read", "global.read.setting", "global.read.setting.encoding",
+        "global.read.setting.env", "global.read.setting.ini", "global.read.setting.locale",
+        "global.read.setting.precision", "global.read.setting.timezone", "global.write",
+        "global.write.setting", "global.write.setting.encoding", "global.write.setting.env",
+        "global.write.setting.ini", "global.write.setting.locale",
+        "global.write.setting.precision", "global.write.setting.timezone", "io", "io.db",
+        "io.fs", "io.fs.read", "io.fs.write", "io.input", "io.ipc", "io.net", "io.net.http",
+        "io.output", "io.output.buffer", "io.output.header", "io.output.stderr",
+        "io.output.stdout", "io.process", "io.signal", "mutate", "mutate.local", "nondet",
+        "nondet.random", "nondet.time",
+    ];
+
+    /// The label-shaped words of a retirement sentence: a first segment that is a
+    /// root of the taxonomy.
+    fn named_labels(guidance: &str) -> Vec<&str> {
+        guidance
+            .split(|c: char| !(c.is_ascii_lowercase() || c == '.' || c == '-'))
+            .map(|t| t.trim_matches('.'))
+            .filter(|t| !t.is_empty() && !t.starts_with('.'))
+            .filter(|t| super::core_roots().contains(&t.split('.').next().unwrap_or(t)))
+            .collect()
+    }
+
+    #[test]
+    fn every_pre_run_label_is_still_known_or_retired_to_known_labels() {
+        for &old in PRE_RUN_LABELS {
+            if is_known_label(old) {
+                continue;
+            }
+            let row = retired_label(old).unwrap_or_else(|| panic!("{old} lost without a row"));
+            let named = named_labels(row.guidance);
+            assert!(!named.is_empty(), "{old}: the row names nothing to write");
+            for label in named {
+                assert!(is_known_label(label), "{old} is retired to unknown `{label}`");
+            }
+        }
+    }
+
+    #[test]
+    fn a_retired_spelling_is_never_a_known_label() {
+        for r in super::RETIRED_LABELS {
+            assert!(!is_known_label(r.spelling), "{} is both known and retired", r.spelling);
+        }
+    }
+
+    #[test]
+    fn the_respelling_rows_name_what_to_write() {
+        let g = |l| retired_label(l).map(|r| r.guidance);
+        assert_eq!(g("nondet.time"), Some("nondeterministic.time"));
+        assert_eq!(g("io.fs.read"), Some("io.files.read"));
+        assert_eq!(g("io.ipc"), Some("io.process.ipc"));
+        assert_eq!(g("global.read.setting.timezone"), Some("reads-global.timezone"));
+        assert_eq!(g("global.write"), Some("writes-global"));
+        assert_eq!(
+            g("global"),
+            Some("reads-global and writes-global (there is no single label for both)")
+        );
+        assert!(g("global.read.setting").is_some_and(|s| s.starts_with("reads-global, or")));
+    }
+
+    #[test]
+    fn a_refinement_of_a_retired_node_reads_the_nearest_retirement() {
+        let under = |l| retired_label_under(l).map(|r| r.spelling);
+        assert_eq!(under("io.fs"), Some("io.fs"));
+        assert_eq!(under("io.fs.s3"), Some("io.fs"));
+        assert_eq!(under("io.fs.read.cache"), Some("io.fs.read"));
+        assert_eq!(under("output.header"), Some("output.header"));
+        assert_eq!(under("io.files.s3"), None);
+        assert_eq!(under("io.fsx"), None, "segment-aware");
+        assert_eq!(under("nondeterministic.time"), None);
+    }
+
+    #[test]
+    fn the_retired_roots_are_reserved_and_no_core_root() {
+        for root in ["global", "nondet", "output"] {
+            assert!(!is_core_label(root), "{root} may not be refined by a plugin");
+            assert!(retired_label_under(&format!("{root}.acme")).is_some(), "{root} is reserved");
+            assert!(!is_known_label(root), "{root} is unknown, so a declaration earns a row");
+        }
+        assert!(!is_known_label("global"), "a declared `global` is unknown since ADR-0107");
+        assert!(!is_known_label("nondet"));
     }
 }

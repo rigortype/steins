@@ -1445,7 +1445,7 @@ fn fold_shape_refusal(name: &str, args: &[FoldArg]) -> Option<FoldShapeRefusal> 
 /// The allowlist is permission to ask the engine, not a promise that every
 /// call is pure, and the runner always answers under `LC_NUMERIC=C`. A fold is
 /// a claim about the project's runtime, which declared nothing about its
-/// locale, so `sprintf('%.2f', 1.5)` is left to the row (`global.read.setting
+/// locale, so `sprintf('%.2f', 1.5)` is left to the row (`reads-global
 /// .locale`) and not folded to `'1.50'`. A literal format that shows no reading
 /// conversion (`'%d-%s'`, `'%.2F'`) folds as before.
 ///
@@ -1466,7 +1466,7 @@ fn fold_shape_refusal(name: &str, args: &[FoldArg]) -> Option<FoldShapeRefusal> 
 /// [`steins_catalog::precision_gate`], ADR-0101 §3.15) whose literal arguments hold a float at the
 /// depth it renders them does not fold either: the runner renders under the default `precision`
 /// and `serialize_precision`, which the project never promised, so `strval(1.5)` is left to the
-/// row (`global.read.setting.precision`). A value that holds none folds as before. A non-finite
+/// row (`reads-global.precision`). A value that holds none folds as before. A non-finite
 /// float counts as one (the entry cuts `-INF` to `-IN`), except for `json_encode`, `var_dump` and
 /// `debug_zval_dump`, which write it whole or refuse it. `json_encode` with
 /// `JSON_NUMERIC_CHECK` does not fold at all, since the flag turns a numeric string into a float.
@@ -1491,7 +1491,7 @@ fn fold_reads_ambient_setting(name: &str, args: &[FoldArg]) -> bool {
 
 /// Whether a float literal reaches a place where the builtin turns it into text with the ambient
 /// `precision` (ADR-0101 §3.21, #1024), so the call is left to the row
-/// (`global.read.setting.precision`) and not folded at the runner's default: `strlen(1.5)` is not
+/// (`reads-global.precision`) and not folded at the runner's default: `strlen(1.5)` is not
 /// `3`. Three places count, all by what the call shows and none by the effect labels, which the
 /// fold seam does not see:
 ///

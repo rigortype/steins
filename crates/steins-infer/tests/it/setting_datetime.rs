@@ -11,8 +11,8 @@
 use steins_infer::{EffectSummary, effect_summary};
 use steins_syntax::SourceTree;
 
-const ZONE: &str = "global.read.setting.timezone";
-const CLOCK: &str = "nondet.time";
+const ZONE: &str = "reads-global.timezone";
+const CLOCK: &str = "nondeterministic.time";
 
 fn summary_of(src: &str, symbol: &str) -> EffectSummary {
     let tree = SourceTree::parse(src);
@@ -42,10 +42,10 @@ fn carries(params: &str, call: &str, labels: &[&str]) -> EffectSummary {
 #[test]
 fn the_literal_string_decides_the_zone_and_the_clock() {
     for class in ["\\DateTime", "\\DateTimeImmutable", "DateTime"] {
-        proves("", &format!("new {class}()"), &[ZONE, CLOCK]);
-        proves("", &format!("new {class}"), &[ZONE, CLOCK]);
-        proves("", &format!("new {class}('now')"), &[ZONE, CLOCK]);
-        proves("", &format!("new {class}('tomorrow')"), &[ZONE, CLOCK]);
+        proves("", &format!("new {class}()"), &[CLOCK, ZONE]);
+        proves("", &format!("new {class}"), &[CLOCK, ZONE]);
+        proves("", &format!("new {class}('now')"), &[CLOCK, ZONE]);
+        proves("", &format!("new {class}('tomorrow')"), &[CLOCK, ZONE]);
         proves("", &format!("new {class}('2020-01-01')"), &[ZONE]);
         proves("", &format!("new {class}('2020-01-01 10:00:00')"), &[ZONE]);
         proves("", &format!("new {class}('2020-01-01T10:00:00.5')"), &[ZONE]);
@@ -57,15 +57,15 @@ fn the_literal_string_decides_the_zone_and_the_clock() {
         proves("", &format!("new {class}('now UTC')"), &[CLOCK]);
         // A zone that is not an identifier copies the default zone's fields for `now`, and a
         // shape the grammar does not read keeps both.
-        proves("", &format!("new {class}('now GMT')"), &[ZONE, CLOCK]);
-        proves("", &format!("new {class}('2020-01-01 est')"), &[ZONE, CLOCK]);
-        proves("", &format!("new {class}('+1 day')"), &[ZONE, CLOCK]);
+        proves("", &format!("new {class}('now GMT')"), &[CLOCK, ZONE]);
+        proves("", &format!("new {class}('2020-01-01 est')"), &[CLOCK, ZONE]);
+        proves("", &format!("new {class}('+1 day')"), &[CLOCK, ZONE]);
     }
     for name in ["date_create", "date_create_immutable"] {
         proves("", &format!("{name}('2020-01-01')"), &[ZONE]);
         proves("", &format!("{name}('@0')"), &[]);
         proves("", &format!("{name}('now UTC')"), &[CLOCK]);
-        proves("", &format!("{name}()"), &[ZONE, CLOCK]);
+        proves("", &format!("{name}()"), &[CLOCK, ZONE]);
     }
 }
 
@@ -93,17 +93,17 @@ fn a_zone_object_shown_passed_drops_the_zone() {
 /// A string the call does not spell keeps both labels and raises no gap.
 #[test]
 fn an_unread_string_keeps_both_labels() {
-    proves("string $s", "new \\DateTime($s)", &[ZONE, CLOCK]);
-    proves("string $s", "date_create($s)", &[ZONE, CLOCK]);
-    proves("string $s", "new \\DateTime('@' . $s)", &[ZONE, CLOCK]);
+    proves("string $s", "new \\DateTime($s)", &[CLOCK, ZONE]);
+    proves("string $s", "date_create($s)", &[CLOCK, ZONE]);
+    proves("string $s", "new \\DateTime('@' . $s)", &[CLOCK, ZONE]);
     // A named or spread argument list is read for nothing.
-    carries("", "new \\DateTime(datetime: '@0')", &[ZONE, CLOCK]);
-    carries("array $a", "new \\DateTime(...$a)", &[ZONE, CLOCK]);
+    carries("", "new \\DateTime(datetime: '@0')", &[CLOCK, ZONE]);
+    carries("array $a", "new \\DateTime(...$a)", &[CLOCK, ZONE]);
     // An alias is resolved by the engine, but the scan reads the arguments of the two spellings
     // only: the row stays whole.
     let src = "<?php\nuse DateTimeImmutable as Instant;\nfunction f() { return new Instant('@0'); }\n";
     let s = summary_of(src, "f");
-    assert_eq!(s.labels, [ZONE, CLOCK], "{s:?}");
+    assert_eq!(s.labels, [CLOCK, ZONE], "{s:?}");
 }
 
 /// `createFromFormat` drops the clock for a format that resets the fields it does not parse, and
@@ -112,13 +112,13 @@ fn an_unread_string_keeps_both_labels() {
 fn the_format_factories() {
     let params = "string $s, \\DateTimeZone $tz";
     for spelling in ["\\DateTime::createFromFormat", "date_create_immutable_from_format"] {
-        proves(params, &format!("{spelling}('Y-m-d', $s)"), &[ZONE, CLOCK]);
+        proves(params, &format!("{spelling}('Y-m-d', $s)"), &[CLOCK, ZONE]);
         proves(params, &format!("{spelling}('!Y-m-d', $s)"), &[ZONE]);
         proves(params, &format!("{spelling}('Y-m-d|', $s)"), &[ZONE]);
-        proves(params, &format!("{spelling}('\\\\!Y-m-d', $s)"), &[ZONE, CLOCK]);
-        proves(params, &format!("{spelling}('Y-m-d e', $s)"), &[ZONE, CLOCK]);
+        proves(params, &format!("{spelling}('\\\\!Y-m-d', $s)"), &[CLOCK, ZONE]);
+        proves(params, &format!("{spelling}('Y-m-d e', $s)"), &[CLOCK, ZONE]);
         // A `!` after a zone conversion keeps the zone flag and the clock's DST flag (§3.17).
-        proves(params, &format!("{spelling}('e !Y-m-d H:i', $s)"), &[ZONE, CLOCK]);
+        proves(params, &format!("{spelling}('e !Y-m-d H:i', $s)"), &[CLOCK, ZONE]);
         proves(params, &format!("{spelling}('!Y-m-d H:i e', $s)"), &[ZONE]);
         carries(params, &format!("{spelling}('Y-m-d', $s, $tz)"), &[CLOCK]);
         carries(params, &format!("{spelling}('!Y-m-d', $s, $tz)"), &[]);
@@ -140,10 +140,10 @@ fn a_subclass_forwarding_to_the_engine() {
                function moment() { return new Moment('@0'); }\n";
     assert_eq!(summary_of(src, "Day::__construct").labels, [ZONE]);
     assert_eq!(summary_of(src, "Instant::__construct").labels, [CLOCK]);
-    assert_eq!(summary_of(src, "Moment::__construct").labels, [ZONE, CLOCK]);
+    assert_eq!(summary_of(src, "Moment::__construct").labels, [CLOCK, ZONE]);
     assert_eq!(summary_of(src, "day").labels, [ZONE]);
     // The literal reaches the project constructor, not the engine's: the row stays whole.
-    assert_eq!(summary_of(src, "moment").labels, [ZONE, CLOCK]);
+    assert_eq!(summary_of(src, "moment").labels, [CLOCK, ZONE]);
 }
 
 /// The copying factories read neither.

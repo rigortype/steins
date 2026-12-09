@@ -145,8 +145,8 @@ fn the_residue_readers_and_writers_match_php() {
 /// has no bcmath read.
 #[test]
 fn the_catalog_rows_name_the_cell_the_probes_touch() {
-    let ini_read = "global.read.setting.ini";
-    let ini_write = "global.write.setting.ini";
+    let ini_read = "reads-global.ini";
+    let ini_write = "writes-global.ini";
     for name in ["bcadd", "bcscale", "error_reporting", "get_include_path", "set_include_path"] {
         assert!(effect_labels(name).is_some_and(|l| l.contains(&ini_read)), "{name}");
     }

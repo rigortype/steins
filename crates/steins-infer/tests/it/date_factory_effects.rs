@@ -33,8 +33,8 @@ fn labels_exceeded(src: &str) -> Vec<String> {
         .collect()
 }
 
-const ZONE: &str = "global.read.setting.timezone";
-const CLOCK: &str = "nondet.time";
+const ZONE: &str = "reads-global.timezone";
+const CLOCK: &str = "nondeterministic.time";
 
 #[test]
 fn date_create_reads_the_zone_and_the_clock_as_new_datetime_does() {
@@ -44,12 +44,12 @@ fn date_create_reads_the_zone_and_the_clock_as_new_datetime_does() {
     assert_eq!(
         messages,
         [
-            "date_create() has effect global.read.setting.timezone, but now() is declared @phpstan-pure",
-            "date_create() has effect nondet.time, but now() is declared @phpstan-pure",
+            "date_create() has effect reads-global.timezone, but now() is declared @phpstan-pure",
+            "date_create() has effect nondeterministic.time, but now() is declared @phpstan-pure",
         ]
     );
     let s = summary(src, "now");
-    assert_eq!(s.labels, [ZONE, CLOCK]);
+    assert_eq!(s.labels, [CLOCK, ZONE]);
     assert!(s.exhaustive, "{s:?}");
     // The constructor it spells, for comparison.
     let ctor = "<?php\n/** @pure */\nfunction now(): \\DateTime { return new \\DateTime(); }\n";
@@ -109,10 +109,10 @@ fn a_subclass_that_does_not_override_the_factory_runs_the_engines() {
     let f = exceeded(src);
     let messages: Vec<&str> = f.iter().map(|d| d.message.as_str()).collect();
     assert_eq!(messages.len(), 3, "{f:#?}");
-    assert!(messages[0].starts_with("Moment::createFromFormat() has effect global.read.setting.timezone"), "{messages:?}");
-    assert!(messages[1].starts_with("Moment::createFromFormat() has effect nondet.time"), "{messages:?}");
+    assert!(messages[0].starts_with("Moment::createFromFormat() has effect reads-global.timezone"), "{messages:?}");
+    assert!(messages[1].starts_with("Moment::createFromFormat() has effect nondeterministic.time"), "{messages:?}");
     // `parent::` reads the arguments of its own call: the reset drops the clock.
-    assert!(messages[2].starts_with("parent::createFromFormat() has effect global.read.setting.timezone"), "{messages:?}");
+    assert!(messages[2].starts_with("parent::createFromFormat() has effect reads-global.timezone"), "{messages:?}");
 }
 
 #[test]

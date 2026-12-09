@@ -10,7 +10,7 @@
 //! verdict is read both ways, as the other oracles do: a call the gate proves (`Some(true)`) must
 //! have moved an entry, a call it drops (`Some(false)`) must have moved neither, and a call it
 //! leaves undecided is checked for nothing but the movement the row records. Both entries are the
-//! one cell (`global.read.setting.precision`, registered by S3), so `ini_set` of either name is
+//! one cell (`reads-global.precision`, registered by S3), so `ini_set` of either name is
 //! its write.
 //!
 //! The probe value is `1234.5678`, which prints differently at `3` digits (`1.23E+3`) under both
@@ -26,7 +26,7 @@ use steins_catalog::{
 
 use super::locale_oracle::oracle_unavailable;
 
-const PRECISION: &str = "global.read.setting.precision";
+const PRECISION: &str = "reads-global.precision";
 
 /// What the catalog says of the call a row probes.
 enum Verdict {

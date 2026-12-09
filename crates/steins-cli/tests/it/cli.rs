@@ -257,7 +257,7 @@ fn annotate_prints_all_fact_kinds_and_exhaustiveness_marker() {
     // 1. Effects: proven-empty, a proven io write, non-exhaustive `…?` marker.
     assert!(out.contains("function price(): string"), "source reprinted");
     assert!(out.contains("//=> effects: {}"), "proven effect-free body, got:\n{out}");
-    assert!(out.contains("//=> effects: {io.fs.write}"), "proven io.fs.write, got:\n{out}");
+    assert!(out.contains("//=> effects: {io.files.write}"), "proven io.files.write, got:\n{out}");
     assert!(out.contains("//=> effects: {…?}"), "non-exhaustive marker, got:\n{out}");
 
     // 2. Value facts: a folded builtin, a const-fn return, a plain literal.
@@ -288,7 +288,7 @@ fn annotate_no_php_drops_folded_value_keeps_the_rest() {
     assert!(sound.stdout.contains(r#"//=> $named = "abc""#), "const-fn value stays");
     assert!(sound.stdout.contains("//=> $count = 42"), "literal stays");
     assert!(sound.stdout.contains("//=> $box: Box (exact)"), "exact class stays");
-    assert!(sound.stdout.contains("//=> effects: {io.fs.write}"), "effects stay");
+    assert!(sound.stdout.contains("//=> effects: {io.files.write}"), "effects stay");
     assert!(sound.stdout.contains("//=> ✗ type.argument-mismatch"), "finding stays");
     assert!(
         sound.stderr.contains("running as sound subset (no PHP sidecar)"),
@@ -320,7 +320,7 @@ fn annotate_json_shape_pins_colored_pure_and_tainted_functions() {
 
     // A colored function (calls file_put_contents): one proven label, exhaustive.
     let writer = by_name("writer");
-    assert_eq!(writer["effects"], serde_json::json!(["io.fs.write"]));
+    assert_eq!(writer["effects"], serde_json::json!(["io.files.write"]));
     assert_eq!(writer["declared"], serde_json::json!([]));
     assert_eq!(writer["exhaustive"], serde_json::json!(true));
 
@@ -336,7 +336,7 @@ fn annotate_json_shape_pins_colored_pure_and_tainted_functions() {
     // discharging the taint so `exhaustive` stays true.
     let stamp = by_name("stamp");
     assert_eq!(stamp["effects"], serde_json::json!([]));
-    assert_eq!(stamp["declared"], serde_json::json!(["nondet.time"]));
+    assert_eq!(stamp["declared"], serde_json::json!(["nondeterministic.time"]));
     assert_eq!(stamp["exhaustive"], serde_json::json!(true));
 
     // Gap kinds (ADR-0099 §5) name the cause of each lane's `…?`, and are always
@@ -361,10 +361,10 @@ fn annotate_json_is_opt_in_default_format_stays_the_text_margin() {
     let path = fixture("annotate/annotate.php");
     let r = run(&["annotate", path.to_str().unwrap()]);
     assert_eq!(r.code, 0);
-    assert!(r.stdout.contains("//=> effects: {io.fs.write}"), "text margin unchanged, got:\n{}", r.stdout);
+    assert!(r.stdout.contains("//=> effects: {io.files.write}"), "text margin unchanged, got:\n{}", r.stdout);
     // The same declared bound the JSON reports, in the margin's own spelling.
     assert!(
-        r.stdout.contains("//=> effects: {≤nondet.time}"),
+        r.stdout.contains("//=> effects: {≤nondeterministic.time}"),
         "declared lane in the margin, got:\n{}",
         r.stdout
     );

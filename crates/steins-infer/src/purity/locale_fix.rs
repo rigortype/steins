@@ -35,7 +35,7 @@ pub(crate) const FIX_TITLE: &str = concat!(
 );
 
 /// The label the fix removes.
-pub(crate) const LOCALE: &str = "global.read.setting.locale";
+pub(crate) const LOCALE: &str = "reads-global.locale";
 
 /// The edits that spell every locale-reading conversion of `hit`'s literal format
 /// locale-independent, or `None` where the site is not a plain printf-family call with a literal

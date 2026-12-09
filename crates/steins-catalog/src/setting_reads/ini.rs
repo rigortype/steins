@@ -22,9 +22,9 @@
 //! tests below pin.
 //!
 //! A `$scale` the scan cannot show is **undecided**, and the row keeps the read, as the clock
-//! gate keeps `nondet.time` ([`crate::setting_reads::clock`]): the label is an upper bound there
-//! and no `value-dependent-read` gap is raised. The `$scale` is shown **not to be `null`** through
-//! the same [`GateArg::NonNull`] evidence the time family uses (ADR-0101 §3.14).
+//! gate keeps `nondeterministic.time` ([`crate::setting_reads::clock`]): the label is an upper
+//! bound there and no `value-dependent-read` gap is raised. The `$scale` is shown **not to be
+//! `null`** through the same [`GateArg::NonNull`] evidence the time family uses (ADR-0101 §3.14).
 
 use super::GateArg;
 

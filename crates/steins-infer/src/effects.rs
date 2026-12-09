@@ -66,7 +66,7 @@ impl DeclEffects {
 /// Reduce a label multiset to its **normal form**: sorted, deduplicated, with
 /// every label some *other* member already subsumes dropped (ADR-0018
 /// segment-aware prefix subsumption, [`steins_catalog::subsumes`]). E.g.
-/// `{io.fs.read, io.fs}` → `{io.fs}`. Sorting is lexicographic, matching
+/// `{io.files.read, io.files}` → `{io.files}`. Sorting is lexicographic, matching
 /// `annotate`'s print order, so margin and written tag share one vocabulary.
 #[must_use]
 pub fn normalize_labels(labels: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -207,13 +207,16 @@ mod tests {
 
     #[test]
     fn subsumed_labels_drop_out() {
-        assert_eq!(norm(&["io.fs.read", "io.fs"]), vec!["io.fs"]);
-        assert_eq!(norm(&["io.fs", "io.fs.read", "io"]), vec!["io"]);
+        assert_eq!(norm(&["io.files.read", "io.files"]), vec!["io.files"]);
+        assert_eq!(norm(&["io.files", "io.files.read", "io"]), vec!["io"]);
     }
 
     #[test]
     fn siblings_and_duplicates() {
-        assert_eq!(norm(&["io.fs.write", "io.fs.read"]), vec!["io.fs.read", "io.fs.write"]);
+        assert_eq!(
+            norm(&["io.files.write", "io.files.read"]),
+            vec!["io.files.read", "io.files.write"]
+        );
         assert_eq!(norm(&["io", "io"]), vec!["io"]);
         // A non-segment prefix is not subsumption (ADR-0018): `io` keeps `iota`.
         assert_eq!(norm(&["iota", "io"]), vec!["io", "iota"]);

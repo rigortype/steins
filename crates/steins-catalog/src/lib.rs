@@ -227,6 +227,7 @@ pub use labels::{
     known_labels,
     nearest_label,
     retired_label,
+    retired_label_under,
     subsumes,
 };
 

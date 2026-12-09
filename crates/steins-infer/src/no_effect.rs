@@ -45,21 +45,21 @@ use crate::{
 /// The effect labels a **discarded** call may carry and still be a dead
 /// statement (ADR-0096 §2). Read as a set of subsumption roots: a proven label
 /// qualifies when one of these covers it (ADR-0018's dot-path order), so
-/// `io.fs.read` admits itself and nothing wider.
+/// `io.files.read` admits itself and nothing wider.
 ///
 /// Each member is a judgment call, and so is each exclusion:
 ///
-/// * `global.read` / `nondet.time` — reading a value and then throwing it away
+/// * `reads-global` / `nondeterministic.time` — reading a value and then throwing it away
 ///   changes nothing. `time();` is the case the curated boolean structurally
 ///   could not express: `time` is impure and never foldable, and discarding its
 ///   result is still dead code.
-/// * `nondet.random` is **excluded** (amended 2026-12-09): a draw from the
+/// * `nondeterministic.random` is **excluded** (amended 2026-12-09): a draw from the
 ///   seedable generator advances the state a later `mt_rand()` reads, so
 ///   `mt_srand(42); rand(); mt_rand()` is not `mt_srand(42); mt_rand()`.
 ///   Throwing the answer away does *not* leave the world as it was. A
 ///   CSPRNG-only carve-out (`random_int`, `random_bytes`) would buy nothing:
 ///   both carry a throw row and decline earlier.
-/// * `io.fs.read` — declines to count the atime a read updates. A filesystem
+/// * `io.files.read` — declines to count the atime a read updates. A filesystem
 ///   read performed for its timestamp is a program nobody writes. The label is
 ///   **policy-reserved and inert in this slice**: it is only ever minted by
 ///   [`steins_catalog::narrowed_stream_labels`], which the effects pass calls and
@@ -68,7 +68,7 @@ use crate::{
 ///   advances its position, so `fgets($h);` is how a program skips a line.
 /// * `mutate.local` is **excluded**: `sort($rows);` is *called* for the
 ///   caller-visible mutation, and its return value is the thing nobody wants.
-const DISCARDABLE: &[&str] = &["global.read", "nondet.time", "io.fs.read"];
+const DISCARDABLE: &[&str] = &["reads-global", "nondeterministic.time", "io.files.read"];
 
 /// Names the catalog colours pure and the argument bar would admit, refused
 /// here because a literal call to them can still **raise an engine diagnostic
@@ -388,15 +388,15 @@ mod tests {
     use steins_domain::PhpStr;
     use steins_syntax::ArgValue;
 
-    /// ADR-0101 §2.2: a locale read is a `global.read` child, so it is
+    /// ADR-0101 §2.2: a locale read is a `reads-global` child, so it is
     /// discardable by prefix with no row of its own (throwing the read away
     /// leaves the world as it was), and the cell's write is not.
     #[test]
     fn the_locale_read_is_discardable_and_its_write_is_not() {
-        assert!(discardable("global.read.setting.locale"));
-        assert!(discardable("global.read.setting"));
-        assert!(!discardable("global.write.setting.locale"));
-        assert!(!discardable("global.write"));
+        assert!(discardable("reads-global.locale"));
+        assert!(discardable("reads-global"));
+        assert!(!discardable("writes-global.locale"));
+        assert!(!discardable("writes-global"));
     }
 
     /// A refusal row is held to a name the rest of the predicate would judge:

@@ -136,7 +136,7 @@ fn an_effect_outside_the_discardable_set_is_silence() {
 fn a_draw_from_the_seedable_prng_is_not_a_dead_statement() {
     // `mt_srand(42); $a = mt_rand(); mt_srand(42); rand(); $b = mt_rand();` leaves
     // `$a !== $b` (PHP 8.6): a discarded draw advances the generator state a later draw reads,
-    // so `nondet.random` is not discardable (ADR-0096 §2, amended 2026-12-09). `mt_rand`,
+    // so `nondeterministic.random` is not discardable (ADR-0096 §2, amended 2026-12-09). `mt_rand`,
     // `random_int` and `random_bytes` are silent on their throw rows already, `shuffle` on its
     // out-parameter row, and `lcg_value`, `str_shuffle` and `array_rand` carry no colour; the
     // rows below pin that every spelling stays silent whichever leg is later edited.
@@ -154,7 +154,7 @@ fn a_draw_from_the_seedable_prng_is_not_a_dead_statement() {
 #[test]
 fn a_builtin_that_writes_through_an_argument_is_silence() {
     // `shuffle` is the name where the two catalog axes both fire: its colour
-    // (`nondet.random`) is discardable and its by-ref out-parameter row is the
+    // (`nondeterministic.random`) is discardable and its by-ref out-parameter row is the
     // whole reason the call was written. The out-parameter row decides.
     silent("array $rows", "shuffle($rows)", "the call writes through its argument");
 }

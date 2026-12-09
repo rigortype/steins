@@ -27,9 +27,9 @@ use steins_catalog::{GateArg, SettingCell, clock_gate, effect_labels, ini_cell};
 
 use super::locale_oracle::oracle_unavailable;
 
-const ZONE: &str = "global.read.setting.timezone";
-const ZONE_WRITE: &str = "global.write.setting.timezone";
-const CLOCK: &str = "nondet.time";
+const ZONE: &str = "reads-global.timezone";
+const ZONE_WRITE: &str = "writes-global.timezone";
+const CLOCK: &str = "nondeterministic.time";
 
 /// What the catalog says of the call a zone row probes.
 #[derive(Clone, Copy)]

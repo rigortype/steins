@@ -262,12 +262,14 @@ fn envelope(src: &str) -> Option<EffectEnvelope> {
 
 #[test]
 fn recognizes_effect_with_string_literal_labels() {
-    let e = envelope("<?php #[\\Steins\\Effect('io', 'nondet.time')] function f(): void {}")
+    let e = envelope(
+        "<?php #[\\Steins\\Effect('io', 'nondeterministic.time')] function f(): void {}",
+    )
         .expect("recognized");
-    assert_eq!(e.labels, vec!["io".to_owned(), "nondet.time".to_owned()]);
+    assert_eq!(e.labels, vec!["io".to_owned(), "nondeterministic.time".to_owned()]);
 
-    let e = envelope("<?php #[Steins\\Effect('io.fs.read')] function f(): void {}").expect("qualified");
-    assert_eq!(e.labels, vec!["io.fs.read".to_owned()]);
+    let e = envelope("<?php #[Steins\\Effect('io.files.read')] function f(): void {}").expect("qualified");
+    assert_eq!(e.labels, vec!["io.files.read".to_owned()]);
 }
 
 #[test]
@@ -276,9 +278,11 @@ fn recognizes_effect_via_use_alias() {
         .expect("bare with use");
     assert_eq!(e.labels, vec!["io".to_owned()]);
 
-    let e = envelope("<?php\nuse Steins\\Effect as Fx;\n#[Fx('nondet')] function f(): void {}")
+    let e = envelope(
+        "<?php\nuse Steins\\Effect as Fx;\n#[Fx('nondeterministic')] function f(): void {}",
+    )
         .expect("aliased");
-    assert_eq!(e.labels, vec!["nondet".to_owned()]);
+    assert_eq!(e.labels, vec!["nondeterministic".to_owned()]);
 
     assert!(envelope("<?php #[Effect('io')] function f(): void {}").is_none());
 }

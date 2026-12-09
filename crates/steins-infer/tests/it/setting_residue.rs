@@ -3,7 +3,7 @@
 //! shown not to be `null` (a literal, a typed parameter) drops the read, and an undecided scale
 //! keeps the label as the clock gate does. `bcscale` and `error_reporting` read on every call and
 //! write only when given a value; `set_include_path` reads and writes its entry, `set_time_limit`
-//! writes `max_execution_time`, and `ini_get_all` reads the parent `global.read.setting`.
+//! writes `max_execution_time`, and `ini_get_all` reads the parent `reads-global`.
 //!
 //! Each verdict is one that `php` 8.5 shows (`crates/steins-catalog/tests/it/setting_ini_oracle.rs`
 //! runs the probes); the tests here pin what the infer pass does with the call.
@@ -11,8 +11,8 @@
 use steins_infer::{EffectSummary, effect_summary};
 use steins_syntax::SourceTree;
 
-const INI: (&str, &str) = ("global.read.setting.ini", "global.write.setting.ini");
-const SETTING_READ: &str = "global.read.setting";
+const INI: (&str, &str) = ("reads-global.ini", "writes-global.ini");
+const SETTING_READ: &str = "reads-global";
 
 fn summary(src: &str) -> EffectSummary {
     let tree = SourceTree::parse(src);

@@ -58,7 +58,7 @@ function now(): int { return 1; }\n\
 function f2(): int { return 1; }\n";
 
 /// Every function in each layout calls `time()`, so every one of them carries
-/// `nondet.time`.
+/// `nondeterministic.time`.
 struct Layout {
     source: &'static str,
     margin: &'static str,
@@ -69,32 +69,35 @@ struct Layout {
 const LAYOUTS: &[Layout] = &[
     Layout {
         source: "<?php\nfunction a(): int\n{\n    return time();\n}\n",
-        margin: "<?php\nfunction a(): int  //=> effects: {nondet.time}\n{\n    return time();\n}\n",
+        margin: "<?php\nfunction a(): int  //=> effects: {nondeterministic.time}\n{\n    \
+                 return time();\n}\n",
         functions: &[("a", 2)],
     },
     Layout {
         source: "<?php\n\nfunction a(): int\n{\n    return time();\n}\n",
-        margin: "<?php\n\nfunction a(): int  //=> effects: {nondet.time}\n{\n    return time();\n}\n",
+        margin: "<?php\n\nfunction a(): int  //=> effects: {nondeterministic.time}\n{\n    return time();\n}\n",
         functions: &[("a", 3)],
     },
     Layout {
         source: "<?php\nfunction stamp(): int { return time(); }\n",
-        margin: "<?php\nfunction stamp(): int { return time(); } //=> effects: {nondet.time}\n",
+        margin: "<?php\nfunction stamp(): int { return time(); } \
+                 //=> effects: {nondeterministic.time}\n",
         functions: &[("stamp", 2)],
     },
     Layout {
         source: "<?php\n\nfunction stamp(): int { return time(); }\n",
-        margin: "<?php\n\nfunction stamp(): int { return time(); } //=> effects: {nondet.time}\n",
+        margin: "<?php\n\nfunction stamp(): int { return time(); } \
+                 //=> effects: {nondeterministic.time}\n",
         functions: &[("stamp", 3)],
     },
     Layout {
         source: "<?php\nfunction stampx(): int\n{\n    return time();\n}\nfunction now(): int\n{\n    return time();\n}\n",
-        margin: "<?php\nfunction stampx(): int //=> effects: {nondet.time}\n{\n    return time();\n}\nfunction now(): int    //=> effects: {nondet.time}\n{\n    return time();\n}\n",
+        margin: "<?php\nfunction stampx(): int //=> effects: {nondeterministic.time}\n{\n    return time();\n}\nfunction now(): int    //=> effects: {nondeterministic.time}\n{\n    return time();\n}\n",
         functions: &[("stampx", 2), ("now", 6)],
     },
     Layout {
         source: "<?php\nfunction f2(): int {\n    return time();\n}\nfunction stampx(): int\n{\n    return time();\n}\n",
-        margin: "<?php\nfunction f2(): int {   //=> effects: {nondet.time}\n    return time();\n}\nfunction stampx(): int //=> effects: {nondet.time}\n{\n    return time();\n}\n",
+        margin: "<?php\nfunction f2(): int {   //=> effects: {nondeterministic.time}\n    return time();\n}\nfunction stampx(): int //=> effects: {nondeterministic.time}\n{\n    return time();\n}\n",
         functions: &[("f2", 2), ("stampx", 5)],
     },
 ];
@@ -107,7 +110,7 @@ fn assert_json(stdout: &str, expected: &[(&str, u32)], layout: &str) {
             serde_json::json!({
                 "name": name,
                 "line": line,
-                "effects": ["nondet.time"],
+                "effects": ["nondeterministic.time"],
                 "declared": [],
                 "exhaustive": true,
                 "gaps": [],
@@ -163,14 +166,20 @@ if (PHP_OS_FAMILY === 'Windows') {\n\
     let margins: Vec<&str> = text.lines().filter_map(|l| l.split_once("//=> ").map(|(_, m)| m)).collect();
     assert_eq!(
         margins,
-        ["effects: {nondet.random, nondet.time}; throws: {RuntimeException}"; 2],
+        [
+            "effects: {nondeterministic.random, nondeterministic.time}; throws: {RuntimeException}";
+            2
+        ],
         "got:\n{text}"
     );
     let doc: serde_json::Value =
         serde_json::from_str(&annotate(&dir, &["--format", "json"])).expect("valid json object");
     for (entry, line) in doc["functions"].as_array().expect("functions array").iter().zip([3, 9]) {
         assert_eq!(entry["line"], serde_json::json!(line), "got:\n{doc}");
-        assert_eq!(entry["effects"], serde_json::json!(["nondet.random", "nondet.time"]));
+        assert_eq!(
+            entry["effects"],
+            serde_json::json!(["nondeterministic.random", "nondeterministic.time"])
+        );
         assert_eq!(entry["exhaustive"], serde_json::json!(true));
     }
 }

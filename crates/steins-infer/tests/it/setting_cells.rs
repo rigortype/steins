@@ -2,7 +2,7 @@
 //! (ADR-0101 §3.11, issue #1000, S6-core): `ini_get('precision')` is the precision cell's read,
 //! `ini_set('date.timezone', …)` the timezone cell's read (it returns the old value) and write,
 //! and a name no cell owns, a name the call does not spell, and a call whose arguments are not
-//! the function's own keep the coarse `global.read` and `global.write`. The value an `ini_set`
+//! the function's own keep the coarse `reads-global` and `writes-global`. The value an `ini_set`
 //! stores is rendered as a string first, which reads `precision` where it is a float.
 //!
 //! S6-core colours no other row: every locale verdict of S1 to S5 reads as it did, which the last
@@ -12,11 +12,11 @@ use steins_infer::{Diagnostic, EFFECT_ID, EffectSummary, check, effect_summary};
 use steins_syntax::SourceTree;
 
 const DEPENDS: &str = "value-dependent-read";
-const COARSE_READ: &str = "global.read";
-const COARSE_WRITE: &str = "global.write";
-const LOCALE_READ: &str = "global.read.setting.locale";
-const ENV_READ: &str = "global.read.setting.env";
-const ENV_WRITE: &str = "global.write.setting.env";
+const COARSE_READ: &str = "reads-global";
+const COARSE_WRITE: &str = "writes-global";
+const LOCALE_READ: &str = "reads-global.locale";
+const ENV_READ: &str = "reads-global.env";
+const ENV_WRITE: &str = "writes-global.env";
 
 fn summary(src: &str) -> EffectSummary {
     let tree = SourceTree::parse(src);
@@ -51,10 +51,10 @@ fn labels(signature: &str, call: &str, expected: &[&str]) {
     assert_eq!(s.labels, expected, "{call}: {s:?}");
 }
 
-const PRECISION: (&str, &str) = ("global.read.setting.precision", "global.write.setting.precision");
-const TIMEZONE: (&str, &str) = ("global.read.setting.timezone", "global.write.setting.timezone");
-const ENCODING: (&str, &str) = ("global.read.setting.encoding", "global.write.setting.encoding");
-const INI: (&str, &str) = ("global.read.setting.ini", "global.write.setting.ini");
+const PRECISION: (&str, &str) = ("reads-global.precision", "writes-global.precision");
+const TIMEZONE: (&str, &str) = ("reads-global.timezone", "writes-global.timezone");
+const ENCODING: (&str, &str) = ("reads-global.encoding", "writes-global.encoding");
+const INI: (&str, &str) = ("reads-global.ini", "writes-global.ini");
 
 /// Every option name the table owns, with the cell php-src shows it feeding.
 const NAMES: [(&str, (&str, &str)); 23] = [
@@ -114,7 +114,7 @@ fn ini_set_and_alter_read_and_write_the_cell_and_restore_writes_it() {
 /// The value an `ini_set` or `ini_alter` stores is converted to a string first, and a float is
 /// rendered through `precision` (`ini_set('include_path', 1234.5678)` stores `1.23E+3` under
 /// `precision=3`, witnessed). The three-way rule of ADR-0101 §3.2 over the value: shown a float
-/// is the proven `global.read.setting.precision`, shown no float reads nothing, anything else is
+/// is the proven `reads-global.precision`, shown no float reads nothing, anything else is
 /// the `value-dependent-read` gap and no label. The cell's own read and write are there either
 /// way.
 #[test]
@@ -199,7 +199,7 @@ fn an_unmapped_name_keeps_the_coarse_row() {
         labels("", &format!("ini_restore('{name}')"), &[COARSE_WRITE]);
     }
     // `ini_parse_quantity` reads no entry; `ini_get_all` is the parent setting label (S6e).
-    labels("", "ini_get_all('date')", &["global.read.setting"]);
+    labels("", "ini_get_all('date')", &["reads-global"]);
 }
 
 /// A call whose argument count is not the function's own raises before it touches an entry, so
@@ -235,43 +235,45 @@ fn an_envelope_admits_the_cell_it_names_and_the_parents() {
     let read = "return ini_get('precision');";
     let set = "return ini_set('date.timezone', 'UTC');";
     let restore = "ini_restore('date.timezone'); return 1;";
-    for declared in ["'global.read.setting.precision'", "'global.read.setting'", "'global.read'", "'global'"] {
+    for declared in ["'reads-global.precision'", "'reads-global'"] {
         assert!(at(declared, read).is_empty(), "{declared}: {:#?}", at(declared, read));
     }
     // The old value is a read: an `ini_set` needs both halves, and `ini_restore` only the write.
     for declared in [
-        "'global.read.setting.timezone', 'global.write.setting.timezone'",
-        "'global.read.setting', 'global.write.setting'",
-        "'global.read', 'global.write'",
-        "'global'",
+        "'reads-global.timezone', 'writes-global.timezone'",
+        "'reads-global', 'writes-global'",
     ] {
         assert!(at(declared, set).is_empty(), "{declared}: {:#?}", at(declared, set));
     }
-    for declared in ["'global.write.setting.timezone'", "'global.write.setting'", "'global.write'"] {
+    for declared in ["'writes-global.timezone'", "'writes-global'"] {
         assert!(at(declared, restore).is_empty(), "{declared}: {:#?}", at(declared, restore));
     }
+    // ADR-0107: a declared `global` has no successor, so it admits nothing (V: it admitted
+    // `ini_set` and `ini_get` before); the unknown-label finding is pinned with the
+    // vocabulary tests.
+    assert_eq!(at("'global'", set).len(), 2, "both halves of the call exceed it");
     // The write alone does not cover `ini_set`: it names the cell's read as the excess.
-    for declared in ["'global.write.setting.timezone'", "'global.write'"] {
+    for declared in ["'writes-global.timezone'", "'writes-global'"] {
         let d = at(declared, set);
         assert_eq!(d.len(), 1, "{declared}: {d:#?}");
-        assert!(d[0].message.contains("global.read.setting.timezone"), "{}", d[0].message);
+        assert!(d[0].message.contains("reads-global.timezone"), "{}", d[0].message);
     }
     // Another cell's read does not cover it, and neither does the other direction.
     for declared in [
-        "'global.read.setting.timezone'", "'global.read.setting.locale'",
-        "'global.write.setting.precision'", "'global.write'",
+        "'reads-global.timezone'", "'reads-global.locale'",
+        "'writes-global.precision'", "'writes-global'",
     ] {
         let d = at(declared, read);
         assert_eq!(d.len(), 1, "{declared}: {d:#?}");
-        assert!(d[0].message.contains("global.read.setting.precision"), "{}", d[0].message);
+        assert!(d[0].message.contains("reads-global.precision"), "{}", d[0].message);
     }
-    let d = at("'global.read.setting.timezone', 'global.write.setting.precision'", set);
+    let d = at("'reads-global.timezone', 'writes-global.precision'", set);
     assert_eq!(d.len(), 1, "{d:#?}");
-    assert!(d[0].message.contains("global.write.setting.timezone"), "{}", d[0].message);
+    assert!(d[0].message.contains("writes-global.timezone"), "{}", d[0].message);
     // A pure function over a read of a cell reports it, as over any setting read.
     let pure = findings("<?php\n#[\\Steins\\Pure]\nfunction f(): mixed { return ini_get('include_path'); }\n");
     assert_eq!(pure.len(), 1, "{pure:#?}");
-    assert!(pure[0].message.contains("global.read.setting.ini"), "{}", pure[0].message);
+    assert!(pure[0].message.contains("reads-global.ini"), "{}", pure[0].message);
 }
 
 /// What must not move: the locale rows of S1 to S5 read as they did, beside the new cells. The
@@ -290,12 +292,12 @@ fn the_environment_block_is_what_getenv_reads_and_putenv_writes() {
     labels("", "putenv('A')", &[ENV_WRITE]);
     // `$_ENV` is a startup copy; a read of it is no setting read.
     let s = row("", "return $_ENV['A'];");
-    assert!(!s.labels.iter().any(|l| l.contains("setting.env")), "{s:?}");
+    assert!(!s.labels.iter().any(|l| l.contains("global.env")), "{s:?}");
 }
 
 #[test]
 fn the_locale_verdicts_of_s1_to_s5_are_unchanged() {
-    let write = "global.write.setting.locale";
+    let write = "writes-global.locale";
     for call in [
         "sprintf('%f', 1.5)", "localeconv()", "strcoll($s, $s)", "basename($s)",
         "ctype_alpha('a')", "strftime('%A')", "sort($a, SORT_LOCALE_STRING)",
@@ -303,7 +305,7 @@ fn the_locale_verdicts_of_s1_to_s5_are_unchanged() {
     ] {
         let s = row("string $s, array $a", &format!("return {call};"));
         assert!(s.labels.iter().any(|l| l == LOCALE_READ), "{call}: {s:?}");
-        assert!(s.labels.iter().all(|l| !l.contains("setting.ini")), "{call}: {s:?}");
+        assert!(s.labels.iter().all(|l| !l.contains("global.ini")), "{call}: {s:?}");
     }
     for call in [
         "sprintf('%d', 1)", "ctype_alpha('')", "sort($a)", "preg_match('/\\d/', $s)",

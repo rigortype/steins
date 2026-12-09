@@ -130,7 +130,7 @@ fn eval_and_include_exceed_a_pure_envelope_under_contracts() {
         r.stdout
     );
     assert!(
-        r.stdout.contains("include has effect io.fs.read, but inc() is declared @phpstan-pure"),
+        r.stdout.contains("include has effect io.files.read, but inc() is declared @phpstan-pure"),
         "got:\n{}",
         r.stdout
     );

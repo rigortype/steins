@@ -11,7 +11,7 @@
 use steins_infer::{Diagnostic, EFFECT_ID, EffectSummary, check, effect_summary};
 use steins_syntax::SourceTree;
 
-const READ: &str = "global.read.setting.locale";
+const READ: &str = "reads-global.locale";
 const DEPENDS: &str = "value-dependent-read";
 
 fn summary(src: &str, symbol: &str) -> EffectSummary {
@@ -167,19 +167,19 @@ fn parse_url_reads_by_the_shape_of_a_literal_url() {
 /// the row of `strftime` (ADR-0101 §3.14), and `gmstrftime` reads no zone.
 #[test]
 fn strftime_reads_the_locale_only_for_the_conversions_that_name_it() {
-    const ZONE: &str = "global.read.setting.timezone";
+    const ZONE: &str = "reads-global.timezone";
     for call in ["strftime('%A')", "strftime('%x %X')"] {
-        proves("int $t", call, &[READ, ZONE, "nondet.time"]);
+        proves("int $t", call, &["nondeterministic.time", READ, ZONE]);
     }
     // An `int` timestamp is supplied, so the clock goes (ADR-0101 §3.14).
     proves("int $t", "strftime('%a %d %b', $t)", &[READ, ZONE]);
     proves("int $t", "gmstrftime('%c', 0)", &[READ]);
-    proves("int $t", "strftime('')", &[ZONE, "nondet.time"]);
+    proves("int $t", "strftime('')", &["nondeterministic.time", ZONE]);
     proves("int $t", "strftime('%Y-%m-%d %H:%M:%S', $t)", &[ZONE]);
     proves("int $t", "strftime('%s', 0)", &[ZONE]);
     proves("int $t", "gmstrftime('%%', $t)", &[]);
     for call in ["strftime($f)", "strftime('%A %Q')", "strftime('%Ed')", "strftime('%')"] {
-        depends("string $f, int $t", call, &[ZONE, "nondet.time"]);
+        depends("string $f, int $t", call, &["nondeterministic.time", ZONE]);
     }
     depends("string $f, int $t", "strftime($f, $t)", &[ZONE]);
 }
@@ -254,7 +254,7 @@ fn a_sort_reads_the_locale_only_under_a_flag_that_does() {
         ] {
             let call = format!("{name}($a, {flags})");
             let s = row("array $a", &format!("{call};"));
-            assert_eq!(s.labels, [READ, "mutate.local"], "{call}: {s:?}");
+            assert_eq!(s.labels, ["mutate.local", READ], "{call}: {s:?}");
             assert!(!s.gaps.contains(&DEPENDS), "{call}: {s:?}");
         }
     }
@@ -361,13 +361,13 @@ fn setlocale_with_a_literal_zero_is_a_read_and_no_write() {
         "setlocale(LC_ALL, ['0'])",
     ] {
         let s = row("string $l", &format!("return {call};"));
-        let want = ["global.read.setting.env", "global.write.setting.locale"];
+        let want = ["reads-global.env", "writes-global.locale"];
         assert_eq!(s.labels, want, "{call}: {s:?}");
     }
     // The write of a named locale is unchanged, and the environment read of `''` stays.
-    proves("", "setlocale(LC_ALL, 'C')", &["global.write.setting.locale"]);
+    proves("", "setlocale(LC_ALL, 'C')", &["writes-global.locale"]);
     let s = row("", "return setlocale(LC_ALL, '');");
-    assert_eq!(s.labels, ["global.read.setting.env", "global.write.setting.locale"], "{s:?}");
+    assert_eq!(s.labels, ["reads-global.env", "writes-global.locale"], "{s:?}");
 }
 
 /// A builtin handed over as a callback is called with arguments the invoker chooses: the
@@ -390,14 +390,14 @@ fn a_pure_envelope_over_a_locale_reader_is_exceeded() {
     let pure = "<?php\n#[\\Steins\\Pure]\nfunction f(): bool { return ctype_alpha('a'); }\n";
     let d = findings(pure);
     assert_eq!(d.len(), 1, "{d:#?}");
-    assert!(d[0].message.contains("global.read.setting.locale"), "{}", d[0].message);
-    let admitted = "<?php\n#[\\Steins\\Effect('global.read')]\nfunction f(): bool { return ctype_alpha('a'); }\n";
+    assert!(d[0].message.contains("reads-global.locale"), "{}", d[0].message);
+    let admitted = "<?php\n#[\\Steins\\Effect('reads-global')]\nfunction f(): bool { return ctype_alpha('a'); }\n";
     assert!(findings(admitted).is_empty());
     // The attribute is read: an envelope that does not admit the read reports it.
-    let refused = admitted.replace("global.read", "global.write");
+    let refused = admitted.replace("reads-global", "writes-global");
     let d = findings(&refused);
     assert_eq!(d.len(), 1, "{d:#?}");
-    assert!(d[0].message.contains("global.read.setting.locale"), "{}", d[0].message);
+    assert!(d[0].message.contains("reads-global.locale"), "{}", d[0].message);
     // A call that may or may not reach the table is no proven read, so no finding at the
     // default floor: a `bool`, which never does, and a `string`, which may be empty.
     for signature in ["bool $b", "string $s"] {

@@ -58,12 +58,12 @@ fn the_issue_example_reaches_the_pure_caller() {
     let d = one(&src);
     assert_eq!(
         d.message,
-        "Clock::__construct() has effect nondet.time (via time at line 8), \
+        "Clock::__construct() has effect nondeterministic.time (via time at line 8), \
          but make() is declared @phpstan-pure"
     );
     assert_eq!(d.line, 15, "reported at the `new`");
     let s = summary(&src, "make");
-    assert_eq!(s.labels, ["nondet.time"]);
+    assert_eq!(s.labels, ["nondeterministic.time"]);
     assert!(s.exhaustive, "the constructor resolved, so nothing is unknown");
 }
 
@@ -100,9 +100,10 @@ fn a_class_without_a_constructor_contributes_nothing() {
 fn a_constructor_under_its_own_envelope_still_carries_its_effect_out() {
     // The constructor's envelope admits its effect, and a caller's wider one
     // admits it too; a pure caller's does not.
-    let src = "<?php\nfinal class Clock {\n    #[\\Steins\\Effect('nondet.time')]\n    \
+    let src = "<?php\nfinal class Clock {\n    #[\\Steins\\Effect('nondeterministic.time')]\n    \
                public function __construct() { $this->at = time(); }\n    public int $at;\n}\n\
-               #[\\Steins\\Effect('nondet')]\nfunction wide(): Clock { return new Clock(); }\n\
+               #[\\Steins\\Effect('nondeterministic')]\n\
+               function wide(): Clock { return new Clock(); }\n\
                #[\\Steins\\Pure]\nfunction narrow(): Clock { return new Clock(); }\n";
     let d = one(src);
     assert!(d.message.contains("narrow() is declared"), "{}", d.message);
@@ -113,7 +114,7 @@ fn the_arguments_are_still_the_callers_own() {
     let src = "<?php\nfinal class Box { public function __construct(public int $v) {} }\n\
                #[\\Steins\\Pure]\nfunction make(): Box { return new Box(rand()); }\n";
     let d = one(src);
-    assert!(d.message.starts_with("rand() has effect nondet.random"), "{}", d.message);
+    assert!(d.message.starts_with("rand() has effect nondeterministic.random"), "{}", d.message);
 }
 
 // ---------------------------------------------------------------------------
@@ -211,12 +212,12 @@ fn a_datetime_reads_the_zone_and_the_clock() {
     assert_eq!(
         messages,
         [
-            format!("new DateTimeImmutable has effect global.read.setting.timezone, {pure}"),
-            format!("new DateTimeImmutable has effect nondet.time, {pure}"),
+            format!("new DateTimeImmutable has effect reads-global.timezone, {pure}"),
+            format!("new DateTimeImmutable has effect nondeterministic.time, {pure}"),
         ]
     );
     let s = summary(src, "now");
-    assert_eq!(s.labels, ["global.read.setting.timezone", "nondet.time"]);
+    assert_eq!(s.labels, ["nondeterministic.time", "reads-global.timezone"]);
     assert!(s.exhaustive);
 }
 
@@ -227,7 +228,7 @@ fn a_subclass_forwarding_to_datetime_carries_the_zone_and_the_clock() {
                #[\\Steins\\Pure]\nfunction now(): Moment { return new Moment(); }\n";
     let f = exceeded(src);
     assert_eq!(f.len(), 2, "{f:#?}");
-    for (d, label) in f.iter().zip(["global.read.setting.timezone", "nondet.time"]) {
+    for (d, label) in f.iter().zip(["nondeterministic.time", "reads-global.timezone"]) {
         let expected = format!("Moment::__construct() has effect {label} (via parent::__construct");
         assert!(d.message.starts_with(&expected), "{}", d.message);
     }
@@ -288,5 +289,5 @@ fn an_anonymous_class_runs_its_parents_constructor_and_its_arguments() {
     let messages: Vec<&str> = f.iter().map(|d| d.message.as_str()).collect();
     assert_eq!(messages.len(), 2, "{f:#?}");
     assert!(messages[0].starts_with("Open::__construct() has effect io.output.buffer"), "{messages:?}");
-    assert!(messages[1].starts_with("rand() has effect nondet.random"), "{messages:?}");
+    assert!(messages[1].starts_with("rand() has effect nondeterministic.random"), "{messages:?}");
 }

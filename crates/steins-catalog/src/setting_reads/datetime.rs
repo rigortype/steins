@@ -4,7 +4,7 @@
 //! `new DateTime($s, $tz)`, `new DateTimeImmutable(...)`, `date_create(...)`,
 //! `date_create_immutable(...)`, the static `createFromFormat` factories and
 //! `date_create*_from_format` all run `php_date_initialize` (php-src `php-8.5.11`,
-//! `ext/date/php_date.c`). Their row is `{global.read.setting.timezone, nondet.time}`, an upper
+//! `ext/date/php_date.c`). Their row is `{reads-global.timezone, nondeterministic.time}`, an upper
 //! bound over two reads the call decides:
 //!
 //! * **The zone.** With a `DateTimeZone` passed, the object's zone is the one used and the default

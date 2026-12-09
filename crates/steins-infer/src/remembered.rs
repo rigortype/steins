@@ -51,7 +51,7 @@
 //! the sites that can (a user function, an error handler a warning fires, an output
 //! callback an `echo` fires, a tick function, a generator's caller) are not all
 //! sites the effect lane records; a sound forgetting needs that posture first
-//! (ADR-0102 §7). Nothing is remembered from the stat family, a `nondet.*` row, a
+//! (ADR-0102 §7). Nothing is remembered from the stat family, a `nondeterministic.*` row, a
 //! project callee or a method either.
 //!
 //! # Production, the consumer, forgetting
@@ -678,9 +678,9 @@ mod tests {
         assert!(allowed_row("putenv").is_none(), "a setting write is never remembered");
     }
 
-    /// ADR-0101 §3.14, S6b-1: `date($f, $ts)` loses `nondet.time` and reads the timezone cell, a
-    /// setting, so it is not remembered either; nor is the accessor of the zone, nor the UTC
-    /// spellings, whose row is `{}` with a timestamp but which no audit has put on the list.
+    /// ADR-0101 §3.14, S6b-1: `date($f, $ts)` loses `nondeterministic.time` and reads the timezone
+    /// cell, a setting, so it is not remembered either; nor is the accessor of the zone, nor the
+    /// UTC spellings, whose row is `{}` with a timestamp but which no audit has put on the list.
     #[test]
     fn the_time_family_stays_off_the_allowlist() {
         for name in [

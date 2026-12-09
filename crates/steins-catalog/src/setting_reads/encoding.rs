@@ -302,8 +302,8 @@ mod tests {
     use super::{ACCESSORS, EXCLUDED, Gate, GateArg, ICONV, PLAIN, SUBSTITUTING, gate_of};
     use crate::{SettingCell, effect_labels, setting_read_gate};
 
-    const READ: &str = "global.read.setting.encoding";
-    const WRITE: &str = "global.write.setting.encoding";
+    const READ: &str = "reads-global.encoding";
+    const WRITE: &str = "writes-global.encoding";
 
     /// Every function whose generated parameter list names an `encoding` or `from_encoding` is
     /// gated, an accessor, or excluded with a reason; no name is two of those.

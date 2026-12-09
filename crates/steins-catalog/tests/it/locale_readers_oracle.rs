@@ -28,7 +28,7 @@ use steins_catalog::{
 
 use super::locale_oracle::oracle_unavailable;
 
-const READ: &str = "global.read.setting.locale";
+const READ: &str = "reads-global.locale";
 
 /// Where a row's probe is asserted to move.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,7 +61,7 @@ enum Verdict {
     /// A known name with no setting row and no certification.
     Uncatalogued(&'static str),
     /// A name whose row says nothing of a setting but the precision cell: pure or otherwise, no
-    /// `global.read.setting` of another cell.
+    /// `reads-global` of another cell.
     NoSetting(&'static str),
     /// A call `narrowed_setlocale_labels` decides: the name and the locale it is given.
     Narrowed(&'static str, &'static str),
@@ -93,7 +93,7 @@ impl Verdict {
             }
             Self::Narrowed(name, locale) => {
                 let labels = steins_catalog::narrowed_setlocale_labels(name, locale, 2);
-                assert!(labels.is_some_and(|l| !l.iter().any(|x| x.starts_with("global.write"))));
+                assert!(labels.is_some_and(|l| !l.iter().any(|x| x.starts_with("writes-global"))));
                 Some(labels.is_some_and(|l| l.contains(&READ)))
             }
             Self::NoSetting(name) => {

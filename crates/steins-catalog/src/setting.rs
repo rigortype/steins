@@ -2,8 +2,8 @@
 //! #1000, S6-core).
 //!
 //! A [`SettingCell`] is one process-owned cell of state a builtin reads implicitly and only the
-//! script's own calls rewrite. Each cell has the label pair `global.read.setting.<cell>` and
-//! `global.write.setting.<cell>`, which hang under the coarse `global.read` and `global.write`
+//! script's own calls rewrite. Each cell has the label pair `reads-global.<cell>` and
+//! `writes-global.<cell>`, which hang under the coarse `reads-global` and `writes-global`
 //! labels by prefix, so every consumer that admits the parent admits the cell. A cell's labels
 //! enter the registry ([`crate::known_labels`]) in the slice that colours its first row, and not
 //! before. The environment cell's pair entered with `getenv` and `putenv` (ADR-0101 S6c), the last
@@ -12,7 +12,7 @@
 //! The first rows to name a cell other than the locale are the `ini_*` functions with a **literal
 //! option name** ([`narrowed_ini_labels`]): `ini_set('precision', …)` reads and writes the
 //! precision cell (it returns the entry's old value) and `ini_get('date.timezone')` reads the
-//! timezone cell, where an argument-blind `ini_set` is the coarse `global.write`. A name this
+//! timezone cell, where an argument-blind `ini_set` is the coarse `writes-global`. A name this
 //! module does not map, and a name the call does not spell, keep the coarse row.
 
 /// One cell of ambient state: the roster of ADR-0101 §2.3.
@@ -40,22 +40,22 @@ pub enum SettingCell {
 
 /// Indexed by `SettingCell as usize`; the same order as the enum.
 static READ_LABELS: [&str; 6] = [
-    "global.read.setting.locale",
-    "global.read.setting.precision",
-    "global.read.setting.timezone",
-    "global.read.setting.env",
-    "global.read.setting.encoding",
-    "global.read.setting.ini",
+    "reads-global.locale",
+    "reads-global.precision",
+    "reads-global.timezone",
+    "reads-global.env",
+    "reads-global.encoding",
+    "reads-global.ini",
 ];
 
 /// Indexed by `SettingCell as usize`.
 static WRITE_LABELS: [&str; 6] = [
-    "global.write.setting.locale",
-    "global.write.setting.precision",
-    "global.write.setting.timezone",
-    "global.write.setting.env",
-    "global.write.setting.encoding",
-    "global.write.setting.ini",
+    "writes-global.locale",
+    "writes-global.precision",
+    "writes-global.timezone",
+    "writes-global.env",
+    "writes-global.encoding",
+    "writes-global.ini",
 ];
 
 impl SettingCell {
@@ -76,13 +76,13 @@ impl SettingCell {
         }
     }
 
-    /// The label of a read of this cell, `global.read.setting.<cell>`.
+    /// The label of a read of this cell, `reads-global.<cell>`.
     #[must_use]
     pub fn read_label(self) -> &'static str {
         READ_LABELS[self as usize]
     }
 
-    /// The label of a write of this cell, `global.write.setting.<cell>`.
+    /// The label of a write of this cell, `writes-global.<cell>`.
     #[must_use]
     pub fn write_label(self) -> &'static str {
         WRITE_LABELS[self as usize]
@@ -215,8 +215,8 @@ pub fn ini_call(name: &str, option: &str, positional: usize) -> Option<IniCall> 
 
 /// The **narrowed** labels of an `ini_get`, `ini_set`, `ini_alter` or `ini_restore` call whose
 /// option name is a written literal that [`ini_cell`] maps ([`ini_call`]), or `None`: the caller
-/// keeps [`effect_labels`](crate::effect_labels)' coarse row, `global.read` for `ini_get` and
-/// `global.write` for the others.
+/// keeps [`effect_labels`](crate::effect_labels)' coarse row, `reads-global` for `ini_get` and
+/// `writes-global` for the others.
 ///
 /// `ini_get` reads the entry on every call; `ini_set` and `ini_alter` return the old value, which
 /// is a read of the entry whatever happens to the write, and rewrite it, so they carry the cell's
@@ -243,11 +243,11 @@ mod tests {
     #[test]
     fn a_cell_names_its_label_pair() {
         for cell in SettingCell::ALL {
-            assert_eq!(cell.read_label(), format!("global.read.setting.{}", cell.name()));
-            assert_eq!(cell.write_label(), format!("global.write.setting.{}", cell.name()));
-            assert!(subsumes("global.read.setting", cell.read_label()), "{cell:?}");
-            assert!(subsumes("global.write.setting", cell.write_label()), "{cell:?}");
-            assert!(!subsumes("global.read", cell.write_label()), "{cell:?}: a write is no read");
+            assert_eq!(cell.read_label(), format!("reads-global.{}", cell.name()));
+            assert_eq!(cell.write_label(), format!("writes-global.{}", cell.name()));
+            assert!(subsumes("reads-global", cell.read_label()), "{cell:?}");
+            assert!(subsumes("writes-global", cell.write_label()), "{cell:?}");
+            assert!(!subsumes("reads-global", cell.write_label()), "{cell:?}: a write is no read");
         }
         assert_eq!(SettingCell::ALL.len(), 6);
     }

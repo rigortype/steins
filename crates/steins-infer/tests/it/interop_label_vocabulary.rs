@@ -67,14 +67,14 @@ fn a_one_word_note_is_silent_on_every_profile_forever() {
 fn a_near_miss_reports_with_the_registry_suggestion() {
     let src = concat!(
         "<?php\n",
-        "/** @phpstan-impure io.netw */\n",
+        "/** @phpstan-impure io.netwrok */\n",
         "function fetch(): string { return file_get_contents('/x'); }\n",
     );
     let d = one_vocabulary(src);
     assert_eq!(
         d.message,
-        "unknown effect label 'io.netw' in @phpstan-impure on fetch() — the whole tag reads as \
-         unspecified and bounds nothing; did you mean 'io.net'?"
+        "unknown effect label 'io.netwrok' in @phpstan-impure on fetch() — the whole tag reads as \
+         unspecified and bounds nothing; did you mean 'io.network'?"
     );
     assert_eq!(d.line, 3, "anchored at the declaration, like the attribute-side finding");
 }
@@ -85,7 +85,7 @@ fn the_near_miss_is_off_the_default_surface_and_on_at_contracts() {
     // envelope enforcement is what turns on the check that keeps enforcement honest.
     let d = one_vocabulary(concat!(
         "<?php\n",
-        "/** @phpstan-impure io.netw */\n",
+        "/** @phpstan-impure io.netwrok */\n",
         "function fetch(): string { return file_get_contents('/x'); }\n",
     ));
     assert!(!surfaced("default", &d), "a bare check stays quiet");
@@ -99,13 +99,13 @@ fn nondet_tyme_reports_through_the_near_miss_signal_not_the_shape_one() {
     // the dot-path shape (signal (c)) — evidence is weighed in order.
     let d = one_vocabulary(concat!(
         "<?php\n",
-        "/** @phpstan-impure nondet.tyme */\n",
+        "/** @phpstan-impure nondeterministic.tyme */\n",
         "function now(): int { return time(); }\n",
     ));
     assert_eq!(
         d.message,
-        "unknown effect label 'nondet.tyme' in @phpstan-impure on now() — the whole tag reads as \
-         unspecified and bounds nothing; did you mean 'nondet.time'?"
+        "unknown effect label 'nondeterministic.tyme' in @phpstan-impure on now() — the whole tag \
+         reads as unspecified and bounds nothing; did you mean 'nondeterministic.time'?"
     );
 }
 
@@ -196,7 +196,7 @@ fn a_class_level_tag_is_reported_once_on_the_class() {
     // One declaration, one finding — not one per method it would have covered.
     let src = concat!(
         "<?php\n",
-        "/** @phpstan-all-methods-impure io.netw */\n",
+        "/** @phpstan-all-methods-impure io.netwrok */\n",
         "class Client {\n",
         "    public function fetch(): string { return file_get_contents('/x'); }\n",
         "    public function post(): string { return file_get_contents('/y'); }\n",
@@ -205,8 +205,8 @@ fn a_class_level_tag_is_reported_once_on_the_class() {
     let d = one_vocabulary(src);
     assert_eq!(
         d.message,
-        "unknown effect label 'io.netw' in @phpstan-all-methods-impure on class Client — the \
-         whole tag reads as unspecified and bounds nothing; did you mean 'io.net'?"
+        "unknown effect label 'io.netwrok' in @phpstan-all-methods-impure on class Client — the \
+         whole tag reads as unspecified and bounds nothing; did you mean 'io.network'?"
     );
     assert_eq!(d.line, 3, "anchored at the class name");
 }
@@ -216,14 +216,14 @@ fn a_method_tag_is_reported_at_the_method() {
     let d = one_vocabulary(concat!(
         "<?php\n",
         "class Client {\n",
-        "    /** @phpstan-impure io.netw */\n",
+        "    /** @phpstan-impure io.netwrok */\n",
         "    public function fetch(): string { return file_get_contents('/x'); }\n",
         "}\n",
     ));
     assert_eq!(
         d.message,
-        "unknown effect label 'io.netw' in @phpstan-impure on Client::fetch() — the whole tag \
-         reads as unspecified and bounds nothing; did you mean 'io.net'?"
+        "unknown effect label 'io.netwrok' in @phpstan-impure on Client::fetch() — the whole tag \
+         reads as unspecified and bounds nothing; did you mean 'io.network'?"
     );
     assert_eq!(d.line, 4);
 }
@@ -238,7 +238,7 @@ fn an_attribute_envelope_shadows_the_docblocks_vocabulary_too() {
     let src = concat!(
         "<?php\n",
         "class Client {\n",
-        "    /** @phpstan-impure io.netw */\n",
+        "    /** @phpstan-impure io.netwrok */\n",
         "    #[\\Steins\\Effect('io')]\n",
         "    public function fetch(): string { return file_get_contents('/x'); }\n",
         "}\n",
@@ -253,12 +253,13 @@ fn an_attribute_envelope_shadows_the_docblocks_vocabulary_too() {
 
 #[test]
 fn the_attribute_spelling_still_earns_its_own_mechanics_id() {
-    let src = "<?php\n#[\\Steins\\Effect('io.netw')]\nfunction f(): void {}\n";
+    let src = "<?php\n#[\\Steins\\Effect('io.netwrok')]\nfunction f(): void {}\n";
     let f = of_id(src, UNKNOWN_LABEL_ID);
     assert_eq!(f.len(), 1);
     assert_eq!(
         f[0].message,
-        "unknown effect label 'io.netw' in #[\\Steins\\Effect] on f() — did you mean 'io.net'?",
+        "unknown effect label 'io.netwrok' in #[\\Steins\\Effect] on f() — did you mean \
+         'io.network'?",
         "the near-miss wording of the attribute path is untouched"
     );
     assert!(of_id(src, INTEROP_UNKNOWN_LABEL_ID).is_empty(), "one stratum, one id");
@@ -328,10 +329,10 @@ fn a_failure_label_in_a_class_level_tag_reads_as_unspecified_and_reports() {
 
 #[test]
 fn a_failure_label_beside_a_real_one_still_makes_the_whole_tag_inert() {
-    // ⊤ composition: `nondet.time` alone would be exceeded by the file write.
+    // ⊤ composition: `nondeterministic.time` alone would be exceeded by the file write.
     let src = concat!(
         "<?php\n",
-        "/** @phpstan-impure nondet.time, failure.environment */\n",
+        "/** @phpstan-impure nondeterministic.time, failure.environment */\n",
         "function save(): int { file_put_contents('/x', 'y'); return time(); }\n",
     );
     assert!(of_id(src, EFFECT_ID).is_empty(), "no narrowing to the recognized subset");
@@ -344,20 +345,20 @@ fn a_registered_effect_label_still_bounds_where_failure_does_not() {
     // The control for the witnesses above: same body, same tags, a non-failure label.
     let own = concat!(
         "<?php\n",
-        "/** @phpstan-impure nondet.random */\n",
+        "/** @phpstan-impure nondeterministic.random */\n",
         "function stamp(): int { return time(); }\n",
     );
     let f = of_id(own, EFFECT_ID);
     assert_eq!(f.len(), 1, "{f:#?}");
     assert_eq!(
         f[0].message,
-        "time() has effect nondet.time, but stamp() is declared @phpstan-impure nondet.random — \
-         nondet.time exceeds the envelope"
+        "time() has effect nondeterministic.time, but stamp() is declared @phpstan-impure \
+         nondeterministic.random — nondeterministic.time exceeds the envelope"
     );
     assert!(of_id(own, INTEROP_UNKNOWN_LABEL_ID).is_empty());
     let class = concat!(
         "<?php\n",
-        "/** @phpstan-all-methods-impure nondet.random */\n",
+        "/** @phpstan-all-methods-impure nondeterministic.random */\n",
         "class Stamper {\n",
         "    public function stamp(): int { return time(); }\n",
         "}\n",
@@ -405,7 +406,7 @@ fn the_id_is_suppressible_by_name() {
     use steins_infer::apply_inline_ignores;
     let src = concat!(
         "<?php\n",
-        "/** @phpstan-impure io.netw */\n",
+        "/** @phpstan-impure io.netwrok */\n",
         "function fetch(): string { return file_get_contents('/x'); } ",
         "// @steins-ignore effect.interop-unknown-label\n",
     );
@@ -459,8 +460,8 @@ fn the_unchanged_shapes_stay_as_they_were() {
     // A lone far word was already a list; a known label still bounds; a near miss still hints.
     assert_eq!(exceeded_count(&hyphen_class("@phpstan-impure database")), 0);
     assert_eq!(exceeded_count(&hyphen_class("@phpstan-impure io.db")), 1);
-    let near = hyphen_class("@phpstan-impure io.db, io.netw");
-    assert!(one_vocabulary(&near).message.contains("did you mean 'io.net'?"));
+    let near = hyphen_class("@phpstan-impure io.db, io.netwrok");
+    assert!(one_vocabulary(&near).message.contains("did you mean 'io.network'?"));
     // Spaces still end a list: prose stays no tag, so the class tag reports (bug #1265).
     assert_eq!(exceeded_count(&hyphen_class("@phpstan-impure writes to the cache")), 1);
 }
@@ -513,4 +514,67 @@ fn a_lone_single_segment_hyphenated_word_is_silent_on_every_profile() {
     let src = hyphen_class("@phpstan-impure side-effect");
     assert!(of_id(&src, INTEROP_UNKNOWN_LABEL_ID).is_empty());
     assert_eq!(exceeded_count(&src), 0);
+}
+
+// ADR-0107: the three edge shapes of the respelling, one per surface that reads a retired
+// label differently.
+
+#[test]
+fn a_retired_attribute_label_is_unknown_and_admits_nothing() {
+    // The v0.1.x spelling of the clock: unknown, naming the replacement, and as an envelope
+    // it admits nothing, so the body that reads the clock exceeds it.
+    let src = "<?php\n#[\\Steins\\Effect('nondet.time')]\nfunction f() { return time(); }\n";
+    let unknown = of_id(src, UNKNOWN_LABEL_ID);
+    assert_eq!(unknown.len(), 1, "{unknown:#?}");
+    assert_eq!(
+        unknown[0].message,
+        "unknown effect label 'nondet.time' in #[\\Steins\\Effect] on f() — 'nondet.time' was \
+         retired, so write nondeterministic.time"
+    );
+    let exceeded = of_id(src, EFFECT_ID);
+    assert_eq!(exceeded.len(), 1, "{exceeded:#?}");
+    let first = &exceeded[0].message;
+    assert!(first.contains("time() has effect nondeterministic.time"), "{exceeded:#?}");
+    assert!(surfaced("contracts", &exceeded[0]), "reported from the contracts profile up");
+    // The new spelling admits it.
+    let ok = concat!(
+        "<?php\n#[\\Steins\\Effect('nondeterministic.time')]\n",
+        "function f() { return time(); }\n"
+    );
+    assert!(of_id(ok, UNKNOWN_LABEL_ID).is_empty() && of_id(ok, EFFECT_ID).is_empty());
+}
+
+#[test]
+fn a_declared_global_has_no_successor_and_no_longer_admits_both_verbs() {
+    let src = concat!(
+        "<?php\n#[\\Steins\\Effect('global')]\n",
+        "function f(): void { ini_set('precision', '10'); ini_get('precision'); }\n",
+    );
+    let unknown = of_id(src, UNKNOWN_LABEL_ID);
+    assert_eq!(unknown.len(), 1, "{unknown:#?}");
+    assert_eq!(
+        unknown[0].message,
+        "unknown effect label 'global' in #[\\Steins\\Effect] on f() — 'global' was retired, so \
+         write reads-global and writes-global (there is no single label for both)"
+    );
+    let both = src.replace("'global'", "'reads-global', 'writes-global'");
+    assert!(of_id(&both, UNKNOWN_LABEL_ID).is_empty() && of_id(&both, EFFECT_ID).is_empty());
+}
+
+#[test]
+fn a_retired_label_in_an_interop_tag_reads_unspecified_and_names_the_replacement() {
+    let src = concat!(
+        "<?php\n/** @phpstan-impure io.fs.read */\n",
+        "function slurp(string $p): string { return file_get_contents($p); }\n",
+    );
+    assert!(of_id(src, UNKNOWN_LABEL_ID).is_empty(), "never effect.unknown-label on a tag");
+    assert!(of_id(src, EFFECT_ID).is_empty(), "the tag bounds nothing");
+    let d = one_vocabulary(src);
+    assert_eq!(
+        d.message,
+        "unknown effect label 'io.fs.read' in @phpstan-impure on slurp() — the whole tag reads \
+         as unspecified and bounds nothing; 'io.fs.read' was retired, so write io.files.read"
+    );
+    assert!(!surfaced("default", &d));
+    assert!(surfaced("contracts", &d));
 }

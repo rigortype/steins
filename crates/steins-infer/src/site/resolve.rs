@@ -752,7 +752,7 @@ impl<'a> Resolver<'a, '_, '_> {
                 // the file read an inclusion is — and the gap sits beside it.
                 match construct {
                     ConstructKind::Include(kw) => self.push(Target::Construct {
-                        label: "io.fs.read",
+                        label: "io.files.read",
                         spelling: kw.spelling(),
                     }),
                     _ => self.push(Target::Construct { label: "eval", spelling: "eval" }),

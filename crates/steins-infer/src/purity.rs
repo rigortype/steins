@@ -1106,7 +1106,7 @@ pub(crate) fn effect_diagnostics(fx: &Fixpoints<'_>) -> Vec<Diagnostic> {
             // The class-level tag is one declaration, so its vocabulary is judged
             // once here rather than once per covered method. Nothing about a
             // method's own attribute shadows it: `@phpstan-all-methods-impure
-            // io.netw` is a claim the class wrote, and it went ⊤ whoever reads it.
+            // io.netwrok` is a claim the class wrote, and it went ⊤ whoever reads it.
             report_interop_vocabulary(
                 &mut out,
                 &cx,
@@ -1897,7 +1897,7 @@ impl InteropTag {
 /// The whole tag goes inert rather than dropping just the unknown labels: an
 /// unknown label is ⊤ (no information), and an upper bound containing ⊤ is ⊤.
 /// Checking the body against the *known subset* would hold it to a narrower
-/// bound than written (`@phpstan-impure io.db, io.netw` is not a claim of
+/// bound than written (`@phpstan-impure io.db, io.netwrok` is not a claim of
 /// `io.db`), manufacturing findings the zero-FP bar forbids. Widening to ⊤ can
 /// only lose findings, never invent them.
 pub(crate) fn interop_tag(

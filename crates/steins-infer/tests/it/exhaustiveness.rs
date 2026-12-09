@@ -39,7 +39,7 @@ fn empty_body_is_exhaustive_empty() {
 fn proven_effect_is_still_exhaustive() {
     let src = "<?php\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
     let s = summary(src, "f");
-    assert_eq!(s.labels, vec!["io.fs.write"]);
+    assert_eq!(s.labels, vec!["io.files.write"]);
     assert!(s.exhaustive, "a catalogued effect is fully known");
 }
 
@@ -87,14 +87,14 @@ fn exhaustive_callee_does_not_taint() {
     let src = "<?php\nfunction f(): void { g(); }\nfunction g(): void { file_put_contents(\"/x\", \"y\"); }\n";
     let f = summary(src, "f");
     assert!(f.exhaustive, "a fully-known callee does not taint");
-    assert_eq!(f.labels, vec!["io.fs.write"], "the effect propagates up the edge");
+    assert_eq!(f.labels, vec!["io.files.write"], "the effect propagates up the edge");
 }
 
 #[test]
 fn labels_are_sorted_and_deduplicated() {
     let src = "<?php\nfunction f(): void { file_put_contents(\"/x\", \"y\"); unlink(\"/z\"); time(); }\n";
     let s = summary(src, "f");
-    assert_eq!(s.labels, vec!["io.fs.write", "nondet.time"], "sorted + deduped");
+    assert_eq!(s.labels, vec!["io.files.write", "nondeterministic.time"], "sorted + deduped");
     assert!(s.exhaustive);
 }
 
@@ -104,7 +104,7 @@ fn labels_are_sorted_and_deduplicated() {
 fn method_effects_are_summarized() {
     let src = "<?php\nfinal class Svc {\n  public function run(): void { rand(); }\n}\n";
     let s = summary(src, "Svc::run");
-    assert_eq!(s.labels, vec!["nondet.random"]);
+    assert_eq!(s.labels, vec!["nondeterministic.random"]);
     assert!(s.exhaustive);
 }
 

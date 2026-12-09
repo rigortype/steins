@@ -76,32 +76,32 @@ fn the_attribute_spelling_of_the_same_bound_does_discharge_the_taint() {
 fn a_class_level_all_methods_impure_tag_bounds_a_method_that_says_nothing() {
     let src = concat!(
         "<?php\n",
-        "/** @phpstan-all-methods-impure io.net */\n",
+        "/** @phpstan-all-methods-impure io.network */\n",
         "interface Client {\n",
         "    public function get(string $url): string;\n",
         "}\n",
         "function f(Client $c): string { return $c->get('/x'); }\n",
     );
     let s = summary(src, "f");
-    assert_eq!(s.declared, vec!["io.net"], "the class tag distributes over its own methods");
+    assert_eq!(s.declared, vec!["io.network"], "the class tag distributes over its own methods");
     assert!(!s.exhaustive, "still the unchecked stratum");
 }
 
 #[test]
 fn a_method_level_tag_replaces_the_class_level_one_rather_than_joining_it() {
     // Upstream's nearest-wins rule: the interop stratum parts ways with the checked
-    // stratum's Liskov conjunction — `io.net` from the class tag is GONE, not conjoined.
+    // stratum's Liskov conjunction — `io.network` from the class tag is GONE, not conjoined.
     let src = concat!(
         "<?php\n",
-        "/** @phpstan-all-methods-impure io.net */\n",
+        "/** @phpstan-all-methods-impure io.network */\n",
         "interface Client {\n",
-        "    /** @phpstan-impure io.fs */\n",
+        "    /** @phpstan-impure io.files */\n",
         "    public function cache(string $k): string;\n",
         "}\n",
         "function f(Client $c): string { return $c->cache('k'); }\n",
     );
     let s = summary(src, "f");
-    assert_eq!(s.declared, vec!["io.fs"], "the nearer tag wins outright");
+    assert_eq!(s.declared, vec!["io.files"], "the nearer tag wins outright");
     assert!(!s.exhaustive);
 }
 
@@ -227,7 +227,7 @@ fn an_attribute_envelope_beats_an_interop_tag_on_the_same_declaration() {
     let src = concat!(
         "<?php\n",
         "interface Repo {\n",
-        "    /** @phpstan-impure io.net */\n",
+        "    /** @phpstan-impure io.network */\n",
         "    #[\\Steins\\Effect('io.db')]\n",
         "    public function find(int $id): string;\n",
         "}\n",

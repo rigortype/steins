@@ -549,7 +549,7 @@ mod tests {
             let gate = setting_read_gate(name).expect(name);
             assert_eq!(gate.cell(), SettingCell::Locale, "{name}");
             assert!(row.is_some_and(|l| l.contains(&gate.cell().read_label())), "{name}");
-            assert_eq!(gate.cell().read_label(), "global.read.setting.locale", "{name}");
+            assert_eq!(gate.cell().read_label(), "reads-global.locale", "{name}");
         }
     }
 }

@@ -33,7 +33,7 @@ fn pure_calling_rand_is_flagged_with_exact_message() {
     assert_eq!(d.id, EFFECT_ID);
     assert_eq!(
         d.message,
-        "rand() has effect nondet.random, but withRng() is declared #[\\Steins\\Pure]"
+        "rand() has effect nondeterministic.random, but withRng() is declared #[\\Steins\\Pure]"
     );
     assert_eq!(d.line, 3);
 }
@@ -57,7 +57,7 @@ fn pure_calling_an_aliased_builtin_import_is_flagged_like_the_spelled_call() {
     let d = one(src);
     assert_eq!(
         d.message,
-        "r() has effect nondet.random, but withRng() is declared #[\\Steins\\Pure]"
+        "r() has effect nondeterministic.random, but withRng() is declared #[\\Steins\\Pure]"
     );
 }
 
@@ -117,7 +117,7 @@ fn transitive_effect_reports_via_origin() {
     let d = one(src);
     assert_eq!(
         d.message,
-        "helper() has effect io.fs.write (via file_put_contents at line 4), but f() is declared #[\\Steins\\Pure]"
+        "helper() has effect io.files.write (via file_put_contents at line 4), but f() is declared #[\\Steins\\Pure]"
     );
     assert_eq!(d.line, 3);
 }
@@ -127,7 +127,7 @@ fn transitive_through_two_hops() {
     let src = "<?php\n#[\\Steins\\Pure]\nfunction f(): void { g(); }\nfunction g(): void { h(); }\nfunction h(): void { file_put_contents(\"/tmp/x\", \"y\"); }\n";
     let d = one(src);
     assert!(
-        d.message.contains("g() has effect io.fs.write (via file_put_contents at line 5)"),
+        d.message.contains("g() has effect io.files.write (via file_put_contents at line 5)"),
         "got: {}",
         d.message
     );
@@ -146,7 +146,7 @@ fn mutual_recursion_terminates() {
     let effectful = "<?php\n#[\\Steins\\Pure]\nfunction a(): void { b(); }\nfunction b(): void { a(); rand(); }\n";
     let f = effects(effectful);
     assert!(
-        f.iter().any(|d| d.message.contains("b() has effect nondet.random")),
+        f.iter().any(|d| d.message.contains("b() has effect nondeterministic.random")),
         "effect through the cycle is found: {f:#?}"
     );
 }
@@ -162,7 +162,7 @@ fn bare_pure_without_use_is_not_checked() {
 fn bare_pure_with_use_is_checked() {
     let src = "<?php\nuse Steins\\Pure;\n#[Pure]\nfunction f(): int { return rand(); }\n";
     let d = one(src);
-    assert!(d.message.contains("rand() has effect nondet.random"), "got: {}", d.message);
+    assert!(d.message.contains("rand() has effect nondeterministic.random"), "got: {}", d.message);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn unannotated_function_with_effects_is_silent() {
 #[test]
 fn effect_io_subsumes_io_fs_write() {
     let src = "<?php\n#[\\Steins\\Effect('io')]\nfunction f(): void { file_put_contents(\"/tmp/x\", \"y\"); }\n";
-    assert_eq!(effects(src).len(), 0, "io subsumes io.fs.write → silent");
+    assert_eq!(effects(src).len(), 0, "io subsumes io.files.write → silent");
 }
 
 #[test]
@@ -204,25 +204,25 @@ fn effect_io_does_not_admit_nondet_random() {
     let d = one(src);
     assert_eq!(
         d.message,
-        "rand() has effect nondet.random, but f() is declared #[\\Steins\\Effect('io')] — nondet.random exceeds the envelope"
+        "rand() has effect nondeterministic.random, but f() is declared #[\\Steins\\Effect('io')] — nondeterministic.random exceeds the envelope"
     );
     assert_eq!(d.line, 3);
 }
 
 #[test]
 fn narrow_read_envelope_flags_a_write() {
-    let src = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction f(): void { file_put_contents(\"/tmp/x\", \"y\"); }\n";
+    let src = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction f(): void { file_put_contents(\"/tmp/x\", \"y\"); }\n";
     let d = one(src);
     assert_eq!(
         d.message,
-        "file_put_contents() has effect io.fs.write, but f() is declared #[\\Steins\\Effect('io.fs.read')] — io.fs.write exceeds the envelope"
+        "file_put_contents() has effect io.files.write, but f() is declared #[\\Steins\\Effect('io.files.read')] — io.files.write exceeds the envelope"
     );
 }
 
 #[test]
 fn narrow_read_envelope_admits_a_read() {
-    let src = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction f(): void { file_get_contents(\"/tmp/x\"); }\n";
-    assert_eq!(effects(src).len(), 0, "io.fs.read admits io.fs.read → silent");
+    let src = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction f(): void { file_get_contents(\"/tmp/x\"); }\n";
+    assert_eq!(effects(src).len(), 0, "io.files.read admits io.files.read → silent");
 }
 
 // Issue #318: a wrapper-capable builtin's argument-blind row is `io`, the parent
@@ -230,61 +230,61 @@ fn narrow_read_envelope_admits_a_read() {
 
 #[test]
 fn a_proven_url_target_exceeds_a_filesystem_envelope() {
-    // Headline false negative fixed: `io.fs.read` used to admit any network read.
-    let src = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction fetch(): string { return file_get_contents('https://example.com/rates'); }\n";
+    // Headline false negative fixed: `io.files.read` used to admit any network read.
+    let src = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction fetch(): string { return file_get_contents('https://example.com/rates'); }\n";
     let d = one(src);
     assert_eq!(
         d.message,
-        "file_get_contents() has effect io.net.http, but fetch() is declared #[\\Steins\\Effect('io.fs.read')] — io.net.http exceeds the envelope"
+        "file_get_contents() has effect io.network.http, but fetch() is declared #[\\Steins\\Effect('io.files.read')] — io.network.http exceeds the envelope"
     );
     assert_eq!(d.line, 3);
 }
 
 #[test]
 fn a_literal_local_path_stays_silent_under_the_same_envelope() {
-    let src = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction load(): string { return file_get_contents('/etc/passwd'); }\n";
-    assert_eq!(effects(src).len(), 0, "a proven local path is still io.fs.read → silent");
+    let src = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction load(): string { return file_get_contents('/etc/passwd'); }\n";
+    assert_eq!(effects(src).len(), 0, "a proven local path is still io.files.read → silent");
 }
 
 #[test]
 fn an_unprovable_path_widens_to_the_io_default() {
     // No proof, no narrowing: `io` is the honest upper bound of a stream wrapper.
-    let src = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction load(string $url): string { return file_get_contents($url); }\n";
+    let src = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction load(string $url): string { return file_get_contents($url); }\n";
     let d = one(src);
     assert_eq!(
         d.message,
-        "file_get_contents() has effect io, but load() is declared #[\\Steins\\Effect('io.fs.read')] — io exceeds the envelope"
+        "file_get_contents() has effect io, but load() is declared #[\\Steins\\Effect('io.files.read')] — io exceeds the envelope"
     );
 }
 
 #[test]
 fn a_resource_of_unknown_provenance_exceeds_a_filesystem_envelope() {
-    let src = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction pull($r): string { return fread($r, 8); }\n";
+    let src = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction pull($r): string { return fread($r, 8); }\n";
     let d = one(src);
     assert_eq!(
         d.message,
-        "fread() has effect io, but pull() is declared #[\\Steins\\Effect('io.fs.read')] — io exceeds the envelope"
+        "fread() has effect io, but pull() is declared #[\\Steins\\Effect('io.files.read')] — io exceeds the envelope"
     );
 }
 
 #[test]
 fn a_write_to_an_unknown_resource_exceeds_a_filesystem_envelope() {
-    let src = "<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction push($sock): void { fwrite($sock, 'x'); }\n";
+    let src = "<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction push($sock): void { fwrite($sock, 'x'); }\n";
     let d = one(src);
     assert_eq!(
         d.message,
-        "fwrite() has effect io, but push() is declared #[\\Steins\\Effect('io.fs.write')] — io exceeds the envelope"
+        "fwrite() has effect io, but push() is declared #[\\Steins\\Effect('io.files.write')] — io exceeds the envelope"
     );
 }
 
 #[test]
 fn fwrite_to_stdout_is_the_output_channel_not_the_filesystem() {
-    // ADR-0083 row awaiting argument awareness: exceeds an `io.fs.write` envelope.
-    let bad = "<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction emit(): void { fwrite(STDOUT, 'x'); }\n";
+    // ADR-0083 row awaiting argument awareness: exceeds an `io.files.write` envelope.
+    let bad = "<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction emit(): void { fwrite(STDOUT, 'x'); }\n";
     let d = one(bad);
     assert_eq!(
         d.message,
-        "fwrite() has effect io.output.stdout, but emit() is declared #[\\Steins\\Effect('io.fs.write')] — io.output.stdout exceeds the envelope"
+        "fwrite() has effect io.output.stdout, but emit() is declared #[\\Steins\\Effect('io.files.write')] — io.output.stdout exceeds the envelope"
     );
     let ok = "<?php\n#[\\Steins\\Effect('io.output')]\nfunction emit(): void { fwrite(STDOUT, 'x'); }\n";
     assert_eq!(effects(ok).len(), 0, "io.output subsumes io.output.stdout → silent");
@@ -299,109 +299,109 @@ fn the_php_pseudo_streams_are_read_at_the_call_site() {
         one(out).message,
         "file_put_contents() has effect io.output.buffer, but emit() is declared #[\\Steins\\Pure]"
     );
-    let inp = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction body(): string { return file_get_contents('php://input'); }\n";
+    let inp = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction body(): string { return file_get_contents('php://input'); }\n";
     assert_eq!(
         one(inp).message,
-        "file_get_contents() has effect io.input, but body() is declared #[\\Steins\\Effect('io.fs.read')] — io.input exceeds the envelope"
+        "file_get_contents() has effect io.input, but body() is declared #[\\Steins\\Effect('io.files.read')] — io.input exceeds the envelope"
     );
-    let filtered = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction fetch(): string { return file_get_contents('php://filter/read=convert.base64-encode/resource=https://example.com/r'); }\n";
+    let filtered = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction fetch(): string { return file_get_contents('php://filter/read=convert.base64-encode/resource=https://example.com/r'); }\n";
     assert_eq!(
         one(filtered).message,
-        "file_get_contents() has effect io.net.http, but fetch() is declared #[\\Steins\\Effect('io.fs.read')] — io.net.http exceeds the envelope"
+        "file_get_contents() has effect io.network.http, but fetch() is declared #[\\Steins\\Effect('io.files.read')] — io.network.http exceeds the envelope"
     );
     // data:// reaches no channel; mutate.local is tolerated by every envelope (ADR-0063).
     let data = "<?php\n#[\\Steins\\Pure]\nfunction inline(): string { return file_get_contents('data://text/plain,hi'); }\n";
     assert_eq!(effects(data).len(), 0, "a data URI is mutate.local → tolerated even by Pure");
     // Unknown scheme keeps `io` (ruling D-W1: userland wrappers are approximated).
-    let unknown = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction fetch(): string { return file_get_contents('acme://bucket/key'); }\n";
+    let unknown = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction fetch(): string { return file_get_contents('acme://bucket/key'); }\n";
     assert_eq!(
         one(unknown).message,
-        "file_get_contents() has effect io, but fetch() is declared #[\\Steins\\Effect('io.fs.read')] — io exceeds the envelope"
+        "file_get_contents() has effect io, but fetch() is declared #[\\Steins\\Effect('io.files.read')] — io exceeds the envelope"
     );
 }
 
 #[test]
 fn fopen_composes_its_direction_from_a_literal_mode() {
-    // Read mode under a read envelope: silent (old parent `io.fs` row would report).
-    let read = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction open(): mixed { return fopen('/tmp/x', 'r'); }\n";
-    assert_eq!(effects(read).len(), 0, "a proven 'r' mode on a local path is io.fs.read");
-    let write = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction open(): mixed { return fopen('/tmp/x', 'w'); }\n";
+    // Read mode under a read envelope: silent (old parent `io.files` row would report).
+    let read = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction open(): mixed { return fopen('/tmp/x', 'r'); }\n";
+    assert_eq!(effects(read).len(), 0, "a proven 'r' mode on a local path is io.files.read");
+    let write = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction open(): mixed { return fopen('/tmp/x', 'w'); }\n";
     assert_eq!(
         one(write).message,
-        "fopen() has effect io.fs.write, but open() is declared #[\\Steins\\Effect('io.fs.read')] — io.fs.write exceeds the envelope"
+        "fopen() has effect io.files.write, but open() is declared #[\\Steins\\Effect('io.files.read')] — io.files.write exceeds the envelope"
     );
-    let dynamic = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction open(string $m): mixed { return fopen('/tmp/x', $m); }\n";
+    let dynamic = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction open(string $m): mixed { return fopen('/tmp/x', $m); }\n";
     assert_eq!(
         one(dynamic).message,
-        "fopen() has effect io.fs, but open() is declared #[\\Steins\\Effect('io.fs.read')] — io.fs exceeds the envelope"
+        "fopen() has effect io.files, but open() is declared #[\\Steins\\Effect('io.files.read')] — io.files exceeds the envelope"
     );
 }
 
 #[test]
 fn a_two_target_row_reads_each_side_in_its_own_role() {
-    let both = "<?php\n#[\\Steins\\Effect('io.fs')]\nfunction dup(): bool { return copy('/a', '/b'); }\n";
-    assert_eq!(effects(both).len(), 0, "io.fs subsumes both halves");
-    let write_only = "<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction dup(): bool { return copy('/a', '/b'); }\n";
+    let both = "<?php\n#[\\Steins\\Effect('io.files')]\nfunction dup(): bool { return copy('/a', '/b'); }\n";
+    assert_eq!(effects(both).len(), 0, "io.files subsumes both halves");
+    let write_only = "<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction dup(): bool { return copy('/a', '/b'); }\n";
     assert_eq!(
         one(write_only).message,
-        "copy() has effect io.fs.read, but dup() is declared #[\\Steins\\Effect('io.fs.write')] — io.fs.read exceeds the envelope"
+        "copy() has effect io.files.read, but dup() is declared #[\\Steins\\Effect('io.files.write')] — io.files.read exceeds the envelope"
     );
     // rename is a metadata write on both sides, no contents read.
-    let mv = "<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction mv(): bool { return rename('/a', '/b'); }\n";
-    assert_eq!(effects(mv).len(), 0, "rename writes on both sides → io.fs.write alone");
-    let remote = "<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction dup(): bool { return copy('https://h/a', '/b'); }\n";
+    let mv = "<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction mv(): bool { return rename('/a', '/b'); }\n";
+    assert_eq!(effects(mv).len(), 0, "rename writes on both sides → io.files.write alone");
+    let remote = "<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction dup(): bool { return copy('https://h/a', '/b'); }\n";
     let f = effects(remote);
     assert_eq!(f.len(), 1, "only the network half exceeds, got: {f:#?}");
     assert_eq!(
         f[0].message,
-        "copy() has effect io.net.http, but dup() is declared #[\\Steins\\Effect('io.fs.write')] — io.net.http exceeds the envelope"
+        "copy() has effect io.network.http, but dup() is declared #[\\Steins\\Effect('io.files.write')] — io.network.http exceeds the envelope"
     );
     // One unprovable side: no narrowing rather than faked precision → `io`.
-    let half = "<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction dup(string $to): bool { return copy('/a', $to); }\n";
+    let half = "<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction dup(string $to): bool { return copy('/a', $to); }\n";
     assert_eq!(
         one(half).message,
-        "copy() has effect io, but dup() is declared #[\\Steins\\Effect('io.fs.write')] — io exceeds the envelope"
+        "copy() has effect io, but dup() is declared #[\\Steins\\Effect('io.files.write')] — io exceeds the envelope"
     );
 }
 
 #[test]
 fn the_stat_and_unlink_family_is_wrapper_capable_too() {
-    let local = "<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction wipe(): void { unlink('/tmp/x'); }\n";
-    assert_eq!(effects(local).len(), 0, "a proven local path is still io.fs.write");
-    let stat = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction has(): bool { return file_exists('/tmp/x'); }\n";
-    assert_eq!(effects(stat).len(), 0, "a proven local path is still io.fs.read");
+    let local = "<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction wipe(): void { unlink('/tmp/x'); }\n";
+    assert_eq!(effects(local).len(), 0, "a proven local path is still io.files.write");
+    let stat = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction has(): bool { return file_exists('/tmp/x'); }\n";
+    assert_eq!(effects(stat).len(), 0, "a proven local path is still io.files.read");
     // Over a wrapper the same call is a network round trip — why the row widened.
-    let remote = "<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction wipe(): void { unlink('ssh2.sftp://h/x'); }\n";
+    let remote = "<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction wipe(): void { unlink('ssh2.sftp://h/x'); }\n";
     assert_eq!(
         one(remote).message,
-        "unlink() has effect io.net, but wipe() is declared #[\\Steins\\Effect('io.fs.write')] — io.net exceeds the envelope"
+        "unlink() has effect io.network, but wipe() is declared #[\\Steins\\Effect('io.files.write')] — io.network exceeds the envelope"
     );
-    let remote_stat = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction has(): bool { return file_exists('ftp://h/x'); }\n";
+    let remote_stat = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction has(): bool { return file_exists('ftp://h/x'); }\n";
     assert_eq!(
         one(remote_stat).message,
-        "file_exists() has effect io.net, but has() is declared #[\\Steins\\Effect('io.fs.read')] — io.net exceeds the envelope"
+        "file_exists() has effect io.network, but has() is declared #[\\Steins\\Effect('io.files.read')] — io.network exceeds the envelope"
     );
-    let dynamic = "<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction wipe(string $p): void { unlink($p); }\n";
+    let dynamic = "<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction wipe(string $p): void { unlink($p); }\n";
     assert_eq!(
         one(dynamic).message,
-        "unlink() has effect io, but wipe() is declared #[\\Steins\\Effect('io.fs.write')] — io exceeds the envelope"
+        "unlink() has effect io, but wipe() is declared #[\\Steins\\Effect('io.files.write')] — io exceeds the envelope"
     );
     // No stream opened: php:// names no channel here, so `io` stands.
-    let pseudo = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction has(): bool { return is_file('php://stdout'); }\n";
+    let pseudo = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction has(): bool { return is_file('php://stdout'); }\n";
     assert_eq!(
         one(pseudo).message,
-        "is_file() has effect io, but has() is declared #[\\Steins\\Effect('io.fs.read')] — io exceeds the envelope"
+        "is_file() has effect io, but has() is declared #[\\Steins\\Effect('io.files.read')] — io exceeds the envelope"
     );
 }
 
 #[test]
 fn the_read_and_relay_pair_keeps_its_output_component_when_narrowed() {
     // readfile is both halves once proven: read-only envelope still catches output (ADR-0083).
-    let src = "<?php\n#[\\Steins\\Effect('io.fs.read')]\nfunction serve(): void { readfile('/var/www/x'); }\n";
+    let src = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction serve(): void { readfile('/var/www/x'); }\n";
     let d = one(src);
     assert_eq!(
         d.message,
-        "readfile() has effect io.output.buffer, but serve() is declared #[\\Steins\\Effect('io.fs.read')] — io.output.buffer exceeds the envelope"
+        "readfile() has effect io.output.buffer, but serve() is declared #[\\Steins\\Effect('io.files.read')] — io.output.buffer exceeds the envelope"
     );
     let wide = "<?php\n#[\\Steins\\Effect('io')]\nfunction serve(): void { readfile('/var/www/x'); }\n";
     assert_eq!(effects(wide).len(), 0, "io subsumes both components → silent");
@@ -415,35 +415,39 @@ fn the_process_global_rows_are_proven_effects_not_silent_taint() {
         let src = format!("<?php\n#[\\Steins\\Pure]\nfunction f(): void {{ {call}; }}\n");
         assert_eq!(
             one(&src).message,
-            format!("{name}() has effect global.write, but f() is declared #[\\Steins\\Pure]")
+            format!("{name}() has effect writes-global, but f() is declared #[\\Steins\\Pure]")
         );
     }
-    // Seeding and drawing are different effects: global.write admits only the write.
-    let seeded = "<?php\n#[\\Steins\\Effect('global.write')]\nfunction reseed(): void { mt_srand(1); }\n";
-    assert_eq!(effects(seeded).len(), 0, "global.write admits the seeding row → silent");
-    let drawn = "<?php\n#[\\Steins\\Effect('global.write')]\nfunction draw(): int { return mt_rand(); }\n";
+    // Seeding and drawing are different effects: writes-global admits only the write.
+    let seeded = "<?php\n#[\\Steins\\Effect('writes-global')]\nfunction reseed(): void { mt_srand(1); }\n";
+    assert_eq!(effects(seeded).len(), 0, "writes-global admits the seeding row → silent");
+    let drawn = "<?php\n#[\\Steins\\Effect('writes-global')]\nfunction draw(): int { return mt_rand(); }\n";
     assert_eq!(
         one(drawn).message,
-        "mt_rand() has effect nondet.random, but draw() is declared #[\\Steins\\Effect('global.write')] — nondet.random exceeds the envelope"
+        "mt_rand() has effect nondeterministic.random, but draw() is declared #[\\Steins\\Effect('writes-global')] — nondeterministic.random exceeds the envelope"
     );
 }
 
 #[test]
 fn nondet_envelope_covers_random_and_time() {
-    let src = "<?php\n#[\\Steins\\Effect('nondet')]\nfunction f(): int { return rand() + time(); }\n";
-    assert_eq!(effects(src).len(), 0, "nondet subsumes both nondet.random and nondet.time");
+    let src = "<?php\n#[\\Steins\\Effect('nondeterministic')]\nfunction f(): int { return rand() + time(); }\n";
+    assert_eq!(
+        effects(src).len(),
+        0,
+        "nondeterministic subsumes both nondeterministic.random and nondeterministic.time"
+    );
 }
 
 #[test]
 fn multi_label_envelope_admits_each_subtree() {
-    let ok = "<?php\n#[\\Steins\\Effect('io', 'nondet.time')]\nfunction f(): void { file_put_contents(\"/x\", \"y\"); time(); }\n";
+    let ok = "<?php\n#[\\Steins\\Effect('io', 'nondeterministic.time')]\nfunction f(): void { file_put_contents(\"/x\", \"y\"); time(); }\n";
     assert_eq!(effects(ok).len(), 0, "both effects subsumed → silent");
 
-    let bad = "<?php\n#[\\Steins\\Effect('io', 'nondet.time')]\nfunction f(): int { return rand(); }\n";
+    let bad = "<?php\n#[\\Steins\\Effect('io', 'nondeterministic.time')]\nfunction f(): int { return rand(); }\n";
     let d = one(bad);
     assert_eq!(
         d.message,
-        "rand() has effect nondet.random, but f() is declared #[\\Steins\\Effect('io', 'nondet.time')] — nondet.random exceeds the envelope"
+        "rand() has effect nondeterministic.random, but f() is declared #[\\Steins\\Effect('io', 'nondeterministic.time')] — nondeterministic.random exceeds the envelope"
     );
 }
 
@@ -538,11 +542,11 @@ fn non_literal_effect_args_impose_no_checking() {
 
 #[test]
 fn transitive_effect_exceeds_declared_envelope() {
-    let src = "<?php\n#[\\Steins\\Effect('nondet')]\nfunction loadCfg(): void { helper(); }\nfunction helper(): void { file_put_contents(\"/tmp/x\", \"y\"); }\n";
+    let src = "<?php\n#[\\Steins\\Effect('nondeterministic')]\nfunction loadCfg(): void { helper(); }\nfunction helper(): void { file_put_contents(\"/tmp/x\", \"y\"); }\n";
     let d = one(src);
     assert_eq!(
         d.message,
-        "helper() has effect io.fs.write (via file_put_contents at line 4), but loadCfg() is declared #[\\Steins\\Effect('nondet')] — io.fs.write exceeds the envelope"
+        "helper() has effect io.files.write (via file_put_contents at line 4), but loadCfg() is declared #[\\Steins\\Effect('nondeterministic')] — io.files.write exceeds the envelope"
     );
     assert_eq!(d.line, 3, "reported at the outer helper() call site");
 }
@@ -550,20 +554,21 @@ fn transitive_effect_exceeds_declared_envelope() {
 #[test]
 fn transitive_effect_within_envelope_is_silent() {
     let src = "<?php\n#[\\Steins\\Effect('io')]\nfunction f(): void { helper(); }\nfunction helper(): void { file_put_contents(\"/tmp/x\", \"y\"); }\n";
-    assert_eq!(effects(src).len(), 0, "transitive io.fs.write under io → silent");
+    assert_eq!(effects(src).len(), 0, "transitive io.files.write under io → silent");
 }
 
 // ADR-0018: unknown-label registry diagnostic.
 
 #[test]
 fn typo_label_reports_unknown_with_suggestion() {
-    let src = "<?php\n#[\\Steins\\Effect('io.netw')]\nfunction f(): void {}\n";
+    let src = "<?php\n#[\\Steins\\Effect('io.netwrok')]\nfunction f(): void {}\n";
     let u = unknown_labels(src);
     assert_eq!(u.len(), 1, "one unknown-label finding: {u:#?}");
     assert_eq!(u[0].id, UNKNOWN_LABEL_ID);
     assert_eq!(
         u[0].message,
-        "unknown effect label 'io.netw' in #[\\Steins\\Effect] on f() — did you mean 'io.net'?"
+        "unknown effect label 'io.netwrok' in #[\\Steins\\Effect] on f() — did you mean \
+         'io.network'?"
     );
     assert_eq!(u[0].line, 2);
 }
@@ -581,9 +586,9 @@ fn private_label_is_unknown_for_now() {
 fn registry_roots_produce_no_unknown_label() {
     for label in [
         "io.output", "io.output.buffer", "io.output.header", "io.output.stdout",
-        "io.output.stderr", "io.input", "io", "io.fs", "io.fs.read", "io.fs.write", "io.net",
-        "io.net.http", "io.db", "io.process", "global.read", "global.write", "nondet",
-        "nondet.random", "nondet.time", "exit", "mutate",
+        "io.output.stderr", "io.input", "io", "io.files", "io.files.read", "io.files.write",
+        "io.network", "io.network.http", "io.db", "io.process", "reads-global", "writes-global",
+        "nondeterministic", "nondeterministic.random", "nondeterministic.time", "exit", "mutate",
     ] {
         let src = format!("<?php\n#[\\Steins\\Effect('{label}')]\nfunction f(): void {{}}\n");
         assert_eq!(unknown_labels(&src).len(), 0, "{label} is a known registry root");
@@ -603,7 +608,7 @@ fn method_effect_envelope_exceeded_via_this_helper() {
     let d = one(src);
     assert_eq!(
         d.message,
-        "Svc::helper() has effect nondet.random (via rand at line 5), but Svc::run() is declared #[\\Steins\\Effect('io')] — nondet.random exceeds the envelope"
+        "Svc::helper() has effect nondeterministic.random (via rand at line 5), but Svc::run() is declared #[\\Steins\\Effect('io')] — nondeterministic.random exceeds the envelope"
     );
     assert_eq!(d.line, 4);
 }
@@ -611,23 +616,23 @@ fn method_effect_envelope_exceeded_via_this_helper() {
 #[test]
 fn method_effect_envelope_admits_subsumed_helper_effect() {
     let src = "<?php\nfinal class Svc {\n  #[\\Steins\\Effect('io')]\n  public function run(): void { $this->helper(); }\n  private function helper(): void { file_put_contents(\"/x\", \"y\"); }\n}\n";
-    assert_eq!(effects(src).len(), 0, "io.fs.write under io → silent");
+    assert_eq!(effects(src).len(), 0, "io.files.write under io → silent");
 }
 
-/// A `nondet.time` envelope no longer covers the zone readers: `date($f, 0)`, `date('Y')` and
-/// `mktime(...)` read `global.read.setting.timezone`, which `nondet.time` does not admit, so the
-/// tag is exceeded (ADR-0101 §3.14, consistent with §3.5).
+/// A `nondeterministic.time` envelope no longer covers the zone readers: `date($f, 0)`, `date('Y')`
+/// and `mktime(...)` read `reads-global.timezone`, which `nondeterministic.time` does not admit, so
+/// the tag is exceeded (ADR-0101 §3.14, consistent with §3.5).
 #[test]
 fn a_nondet_time_envelope_is_exceeded_by_the_zone_readers() {
     for call in ["date('Y', 0)", "date('Y')", "mktime(1, 2, 3, 4, 5, 2020)"] {
         let name = call.split('(').next().unwrap();
         let src = format!(
-            "<?php\n#[\\Steins\\Effect('nondet.time')]\nfunction g(): string|int|false {{ return {call}; }}\n"
+            "<?php\n#[\\Steins\\Effect('nondeterministic.time')]\nfunction g(): string|int|false {{ return {call}; }}\n"
         );
         let messages: Vec<String> = effects(&src).into_iter().map(|d| d.message).collect();
         assert!(
             messages.iter().any(|m| m.starts_with(&format!(
-                "{name}() has effect global.read.setting.timezone, but g() is declared"
+                "{name}() has effect reads-global.timezone, but g() is declared"
             ))),
             "{call}: {messages:?}"
         );
@@ -635,7 +640,7 @@ fn a_nondet_time_envelope_is_exceeded_by_the_zone_readers() {
 }
 
 /// The time family's siblings, added when a coverage survey found the catalog's
-/// own module doc claiming `strtotime`/`idate` were `nondet.time` while
+/// own module doc claiming `strtotime`/`idate` were `nondeterministic.time` while
 /// `effect_labels` answered `None` for both. Uncatalogued widens, so the gap was
 /// sound — it just meant a declared-pure function could read the clock or the
 /// ambient timezone and nothing said so.
@@ -646,10 +651,10 @@ fn a_nondet_time_envelope_is_exceeded_by_the_zone_readers() {
 #[test]
 fn the_time_familys_siblings_exceed_a_pure_envelope() {
     for (call, name, label) in [
-        ("strtotime($when, 0)", "strtotime", "global.read.setting.timezone"),
-        ("idate('Y', 0)", "idate", "global.read.setting.timezone"),
-        ("gmdate('Y-m-d')", "gmdate", "nondet.time"),
-        ("gmmktime(0, 0, 0)", "gmmktime", "nondet.time"),
+        ("strtotime($when, 0)", "strtotime", "reads-global.timezone"),
+        ("idate('Y', 0)", "idate", "reads-global.timezone"),
+        ("gmdate('Y-m-d')", "gmdate", "nondeterministic.time"),
+        ("gmmktime(0, 0, 0)", "gmmktime", "nondeterministic.time"),
     ] {
         let src = format!(
             "<?php\n/** @phpstan-pure */\nfunction f(string $when): mixed {{ return {call}; }}\n"
@@ -669,7 +674,7 @@ fn the_time_familys_siblings_exceed_a_pure_envelope() {
         assert_eq!(
             one(&src).message,
             format!(
-                "{name}() has effect global.read.setting.timezone, but f() is declared @phpstan-pure"
+                "{name}() has effect reads-global.timezone, but f() is declared @phpstan-pure"
             )
         );
     }
@@ -679,8 +684,8 @@ fn the_time_familys_siblings_exceed_a_pure_envelope() {
     assert_eq!(
         messages,
         [
-            "strtotime() has effect global.read.setting.timezone, but f() is declared @phpstan-pure",
-            "strtotime() has effect nondet.time, but f() is declared @phpstan-pure",
+            "strtotime() has effect reads-global.timezone, but f() is declared @phpstan-pure",
+            "strtotime() has effect nondeterministic.time, but f() is declared @phpstan-pure",
         ]
     );
     // A UTC formatter handed its timestamp reads neither the clock nor a setting: the zone cell
@@ -756,7 +761,7 @@ fn the_dumpers_without_a_return_mode_are_untouched() {
         found,
         [
             message("printf", "io.output.buffer"),
-            message("printf", "global.read.setting.locale"),
+            message("printf", "reads-global.locale"),
         ],
     );
 }

@@ -37,7 +37,7 @@ pub(crate) const MUTATE_LOCAL: &str = "mutate.local";
 pub(crate) fn by_ref_label(target: RefTarget) -> &'static str {
     match target {
         RefTarget::Local => MUTATE_LOCAL,
-        RefTarget::Superglobal => "global.write",
+        RefTarget::Superglobal => "writes-global",
         RefTarget::Escaping => "mutate",
     }
 }
@@ -85,7 +85,7 @@ fn stream_target(target: Option<&CallTarget>) -> Option<steins_catalog::StreamTa
 /// ([`steins_catalog::out_params`]).
 ///
 /// The two axes are independent and both may fire: `shuffle($rows)` is
-/// `nondet.random` *and* `mutate.local`. Empty for a pure or uncatalogued builtin
+/// `nondeterministic.random` *and* `mutate.local`. Empty for a pure or uncatalogued builtin
 /// called without an out-parameter.
 ///
 /// `const_args` is the third axis and the only one that can make a row *narrower*
