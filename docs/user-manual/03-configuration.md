@@ -413,11 +413,11 @@ and unactionable at once.
 **`tolerated` is the policy; `[effects.attribution]` is fact.** Attribution
 alone changes no verdict — it marks a logging facade as being *for*
 telemetry and stops there. Tolerance alone is blunt — `tolerated =
-["nondeterministic.time"]` silences the log timestamp and the business logic that
-branches on today's date in the same stroke. Written together they compose
-into the precision you want: the effects that arrived through the
-attributed facade discharge, and the same `time()` call reached any other
-way keeps its finding.
+["nondeterministic.time"]` silences the log timestamp and the business logic
+that branches on today's date in the same stroke. Written together they compose
+into the precision you want: the effects that arrived through the attributed
+facade discharge, and the same `time()` call reached any other way keeps its
+finding.
 
 Three things the table deliberately does not do. **It never edits the
 catalog:** `time()` stays `nondeterministic.time`, propagation is untouched, and
@@ -444,8 +444,8 @@ tolerance set. That is the audit switch: every discharged finding comes
 back, so "what is my policy currently hiding" is a flag away rather than a
 config edit. `annotate` marks a label wholly discharged at a unit with a
 tilde — `effects: {~nondeterministic.time, io.db}` — and `--format json` grows a
-`tolerated` array beside `labels`; `labels` itself is unchanged, and a
-label only some of whose arrivals discharge stays unmarked.
+`tolerated` array beside `labels`; `labels` itself is unchanged, and a label
+only some of whose arrivals discharge stays unmarked.
 
 ### Choosing what to tolerate
 
@@ -500,14 +500,14 @@ final class Steam
 }
 ```
 
-`floatalize()` reaches `nondeterministic.time` and `io` only through the log line,
-every arrival attributed `telemetry`, so the class-level pure declaration
-is no longer violated there. `isStale()` reads the clock as logic,
-nothing attributed it, and its `effect.envelope-exceeded` is reported
-exactly as before. The attribution is written once, against the facade,
-and no call site is annotated. Builtins take attribution directly too —
-`"error_log" = ["telemetry"]` stamps that builtin's own findings at every
-call site, no wrapper needed.
+`floatalize()` reaches `nondeterministic.time` and `io` only through the log
+line, every arrival attributed `telemetry`, so the class-level pure declaration
+is no longer violated there. `isStale()` reads the clock as logic, nothing
+attributed it, and its `effect.envelope-exceeded` is reported exactly as before.
+The attribution is written once, against the facade, and no call site is
+annotated. Builtins take attribution directly too — `"error_log" =
+["telemetry"]` stamps that builtin's own findings at every call site, no wrapper
+needed.
 
 One honesty note about framework logging. A Laravel `Log::` facade
 resolves through `__callStatic`, an injected PSR-3 `LoggerInterface` is
