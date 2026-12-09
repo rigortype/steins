@@ -503,3 +503,34 @@ fn check_applies_scoped_policy_and_reports_its_reach() {
     let error = client.call_err("check", args);
     assert_eq!(error["reason"], "config-error", "{error}");
 }
+
+/// A `where` entry holds over MCP too, from the cold run and from the generation store,
+/// and its row carries the declared keys and the undecided count.
+#[test]
+fn check_applies_a_where_matcher_and_reports_it() {
+    let proj = TempProject::new("policy-where");
+    proj.write(
+        "k.php",
+        "<?php\nfunction wide(int $w): int { return $w; }\nfinal class K {\n    public function test_a() { wide(\"abc\"); }\n    public function other() { wide(\"abc\"); }\n}\n",
+    );
+    proj.write(
+        "steins.toml",
+        "[[policy]]\ndisable = [\"type.*\"]\nin = \"**\"\nwhere = { method = \"test_*\" }\n",
+    );
+    let mut client = Client::start(proj.path());
+    let args = json!({ "paths": [proj.path()], "no_php": true });
+    let cold = client.call_ok("check", args.clone());
+    let lines: Vec<u64> =
+        cold["findings"].as_array().unwrap().iter().filter_map(|f| f["line"].as_u64()).collect();
+    assert_eq!(lines, [5], "{cold}");
+    assert_eq!(
+        cold["policy"],
+        json!([{
+            "entry": 1, "disable": ["type.*"], "in": ["**"], "reason": null, "reach": 1,
+            "where": { "method": ["test_*"] }, "undecided": 0,
+        }])
+    );
+    let warm = client.call_ok("check", args);
+    assert_eq!(warm["findings"], cold["findings"]);
+    assert_eq!(warm["policy"], cold["policy"]);
+}

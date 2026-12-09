@@ -116,7 +116,8 @@ fixed before #15 ships rather than after.
 ## Amendment: what #15 implements first (PENDING ratification)
 
 `[paths.sets]` and `[[policy]]` ship with `disable`, `in` and `reason`. The
-body's example, which narrows by `where`, does not load yet.
+body's example, which narrows by `where`, does not load yet (the next amendment
+adds `where`).
 
 **Implemented.**
 
@@ -150,3 +151,74 @@ matched against the one spelling the walk reports, and the walk keeps the first
 spelling of a file it reaches twice, so a symlink in an earlier-sorting
 directory moves the real file's findings into that directory's scope.
 
+## Amendment: the `where` matchers (PENDING ratification)
+
+`where` narrows a `[[policy]]` entry to findings written inside a named
+class-like or method. `method` and `class` ship first; `extends` is specified
+here and ships second, and is a config error until it does.
+
+**The example in the body, as it loads.** Its two ids were never registry ids.
+The exemption is spelled:
+
+    [[policy]]
+    disable = ["untyped.return", "untyped.iterable-value"]
+    in      = "@tests"
+    where   = { method = ["test_*", "dataProvider_*"] }
+    reason  = "PHPUnit constrains these signatures"
+
+Both ids are contracts-layer, so the entry reaches nothing under the default
+profile and says so.
+
+**A finding carries no scope.** The stage reads the enclosing declaration off
+the lowered tree at the finding's position. The tree records, for each
+class-like and each method, the extent from its adopted docblock through its
+closing brace; this is a trace-payload change and moves no schema number.
+`class` is the innermost class-like containing the position; `method` is the
+method of that class-like containing it. Closures, arrow functions and nested
+named functions are transparent. An anonymous class is a class-like with no
+name and no matchable methods. A free function and top-level code have neither,
+and `method` does not match a free function.
+
+**`extends` is the declared supertype relation**, transitive through `extends`
+and `implements`, excluding the class itself: what `instanceof` tests, as the
+engine's own walk enumerates it (ADR-0043 §3), the builtin catalog included. A
+supertype matches by the name it is referred to by and by the name of its
+declaration. A name nothing declares, or that several declarations share,
+still matches as a name, and the walk does not go past it. A trait is not a
+supertype, and a finding inside a trait is judged on the trait, not on the
+classes that import it. An anonymous class is judged on its own parent and
+interfaces.
+
+**Patterns.** `where` is a table of `class`, `extends` and `method`, each a
+pattern or a list of patterns: alternatives within a key, a conjunction across
+keys. A `method` pattern is one name in which `*` matches any run of
+characters. A `class` or `extends` pattern is the path dialect with `\` as the
+separator, matched against the fully qualified name from the global namespace:
+`*` within a segment, `**` a whole segment spanning namespaces, an optional
+leading `\`. All three compare ASCII case-insensitively, as PHP resolves the
+names; path globs stay case-sensitive. There is no negation.
+
+**A matcher that cannot decide keeps the finding.** Because every matcher is
+positive, an unknown is read as no match, and that only ever shows more. It is
+not silent: a finding inside an entry's ids and paths whose `where` could not
+be evaluated (a position that maps to no declaration extent in a readable
+tree, a file with parse errors or undecodable names, an ancestry that ends at
+an undeclared or ambiguous class with no match before it) is counted on the
+entry as undecided, and the count is printed beside the reach wherever the
+reach is, under the same no-flag rule. Negation, if it is ever added, cannot
+reuse this reading: an unknown would have to stay unknown through it.
+
+**Reach, baseline, `--fix`.** Reach is counted after `where`, and an entry is
+printed with its `where`. The order of ADR-0050 §6 is unchanged: a baseline
+entry or an inline ignore for a finding `where` removes goes stale or
+unmatched, and narrowing an entry with `where` returns the findings it no
+longer covers as new. `--fix` acts on what the pipeline left.
+
+**Validation** fails toward more findings, as before: an empty or malformed
+`where`, a malformed pattern and a message key inside `where` are config
+errors; another unknown key inside `where` warns and leaves the entry
+unapplied.
+
+**Left.** `enable`, `suppress.missing-reason`, `annotate`, and the symlink
+spelling question, as in the previous amendment. No `function`, `namespace` or
+attribute matcher is specified.

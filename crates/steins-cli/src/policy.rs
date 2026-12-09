@@ -9,15 +9,25 @@
 //! number of findings its own scope removed in this run, zero included. Reach
 //! is counted by the filtering pass itself, never estimated from the entry.
 //!
+//! `where` narrows an entry to findings written inside a named class-like or method
+//! ([`matcher`]). A finding carries no scope: the stage reads the enclosing
+//! declaration off the lowered tree at the finding's position, and a finding it
+//! cannot place stays and is counted as undecided.
+//!
 //! Validation fails toward more findings: a key that narrows an entry in the
-//! design but is not implemented (`where`), one that asks for something else
-//! (`enable`) and message matching are config errors; a key this build does not
-//! know warns and leaves the whole entry unapplied.
+//! design but is not implemented (`where.extends`), one that asks for something
+//! else (`enable`) and message matching are config errors; a key this build does
+//! not know warns and leaves the whole entry unapplied.
+
+mod matcher;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use steins_infer::{Diagnostic, Layer, pattern_is_known, pattern_matches};
+use steins_syntax::SourceTree;
+
+use matcher::{Verdict, Where, WhereKeys};
 
 /// Keys that ask for selection by message wording, which ADR-0023 refuses.
 const MESSAGE_KEYS: &[&str] = &["message", "message-regex", "message_regex", "messages", "regex"];
@@ -37,6 +47,8 @@ struct Entry {
     /// `in` with every `@name` expanded.
     globs: Vec<Glob>,
     reason: Option<String>,
+    /// The `where` narrowing, if declared.
+    narrowing: Option<Where>,
 }
 
 /// One entry as a run reports it.
@@ -52,6 +64,13 @@ pub(crate) struct Reach {
     /// Findings this entry's scope removed. Entries are counted independently,
     /// so two that overlap each count the findings they share.
     pub(crate) reach: usize,
+    /// The declared `where` keys; present only on an entry that declares `where`.
+    #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) narrowing: Option<WhereKeys>,
+    /// Findings inside the entry's ids and paths whose `where` could not be evaluated and
+    /// which stayed; present only on an entry that declares `where`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) undecided: Option<usize>,
 }
 
 impl Reach {
@@ -64,11 +83,17 @@ impl Reach {
             one_line(&self.disable.join(", ")),
             one_line(&self.scope.join(", ")),
         );
+        if let Some(keys) = &self.narrowing {
+            line.push_str(&format!(" where {}", one_line(&keys.spelling())));
+        }
         if let Some(reason) = &self.reason {
             line.push_str(&format!(" (reason: {})", one_line(reason)));
         }
         if self.reach == 0 {
             line.push_str(" — matched nothing in this run");
+        }
+        if let Some(n @ 1..) = self.undecided {
+            line.push_str(&format!(" — {n} more left in place: `where` could not be decided"));
         }
         line
     }
@@ -114,7 +139,14 @@ impl Policy {
     /// many each entry covered. Mechanics ids and the debug lane are outside
     /// every suppression channel (ADR-0050 §1, ADR-0053 §4), so no entry
     /// reaches them.
-    pub(crate) fn apply(&self, findings: Vec<Diagnostic>) -> (Vec<Diagnostic>, Vec<Reach>) {
+    ///
+    /// `files` are the trees of the run, by the path a finding names: the stage
+    /// reads a `where` off them and never parses.
+    pub(crate) fn apply(
+        &self,
+        findings: Vec<Diagnostic>,
+        files: &[(String, &SourceTree)],
+    ) -> (Vec<Diagnostic>, Vec<Reach>) {
         let mut reach: Vec<Reach> = self
             .entries
             .iter()
@@ -124,12 +156,16 @@ impl Policy {
                 scope: e.scope.clone(),
                 reason: e.reason.clone(),
                 reach: 0,
+                narrowing: e.narrowing.as_ref().map(|w| w.keys.clone()),
+                undecided: e.narrowing.as_ref().map(|_| 0),
             })
             .collect();
         if self.entries.is_empty() {
             return (findings, reach);
         }
         let base = std::env::current_dir().ok();
+        let trees: HashMap<&str, &SourceTree> =
+            files.iter().map(|(path, tree)| (path.as_str(), *tree)).collect();
         let mut relative: HashMap<String, Option<Vec<String>>> = HashMap::new();
         let mut kept = Vec::with_capacity(findings.len());
         for d in findings {
@@ -141,13 +177,28 @@ impl Policy {
                 .entry(d.path.clone())
                 .or_insert_with(|| base.as_deref().and_then(|b| config_relative(b, &d.path)));
             let mut covered = false;
+            // Placed once per finding, and only if an entry's ids and paths reach it.
+            let mut place: Option<Option<steins_syntax::Enclosing<'_>>> = None;
             if let Some(segments) = segments {
                 for (entry, reach) in self.entries.iter().zip(&mut reach) {
-                    if entry.disable.iter().any(|p| pattern_matches(p, d.id))
-                        && entry.globs.iter().any(|g| g.matches(segments))
+                    if !(entry.disable.iter().any(|p| pattern_matches(p, d.id))
+                        && entry.globs.iter().any(|g| g.matches(segments)))
                     {
-                        reach.reach += 1;
-                        covered = true;
+                        continue;
+                    }
+                    let verdict = entry.narrowing.as_ref().map_or(Verdict::Match, |w| {
+                        let place = place.get_or_insert_with(|| matcher::locate(&trees, &d));
+                        w.judge(place.as_ref())
+                    });
+                    match verdict {
+                        Verdict::Match => {
+                            reach.reach += 1;
+                            covered = true;
+                        }
+                        Verdict::No => {}
+                        Verdict::Undecided => {
+                            *reach.undecided.get_or_insert(0) += 1;
+                        }
                     }
                 }
             }
@@ -233,7 +284,9 @@ fn parse_entry(
     let mut disable = None;
     let mut scope = None;
     let mut reason = None;
+    let mut narrowing = None;
     let mut unknown = Vec::new();
+    let mut unapplied = false;
     for (key, value) in table {
         match key.as_str() {
             "disable" => disable = Some(parse_disable(at, value)?),
@@ -242,11 +295,11 @@ fn parse_entry(
                 toml::Value::String(s) => reason = Some(s),
                 _ => return Err(format!("{at}: `reason` must be a string")),
             },
-            "where" => {
-                return Err(format!(
-                    "{at}: `where` is not implemented yet, and the entry would be wider without it; remove the entry or drop `where`"
-                ));
-            }
+            "where" => match matcher::parse(at, value, warnings)? {
+                Some(w) => narrowing = Some(w),
+                // Only unknown keys: warned, and the entry is left unapplied.
+                None => unapplied = true,
+            },
             "enable" => {
                 return Err(format!("{at}: `enable` is not implemented yet; only `disable` is"));
             }
@@ -264,6 +317,9 @@ fn parse_entry(
         }
         return Ok(None);
     }
+    if unapplied {
+        return Ok(None);
+    }
     let disable = disable.ok_or_else(|| format!("{at}: `disable` is required"))?;
     let scope = scope.ok_or_else(|| format!("{at}: `in` is required"))?;
     let mut globs = Vec::new();
@@ -278,7 +334,7 @@ fn parse_entry(
             None => globs.push(Glob::parse(at, item)?),
         }
     }
-    Ok(Some(Entry { ordinal, disable, scope, globs, reason }))
+    Ok(Some(Entry { ordinal, disable, scope, globs, reason, narrowing }))
 }
 
 fn parse_disable(at: &str, value: toml::Value) -> Result<Vec<String>, String> {
@@ -418,6 +474,65 @@ mod tests {
         }
     }
 
+    fn policy(config: &str) -> Policy {
+        let doc: toml::Table = config.parse().expect("toml");
+        Policy::from_config(None, doc.get("policy").cloned()).expect("loads").0
+    }
+
+    fn finding(path: &str, line: u32, column: u32) -> Diagnostic {
+        Diagnostic {
+            id: steins_infer::UNTYPED_RETURN_ID,
+            path: path.to_owned(),
+            line,
+            column,
+            message: String::new(),
+            facet: None,
+            fix: None,
+        }
+    }
+
+    /// What `where` cannot place stays, and the entry says how many.
+    #[test]
+    fn a_finding_that_cannot_be_placed_stays_and_is_counted_undecided() {
+        let policy = policy(
+            "[[policy]]\ndisable = [\"untyped.return\"]\nin = \"**\"\nwhere = { method = \"test_*\" }\n",
+        );
+        let ok = SourceTree::parse("<?php\nclass C {\n    function test_a() {}\n}\n");
+        let broken = SourceTree::parse("<?php\nclass C {\n    function test_a() {}\n");
+        assert!(!broken.parse_errors().is_empty(), "the fixture must not parse");
+        let files = vec![("src/ok.php".to_owned(), &ok), ("src/broken.php".to_owned(), &broken)];
+        let findings = vec![
+            finding("src/ok.php", 3, 14),
+            finding("src/broken.php", 3, 14),
+            finding("src/ghost.php", 3, 14),
+            finding("src/ok.php", 99, 1),
+        ];
+        let (kept, reach) = policy.apply(findings, &files);
+        let kept: Vec<&str> = kept.iter().map(|d| d.path.as_str()).collect();
+        assert_eq!(kept, ["src/broken.php", "src/ghost.php", "src/ok.php"]);
+        assert_eq!(reach[0].reach, 1);
+        assert_eq!(reach[0].undecided, Some(3), "no tree, a recovered tree, an unmapped position");
+        assert!(
+            reach[0].line().ends_with(" — 3 more left in place: `where` could not be decided"),
+            "{}",
+            reach[0].line()
+        );
+    }
+
+    #[test]
+    fn an_entry_without_where_prints_and_serializes_as_it_always_did() {
+        let policy = policy("[[policy]]\ndisable = [\"untyped.return\"]\nin = \"**\"\n");
+        let (_, reach) = policy.apply(Vec::new(), &[]);
+        assert_eq!(reach[0].narrowing, None);
+        assert_eq!(reach[0].undecided, None);
+        let json = serde_json::to_string(&reach[0]).expect("json");
+        assert!(!json.contains("where") && !json.contains("undecided"), "{json}");
+        assert_eq!(
+            reach[0].line(),
+            "[[policy]] #1 suppressed 0 finding(s): disable untyped.return in ** — matched nothing in this run"
+        );
+    }
+
     #[test]
     fn a_reason_stays_on_one_line() {
         let reach = Reach {
@@ -426,6 +541,8 @@ mod tests {
             scope: vec!["**".to_owned()],
             reason: Some("a\n::error::b".to_owned()),
             reach: 1,
+            narrowing: None,
+            undecided: None,
         };
         assert_eq!(
             reach.line(),

@@ -171,24 +171,32 @@ segment and `**` is a whole segment spanning directories. The stage sits third i
 the pipeline (ADR-0050 §6), and every entry reports its reach.
 
 Errors (exit 2, `doctor` contradiction): unknown `@name` or id, malformed glob,
-missing or empty `disable`/`in`, `where`, `enable`, message matching. Another
-unknown key warns and leaves the entry unapplied. The user-facing reference is
+missing or empty `disable`/`in`, an empty or malformed `where` or pattern,
+`where.extends`, `enable`, message matching (top level or inside `where`).
+Another unknown key, inside `where` too, warns and leaves the entry unapplied. The user-facing reference is
 [the configuration chapter](../user-manual/03-configuration.md#policy).
 
 ## Designed, not implemented
 
-### `where` and `enable` in `[[policy]]`
+### `where.extends` and `enable` in `[[policy]]`
+
+`where` ships with `method` and `class` (ADR-0023, the `where` amendment):
 
 ```toml
 [[policy]]
-disable = ["type.missing-return"]
+disable = ["untyped.return", "untyped.iterable-value"]
 in      = "@tests"
 where   = { method = ["test_*", "dataProvider_*"] }
 ```
 
-Semantic `where` matchers (`method`, `class`, `extends` globs) target structure,
-not wording (ADR-0023); `enable` adds ids inside a path set (ADR-0050 §6, later
-entries winning on overlap). Message-regex matching is deliberately unsupported.
+Matchers read the enclosing declaration off the lowered tree at the finding's
+position (`SourceTree::enclosing`, from the `extent` of each `ClassDecl` and
+`MethodDecl`), so a finding carries no scope and no persisted schema changes. A
+finding that cannot be placed stays and is counted as `undecided` on the entry.
+The `extends` matcher (the declared supertype relation) is specified in the ADR
+and is a config error until it ships; `enable` adds ids inside a path set
+(ADR-0050 §6, later entries winning on overlap). Message-regex matching is
+deliberately unsupported.
 
 ### Other declared-but-absent keys
 

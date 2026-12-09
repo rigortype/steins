@@ -840,7 +840,7 @@ pub(crate) fn suppression_over(
     findings.retain(|d| channels.surface.is_surfaced(d));
 
     // Scoped policy, third stage (ADR-0050 §6; ADR-0023).
-    let (findings, policy) = channels.policy.apply(findings);
+    let (findings, policy) = channels.policy.apply(findings, &file_pairs);
 
     // Inline `@steins-ignore` next (ADR-0023): suppressed findings skip the baseline.
     let mut inline = apply_inline_ignores(findings, &file_pairs);
