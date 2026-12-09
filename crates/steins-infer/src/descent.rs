@@ -19,7 +19,8 @@ use std::collections::HashMap;
 use steins_contract::ContractTy;
 use steins_domain::{Fact, PhpStr};
 use steins_syntax::{
-    ArgValue, CallExpr, Callee, ClosureRef, NameRef, NamedArg, Param, RefKind, Scope, ScopeOwner,
+    ArgValue, CallExpr, Callee, ClosureRef, NameRef, NamedArg, Param, RefKind, ScalarType, Scope,
+    ScopeOwner, TypeMember,
 };
 
 use crate::arity::{check_arity, check_closure_scope_arity, string_callee_ref};
@@ -28,7 +29,7 @@ use crate::MAX_BINDING_DEPTH;
 use crate::arg_check::{
     implicit_null_accepted, is_type_error, object_world_guard_blind, render_call,
 };
-use crate::coerce::coerce_into_param;
+use crate::coerce::{coerce_fact_to_native, coerce_into_param};
 use crate::value_tops::{check_top_argument, resolve_native_value};
 use crate::cx::Cx;
 use crate::dispatch::resolve_call_target;
@@ -685,6 +686,84 @@ pub(crate) enum ThisSeed<'a> {
     SameThis,
 }
 
+/// Bind the **literal defaults** of the parameters a positional call leaves out
+/// (#1154 A4): every parameter from position `supplied` on, up to a variadic, whose
+/// default lowered to a literal. Each is bound `Verified`, the way a literal argument
+/// is, and joins the binding key like one, so the memo tells `f(1)` from `f(1, 5)`.
+///
+/// What stays unbound, leaving the parameter on its declared seed:
+///
+/// - a default that is not a literal — a constant, `self::X`, `new C`, an expression
+///   ([`Param::default`] lowers none of them);
+/// - a by-reference parameter, whose slot is the caller's and not the default's;
+/// - every parameter of a callee whose body reads its argument frame (`func_num_args`,
+///   `func_get_args`, `func_get_arg`, `debug_backtrace`): it can tell an omitted argument
+///   from a passed one, so a bound default would run a path the omission never takes, and
+///   would merge `f(a)` with `f(a, <default>)` in the memo key (the caller checks, once
+///   per body, through the cached guard scan);
+/// - a default of **`null`**, whatever the declared type, a default of **`false`** when
+///   the native type is not exactly `bool` (`int|false`, untyped), and a default of `''`
+///   for a `string` or untyped parameter. The first two sit outside the type the callee's
+///   uses expect, and `''` is the empty "none given" of a string API; all three mark
+///   "argument absent". The API omits `?Log $log = null` to say "not applicable here", and
+///   the callee's guards correlate with the omission, so walking its unguarded uses under
+///   the sentinel would report a TypeError the guard keeps from ever running. A `false`
+///   default of a plain `bool` is a value like any other, and `[]` binds;
+/// - a default the parameter's native type does not store as it stands. The gate is
+///   [`coerce_fact_to_native`], which is mode-independent (a default is checked when
+///   the function compiles, not under the caller's `strict_types`); the one
+///   conversion it makes, `int` into a `float` slot, is the one PHP makes.
+///
+/// A variadic ends the walk: its default is the empty list, which is no literal of
+/// the declaration. Every caller refuses named and spread argument lists before it
+/// gets here, so `supplied` is the length of a complete positional prefix: a
+/// parameter at or past it was omitted, never given by name.
+fn bind_literal_defaults(
+    cx: &Cx,
+    params: &[Param],
+    supplied: usize,
+    bound: &mut Vec<(String, ArgValue, Stratum)>,
+) {
+    for param in params.iter().skip(supplied) {
+        if param.variadic {
+            break;
+        }
+        let Some(default) = param.default.as_ref().filter(|_| !param.by_ref) else { continue };
+        if is_absence_sentinel(default, param) {
+            continue;
+        }
+        let Some(fact) = singleton_fact(default) else { continue };
+        let value = match param.ty.as_ref() {
+            None => default.clone(),
+            Some(ty) => {
+                if coerce_fact_to_native(ty, fact).is_none() {
+                    continue;
+                }
+                let Some(coerced) = coerce_into_param(cx, ty, default) else { continue };
+                coerced
+            }
+        };
+        bound.push((param.name.clone(), value, Stratum::Verified));
+    }
+}
+
+/// Whether a literal `default` is the "argument absent" marker of `param` (see
+/// [`bind_literal_defaults`]): `null` for every type, `false` unless the native type is
+/// exactly `bool`, and `''` for a `string` (or untyped) parameter, which is as common an
+/// "none given" as `null`.
+fn is_absence_sentinel(default: &ArgValue, param: &Param) -> bool {
+    match default {
+        ArgValue::Null => true,
+        ArgValue::Str(s) if s.is_empty() => param.ty.as_ref().is_none_or(|ty| {
+            matches!(ty.members.as_slice(), [TypeMember::Scalar(ScalarType::String)])
+        }),
+        ArgValue::Bool(false) => !param.ty.as_ref().is_some_and(|ty| {
+            !ty.nullable && matches!(ty.members.as_slice(), [TypeMember::Scalar(ScalarType::Bool)])
+        }),
+        _ => false,
+    }
+}
+
 /// Interprocedural argument-binding descent into a resolved callee body. Returns the
 /// callee's [`ReturnSummary`] (ADR-0057 amendment T0) when one was computed — the
 /// join over its returning exits, memoized under the binding key — or `None` when no
@@ -922,6 +1001,18 @@ pub(crate) fn descend(
     // proven props, which is exactly what makes it agree with `get($b)`.
     if bound.is_empty() && captures.is_empty() && seed_keys.is_empty() && seeded_this.is_none() {
         return None;
+    }
+
+    // A literal default is as much a value of the call as an argument is (#1154 A4):
+    // PHP hands the callee that exact value for every omitted parameter. Bound only
+    // when a supplied argument already is — the set of descents does not grow, the
+    // descents that run just know more — and after the check above, so a call that
+    // supplied nothing (a factory, a capture-only closure) keeps descending exactly
+    // when it did.
+    if (!bound.is_empty() || !seed_keys.is_empty())
+        && !crate::guard_scan::reads_argument_frame(&cx.at(callee_file), callee_scope)
+    {
+        bind_literal_defaults(cx, params, args.len(), &mut bound);
     }
 
     // The binding key incorporates the captured snapshot so two calls of the same
