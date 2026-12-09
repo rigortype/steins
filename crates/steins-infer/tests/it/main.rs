@@ -221,6 +221,7 @@ mod str_pred_transfer;
 mod stratum;
 mod strict_floor;
 mod string_context;
+mod supertype_names;
 mod sweep_carriage;
 mod switch_jumps;
 mod ternary_value;

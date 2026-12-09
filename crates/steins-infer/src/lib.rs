@@ -147,8 +147,9 @@ pub use annotate::{
     effect_summaries_file, effect_summaries_project, effect_summaries_project_files,
 };
 pub use assert_harness::{AssertObservation, SubjectFact, collect_assert_types, probe_subjects};
+pub use contract::{Subject, Supertypes, supertype_names};
 pub use project::{
-    Diagnostic, FileUnit, Fix, FixEdit, LazyTree, MagicObstacle, attribution_notices,
+    ClassIndex, Diagnostic, FileUnit, Fix, FixEdit, LazyTree, MagicObstacle, attribution_notices,
     is_vendor_path, magic_obstacles, magic_obstacles_reaching, resolves_to_user_function,
 };
 

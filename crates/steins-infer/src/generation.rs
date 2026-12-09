@@ -276,6 +276,11 @@ pub struct GenerationOutcome {
     /// merged index — computed here because the gated path must not force a
     /// salsa parse just to print them.
     pub attribution_notices: Vec<String>,
+    /// The merged class index the walk read, over the slots of [`Self::trees`] (issue
+    /// #15): kept beside the trees instead of dropped, so a reader that asks for class
+    /// ancestry ([`crate::supertype_names`]) builds nothing and decodes only the trees the
+    /// walk it asks for reaches.
+    pub classes: crate::ClassIndex,
     pub report: GenerationReport,
 }
 
@@ -641,6 +646,8 @@ struct Analysis {
     findings: Vec<Diagnostic>,
     /// The `[effects.attribution]` keys naming no symbol, off the merged index.
     attribution_notices: Vec<String>,
+    /// The merged index the walk ran over, handed on ([`GenerationOutcome::classes`]).
+    classes: crate::ClassIndex,
     walk: WalkReport,
     /// Per file, in unit order: the block its walk or replay produced.
     ledger: Vec<FileWalk>,
@@ -785,7 +792,18 @@ fn analyze(
         folder.absorb_worker(harvest);
     }
     let universe = universe.expect("the planner runs before the first file is walked");
-    Analysis { findings, attribution_notices, walk, ledger, universe, passes, merge_ms, analyze_ms }
+    let classes = crate::ClassIndex::new(index);
+    Analysis {
+        findings,
+        attribution_notices,
+        classes,
+        walk,
+        ledger,
+        universe,
+        passes,
+        merge_ms,
+        analyze_ms,
+    }
 }
 
 /// How many files of this run panicked in their walk: each left exactly one
@@ -860,8 +878,9 @@ fn report(
             disposition: state.disposition,
         })
         .collect();
-    let Analysis { findings, attribution_notices, walk, passes, merge_ms, analyze_ms, .. } =
-        analysis;
+    let Analysis {
+        findings, attribution_notices, classes, walk, passes, merge_ms, analyze_ms, ..
+    } = analysis;
     GenerationOutcome {
         findings,
         // Shared with every deferred handle and the salsa input the caller builds: one
@@ -870,6 +889,7 @@ fn report(
         losses,
         trees: diag.into_iter().zip(lazy).collect(),
         attribution_notices,
+        classes,
         report: GenerationReport {
             mode: run.mode,
             generation: run.generation,

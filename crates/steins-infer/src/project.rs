@@ -359,6 +359,47 @@ pub(crate) struct Index {
     trait_memo: crate::trait_composition::TraitMemo,
 }
 
+/// A universe's class index, kept for readers outside the engine: the merged tables of
+/// one run, over the [`FileUnit`] slice they were built from (issue #15, slice B).
+///
+/// Opaque. A warm run's orchestrator hands back the index it merged for the walk
+/// ([`crate::GenerationOutcome::classes`]); a cold run builds one from its trees
+/// ([`Self::from_units`]) — the same shard builder the salsa project index delegates to, so
+/// the two arms hold one table. Slot `n` of the units a reader passes beside it is slot `n`
+/// of the units it was built over.
+#[derive(Default)]
+pub struct ClassIndex(Index, std::sync::OnceLock<HashMap<(usize, usize), Vec<String>>>);
+
+impl ClassIndex {
+    /// The index of `units`, by the package-shard builder.
+    #[must_use]
+    pub fn from_units(units: &[FileUnit<'_>]) -> Self {
+        Self::new(Index::from_units(units))
+    }
+
+    pub(crate) fn new(index: Index) -> Self {
+        Self(index, std::sync::OnceLock::new())
+    }
+
+    /// Every name the declaration at `site` answers to: its own and each literal
+    /// `class_alias` that points at it, lowercase and sorted. Built on first ask.
+    pub(crate) fn names_at(&self, site: Site) -> &[String] {
+        let table = self.1.get_or_init(|| {
+            let mut by_site: HashMap<(usize, usize), Vec<String>> = HashMap::new();
+            for (name, s) in &self.0.classes {
+                by_site.entry((s.file, s.index)).or_default().push(name.clone());
+            }
+            by_site.values_mut().for_each(|names| names.sort());
+            by_site
+        });
+        table.get(&(site.file, site.index)).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn index(&self) -> &Index {
+        &self.0
+    }
+}
+
 /// Partition the units by [`fallback_package_key`], build one [`PackageShard`]
 /// per package, and recompute every global table from the shards (ADR-0092 §3,
 /// issue #486). The merge is partition-invariant — the differential-oracle
