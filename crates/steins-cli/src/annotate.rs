@@ -197,8 +197,7 @@ fn load_annotate_project(
     match target {
         Some(target_file) => {
             let layout = resolve_layout(&[root.to_string_lossy().into_owned()]);
-            let unreadable = layout.php_target_unreadable();
-            folder.set_php_declaration(layout.php_target().cloned(), unreadable);
+            folder.set_php_layout(&layout);
             let plugins = load_plugins(&layout, plugin_allow);
             let project =
                 Project::builder(inputs, layout, plugins).effects(effects_policy).new(db);

@@ -682,20 +682,21 @@ fn cold_run(dir: &Path, posture: Posture) -> Result<ColdRun, String> {
         let _ = parse(&db, input).parse_errors();
     }
     let layout = composer::discover(&[dir.to_path_buf()], dir);
-    let (php_target, unreadable) = (layout.php_target().cloned(), layout.php_target_unreadable());
+    // A fresh folder per run keeps the fold memo from warming run 2 — the run
+    // is cold by construction. The target's declared PHP range applies, as in
+    // the gate (issue #28/#63: an unset target silently changes fact seeding), and
+    // so does whether the layout's roots agree on it (issue #1158): set from the
+    // layout before `Project::new` takes it. Building the folder starts no engine.
+    let mut folder = match posture {
+        Posture::Php => SidecarFolder::enabled(),
+        Posture::NoPhp => SidecarFolder::new(true),
+    };
+    folder.set_php_layout(&layout);
     let plugins = steins_db::PluginFacts::discover(&layout, None);
     let project = Project::new(&db, inputs, layout, plugins);
     let load_ms = ms(t_load.elapsed());
 
     let t_analyze = Instant::now();
-    // A fresh folder per run keeps the fold memo from warming run 2 — the run
-    // is cold by construction. The target's declared PHP range applies, as in
-    // the gate (issue #28/#63: an unset target silently changes fact seeding).
-    let mut folder = match posture {
-        Posture::Php => SidecarFolder::enabled(),
-        Posture::NoPhp => SidecarFolder::new(true),
-    };
-    folder.set_php_declaration(php_target, unreadable);
     let diags = check_project(&db, project, &mut folder);
     let analyze_ms = ms(t_analyze.elapsed());
 

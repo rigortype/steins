@@ -311,6 +311,29 @@ impl ProjectLayout {
         self.roots.last().and_then(GoverningRoot::php_target)
     }
 
+    /// Whether **every** governing root declares a readable target and all of them lie
+    /// wholly on one side of `boundary` (all below it, or all from it on). A layout
+    /// speaks with one voice ([`Self::php_target`] is the outermost root's), so a
+    /// question that asks which side of a minor the analyzed code runs on has an answer
+    /// only when the roots agree: with sibling projects on both sides, one project's
+    /// declaration would be applied to the other's files. No roots, a root with no
+    /// declaration, an unreadable one, or a range straddling `boundary` all answer `false`.
+    #[must_use]
+    pub fn php_targets_agree_across(&self, boundary: (u16, u16)) -> bool {
+        let side = |r: &GoverningRoot| {
+            let t = r.php_target().filter(|_| !r.php_target_unreadable())?;
+            if t.ceiling.is_some_and(|c| c < boundary) {
+                Some(false)
+            } else if t.floor >= boundary {
+                Some(true)
+            } else {
+                None
+            }
+        };
+        let mut sides = self.roots.iter().map(side);
+        sides.next().flatten().is_some_and(|first| sides.all(|s| s == Some(first)))
+    }
+
     /// Whether `path` — an analyzed file's path, absolute or relative to the
     /// captured working directory — belongs to a vendor tree. See the module
     /// docs for the rule.
@@ -562,5 +585,30 @@ mod tests {
         let l = ProjectLayout::fallback().with_extra_vendor_dirs(vec![String::new(), "/".to_owned()]);
         assert!(!l.is_vendor("anything/at/all.php"));
         assert!(l.is_vendor("vendor/pkg/Lib.php"));
+    }
+
+    #[test]
+    fn php_targets_agree_only_when_every_root_is_readable_on_one_side() {
+        let at = |m: (u16, u16), ceiling| {
+            Some(PhpTarget {
+                floor: m,
+                ceiling,
+                source: PhpTargetSource::Require,
+                raw: String::new(),
+            })
+        };
+        let exact = |m: (u16, u16)| at(m, Some(m));
+        let declared = |dir, t| root(dir, &[], &[]).with_php_target(t);
+        let step = (8, 6);
+        let agree = |roots| layout(roots).php_targets_agree_across(step);
+        assert!(agree(vec![declared("/p/a", exact((8, 5))), declared("/p/b", exact((8, 4)))]));
+        assert!(agree(vec![declared("/p/a", exact((8, 6))), declared("/p/b", at((8, 7), None))]));
+        assert!(!agree(vec![declared("/p/a", exact((8, 5))), declared("/p/b", exact((8, 6)))]));
+        assert!(!agree(vec![declared("/p/a", exact((8, 5))), declared("/p/b", None)]));
+        assert!(!agree(vec![declared("/p/a", at((8, 4), None)), declared("/p/b", exact((8, 5)))]));
+        let unreadable = declared("/p/b", exact((8, 5))).with_php_target_unreadable(true);
+        assert!(!agree(vec![declared("/p/a", exact((8, 5))), unreadable]));
+        assert!(!agree(vec![]));
+        assert!(agree(vec![declared("/p/a", exact((8, 5)))]), "one root agrees with itself");
     }
 }
