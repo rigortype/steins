@@ -104,4 +104,9 @@
 #            `vendor` scoping, because CI does not measure this project: 22 definite
 #            `throw.undeclared`, 0 liskov. The checkout, not this slice, moved the count
 #            by one (the slice adds only strict-floor ids, which POSSIBLY_EXPECTED holds).
-"phpstan/phpstan-src" = 22
+#   22 → 43  2026-12-09 (#895, the v0.2.0 reseed), corpus drift, no engine change: the local
+#            checkout moved f9a91596 → 82f8ba7e (2.4.0 plus 15; 1,103 upstream commits). The
+#            triage base 7597d560 measures 22 at f9a91596, and it and master fda9715f measure
+#            43 alike at 82f8ba7e, finding for finding: +21 `throw.undeclared`, 0 liskov.
+#            Measured with `PHP_INI_SCAN_DIR=/nonexistent`.
+"phpstan/phpstan-src" = 43
