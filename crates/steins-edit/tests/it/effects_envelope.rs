@@ -154,6 +154,30 @@ fn a_by_reference_write_is_written_by_its_target_and_a_frame_local_one_not_at_al
     );
 }
 
+#[test]
+fn an_append_through_this_keeps_the_class_from_all_methods_pure() {
+    // `preg_match(…, $this[])` runs the receiver's `&offsetGet` and lands the write in
+    // it: PHP reports size 2 after two calls. The class is never claimed pure.
+    let lib = concat!(
+        "<?php\n",
+        "final class Bag implements ArrayAccess {\n",
+        "    /** @var array<int, mixed> */\n",
+        "    private array $d = [];\n",
+        "    public function offsetExists(mixed $k): bool { return isset($this->d[$k]); }\n",
+        "    public function &offsetGet(mixed $k): mixed\n",
+        "    { return $this->d[$k ?? count($this->d)]; }\n",
+        "    public function offsetSet(mixed $k, mixed $v): void {}\n",
+        "    public function offsetUnset(mixed $k): void {}\n",
+        "    public function selfAppend(string $s): int\n",
+        "    { return preg_match('/a/', $s, $this[]); }\n",
+        "    public function size(): int { return count($this->d); }\n",
+        "}\n",
+    );
+    let out = applied("lib.php", lib);
+    assert!(!out.contains("@phpstan-all-methods-pure"), "{out}");
+    assert!(!out.contains("@phpstan-pure"), "{out}");
+}
+
 // 3. Normalization: the two lanes, and prefix subsumption
 
 /// Concretely: `io.files` subsumes `io.files.read`.
