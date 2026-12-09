@@ -9,17 +9,20 @@
 //! number of findings its own scope removed in this run, zero included. Reach
 //! is counted by the filtering pass itself, never estimated from the entry.
 //!
-//! `where` narrows an entry to findings written inside a named class-like or method
-//! ([`matcher`]). A finding carries no scope: the stage reads the enclosing
-//! declaration off the lowered tree at the finding's position, and a finding it
-//! cannot place stays and is counted as undecided.
+//! `where` narrows an entry to findings written inside a named class-like or method, or
+//! one whose class-like extends a named one ([`matcher`], [`lineage`]). A finding carries
+//! no scope: the stage reads the enclosing declaration off the lowered tree at the
+//! finding's position, and a finding it cannot place, or whose ancestry it cannot read to
+//! the end, stays and is counted as undecided.
 //!
-//! Validation fails toward more findings: a key that narrows an entry in the
-//! design but is not implemented (`where.extends`), one that asks for something
-//! else (`enable`) and message matching are config errors; a key this build does
-//! not know warns and leaves the whole entry unapplied.
+//! Validation fails toward more findings: a key that asks for something else (`enable`)
+//! and message matching are config errors; a key this build does not know warns and
+//! leaves the whole entry unapplied.
 
+mod lineage;
 mod matcher;
+
+pub(crate) use lineage::Lineage;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -141,11 +144,13 @@ impl Policy {
     /// reaches them.
     ///
     /// `files` are the trees of the run, by the path a finding names: the stage
-    /// reads a `where` off them and never parses.
+    /// reads a `where` off them and never parses. `lineage` is the whole universe, asked
+    /// for the supertypes of a class only by an entry with `where.extends`.
     pub(crate) fn apply(
         &self,
         findings: Vec<Diagnostic>,
         files: &[(String, &SourceTree)],
+        lineage: &Lineage<'_>,
     ) -> (Vec<Diagnostic>, Vec<Reach>) {
         let mut reach: Vec<Reach> = self
             .entries
@@ -181,7 +186,7 @@ impl Policy {
             // no entry removes it, since `undecided` says what stayed.
             let mut undecided = Vec::new();
             // Placed once per finding, and only if an entry's ids and paths reach it.
-            let mut place: Option<Option<steins_syntax::Enclosing<'_>>> = None;
+            let mut place = None;
             if let Some(segments) = segments {
                 for (index, (entry, reach)) in self.entries.iter().zip(&mut reach).enumerate() {
                     if !(entry.disable.iter().any(|p| pattern_matches(p, d.id))
@@ -191,7 +196,7 @@ impl Policy {
                     }
                     let verdict = entry.narrowing.as_ref().map_or(Verdict::Match, |w| {
                         let place = place.get_or_insert_with(|| matcher::locate(&trees, &d));
-                        w.judge(place.as_ref())
+                        w.judge(place.as_ref(), lineage)
                     });
                     match verdict {
                         Verdict::Match => {
@@ -511,7 +516,7 @@ mod tests {
             finding("src/ghost.php", 3, 14),
             finding("src/ok.php", 99, 1),
         ];
-        let (kept, reach) = policy.apply(findings, &files);
+        let (kept, reach) = policy.apply(findings, &files, &Lineage::empty());
         let kept: Vec<&str> = kept.iter().map(|d| d.path.as_str()).collect();
         assert_eq!(kept, ["src/broken.php", "src/ghost.php", "src/ok.php"]);
         assert_eq!(reach[0].reach, 1);
@@ -532,7 +537,8 @@ mod tests {
              [[policy]]\ndisable = [\"untyped.return\"]\nin = \"**\"\nwhere = { method = \"test_*\" }\n",
         );
         let files: Vec<(String, &SourceTree)> = Vec::new();
-        let (kept, reach) = policy.apply(vec![finding("src/ghost.php", 3, 14)], &files);
+        let (kept, reach) =
+            policy.apply(vec![finding("src/ghost.php", 3, 14)], &files, &Lineage::empty());
         assert!(kept.is_empty(), "entry 1 removes it");
         assert_eq!(reach[0].reach, 1);
         assert_eq!(reach[1].reach, 0);
@@ -541,15 +547,60 @@ mod tests {
         let only_second = self::policy(
             "[[policy]]\ndisable = [\"untyped.return\"]\nin = \"**\"\nwhere = { method = \"test_*\" }\n",
         );
-        let (kept, reach) = only_second.apply(vec![finding("src/ghost.php", 3, 14)], &files);
+        let (kept, reach) =
+            only_second.apply(vec![finding("src/ghost.php", 3, 14)], &files, &Lineage::empty());
         assert_eq!(kept.len(), 1);
         assert_eq!(reach[0].undecided, Some(1), "kept and undecided is still counted");
+    }
+
+    /// An ancestor's tree is decoded for an entry with `extends`, once, and for no other.
+    #[test]
+    fn only_an_extends_entry_reads_an_ancestor_tree() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use steins_infer::{ClassIndex, FileUnit, LazyTree};
+
+        const CHILD: &str = "<?php\nclass Child extends Base {\n    function test_a() {}\n}\n";
+        const BASE: &str = "<?php\nclass Base extends Root {}\nclass Root {}\n";
+        let (child, base) = (SourceTree::parse(CHILD), SourceTree::parse(BASE));
+        let (child_h, base_h) = (LazyTree::borrowed(&child), LazyTree::borrowed(&base));
+        let classes = ClassIndex::from_units(&[
+            FileUnit { path: "src/child.php", tree: &child_h },
+            FileUnit { path: "src/base.php", tree: &base_h },
+        ]);
+        let decoded = AtomicUsize::new(0);
+        let deferred = LazyTree::deferred(|| {
+            decoded.fetch_add(1, Ordering::Relaxed);
+            SourceTree::parse(BASE)
+        });
+        let lineage = Lineage::kept(
+            vec![
+                FileUnit { path: "src/child.php", tree: &child_h },
+                FileUnit { path: "src/base.php", tree: &deferred },
+            ],
+            &classes,
+        );
+        let files = vec![("src/child.php".to_owned(), &child)];
+        let run = |narrowing: &str| {
+            let config = format!(
+                "[[policy]]\ndisable = [\"untyped.return\"]\nin = \"**\"\nwhere = {narrowing}\n"
+            );
+            let (kept, reach) =
+                policy(&config).apply(vec![finding("src/child.php", 3, 14)], &files, &lineage);
+            (kept.len(), reach[0].reach)
+        };
+        assert_eq!(run(r#"{ method = "test_*" }"#), (0, 1));
+        assert_eq!(run(r#"{ class = "Child" }"#), (0, 1));
+        assert_eq!(decoded.load(Ordering::Relaxed), 0, "no ancestry was asked");
+        assert_eq!(run(r#"{ extends = "Root" }"#), (0, 1));
+        assert_eq!(run(r#"{ extends = "Base" }"#), (0, 1));
+        assert_eq!(run(r#"{ extends = "Other" }"#), (1, 0));
+        assert_eq!(decoded.load(Ordering::Relaxed), 1, "Base's tree, once, though asked thrice");
     }
 
     #[test]
     fn an_entry_without_where_prints_and_serializes_as_it_always_did() {
         let policy = policy("[[policy]]\ndisable = [\"untyped.return\"]\nin = \"**\"\n");
-        let (_, reach) = policy.apply(Vec::new(), &[]);
+        let (_, reach) = policy.apply(Vec::new(), &[], &Lineage::empty());
         assert_eq!(reach[0].narrowing, None);
         assert_eq!(reach[0].undecided, None);
         let json = serde_json::to_string(&reach[0]).expect("json");

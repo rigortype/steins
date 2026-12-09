@@ -278,11 +278,6 @@ fn a_project_without_these_tables_is_byte_identical() {
 fn config_errors_stop_the_run_and_say_why() {
     let cases: &[(&str, &str, &str)] = &[
         (
-            "where-extends",
-            "[[policy]]\ndisable = [\"type.*\"]\nin = \"**\"\nwhere = { extends = \"X\" }\n",
-            "`extends` is not implemented yet",
-        ),
-        (
             "enable",
             "[[policy]]\nenable = [\"phpdoc.*\"]\nin = \"**\"\n",
             "`enable` is not implemented",

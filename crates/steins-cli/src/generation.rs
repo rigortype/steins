@@ -44,12 +44,13 @@ use std::sync::Arc;
 
 use steins_db::{EffectsPolicy, PluginFacts, ProjectLayout};
 use steins_infer::{
-    Diagnostic, GenerationParams, INLINE_IGNORE, LazyTree, RuntimePostures,
-    generation_check,
+    ClassIndex, Diagnostic, FileUnit, GenerationParams, INLINE_IGNORE, LazyTree,
+    RuntimePostures, generation_check,
 };
 use steins_syntax::{SourceTree, Utf8Loss};
 
 use crate::check::{Channels, CheckRequest, Suppression, suppression_over};
+use crate::policy::Lineage;
 use crate::project::{LoadedProject, assemble_loaded, resolve_layout};
 
 /// What the cached path hands the downstream pipeline: the same
@@ -64,6 +65,9 @@ pub(crate) struct CachedRun {
     /// reaches it, and the inline-suppression scan below reaches only the files
     /// it has to.
     pub(crate) trees: Vec<(String, LazyTree<'static>)>,
+    /// The merged class index the walk read, over `trees`' slots: what a `where.extends`
+    /// matcher asks for ancestry, with no index built for it.
+    pub(crate) classes: ClassIndex,
     /// The paths whose text spells `@steins-ignore` at all. The inline scan
     /// must visit those (they can carry `suppress.unknown` /
     /// `suppress.unmatched` with no finding of their own) and the files a
@@ -156,6 +160,7 @@ pub(crate) fn try_generation_check(
         loaded,
         findings: outcome.findings,
         trees: outcome.trees,
+        classes: outcome.classes,
         directive_files,
         notices,
     })
@@ -174,7 +179,7 @@ pub(crate) fn consume_cached_run(
     run: CachedRun,
     channels: &Channels<'_>,
 ) -> (LoadedProject, Suppression) {
-    let CachedRun { loaded, findings, trees, directive_files, notices } = run;
+    let CachedRun { loaded, findings, trees, classes, directive_files, notices } = run;
     for notice in &notices {
         errln!("steins: {notice}");
     }
@@ -189,7 +194,10 @@ pub(crate) fn consume_cached_run(
         .filter(|(path, _)| named.contains(path.as_str()) || directive_files.contains(path))
         .map(|(path, tree)| (path.clone(), &**tree))
         .collect();
-    let suppression = suppression_over(&loaded.layout, pairs, findings, channels);
+    let units: Vec<FileUnit<'_>> =
+        trees.iter().map(|(path, tree)| FileUnit { path, tree }).collect();
+    let lineage = Lineage::kept(units, &classes);
+    let suppression = suppression_over(&loaded.layout, &pairs, &lineage, findings, channels);
     (loaded, suppression)
 }
 

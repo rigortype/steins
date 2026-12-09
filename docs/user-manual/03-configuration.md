@@ -320,14 +320,14 @@ inline ignores → baseline):
 
 Mistakes are loud. A config error (exit `2`; `doctor` reports a contradiction):
 an unknown `@name`, an unknown diagnostic id, a malformed glob, a missing or
-empty `disable` or `in`, an empty or malformed `where` or pattern, `where.extends`
-and `enable` (designed, not implemented — an entry is never applied without the
-narrowing you wrote), and `message` or `regex`, at the top of an entry or inside
+empty `disable` or `in`, an empty or malformed `where` or pattern, `enable`
+(designed, not implemented — an entry is never applied without the narrowing you
+wrote), and `message` or `regex`, at the top of an entry or inside
 `where` (matching on wording is not supported: select by id, path and
 declaration). Any other unrecognized key, inside `where` too, warns and leaves
 the whole entry unapplied.
 
-#### `where`: narrowing an entry to a class or a method
+#### `where`: narrowing an entry to a class, a supertype or a method
 
 ```toml
 [paths.sets]
@@ -340,7 +340,7 @@ where   = { method = ["test_*", "dataProvider_*"] }
 reason  = "PHPUnit constrains these signatures"
 ```
 
-`where` is a table of `class` and `method` (`extends` is not built yet). Each key
+`where` is a table of `class`, `extends` and `method`. Each key
 takes a pattern or a non-empty list of them: any pattern of a key may match, and
 every key given must. `[policy.where]` under the entry spells the same table.
 The ids of this example are contracts-layer, so under the default profile it
@@ -355,6 +355,22 @@ reaches nothing and says so; run it with `--profile contracts`.
   namespaces: `App\Tests\**` is every class below `App\Tests`, `**\*Test` every
   class ending in `Test`, and `*Test` only one in the global namespace. A leading
   `\` is optional. It names the declaring class, not its ancestors.
+- **`extends`**: the same patterns, matched against the class's declared
+  supertypes: its parent, its parent's parents, every interface it or one of them
+  implements and the interfaces those extend, as `instanceof` reads them, and the
+  builtin hierarchy past the project (`extends = "Throwable"` matches a class
+  extending `RuntimeException`; an enum has `UnitEnum` and `BackedEnum`). A class
+  is not its own supertype: `class` names it. A supertype matches by the name it
+  is written with, by the name of the class that name reaches, and by every
+  literal `class_alias` that points at that class, so an alias and its target
+  match either way round. An interface PHP adds on its own is not listed:
+  `Stringable`, gained only through a `__toString` method, is not matched. A
+  name nothing declares (a vendor tree that is not installed, a typo) still
+  matches as a name, but the walk goes no further; so it does at a class whose
+  file did not parse cleanly.
+  A trait is not a supertype, and a finding inside a trait is judged on the trait,
+  not on the classes that use it. `new class extends Base { … }` is judged on its
+  own parent and interfaces. Outside any class, `extends` never matches.
 - Names compare ASCII case-insensitively, as PHP resolves them. Path globs in
   `in` stay case-sensitive.
 
@@ -365,11 +381,14 @@ has a class but no method. Inside `new class { … }` the class is the anonymous
 one, which no `class` pattern matches and which has no matchable method.
 
 There is no negation. A finding `where` cannot place (its file did not parse,
-or has no readable tree in this run) is left in place, and the entry says so:
+or has no readable tree in this run) is left in place, and the entry says so; so
+is one that no known supertype matches when the walk met a class it cannot read
+past (nothing declares it, two files do, or its file did not parse), since the
+match may be above it:
 
 ```
 [[policy]] #1 suppressed 4 finding(s): disable untyped.return, untyped.iterable-value in @tests where method test_*, dataProvider_* (reason: PHPUnit constrains these signatures)
-[[policy]] #2 suppressed 0 finding(s): disable type in ** where class App\Tests\*Test — matched nothing in this run — 3 more left in place: `where` could not be decided
+[[policy]] #2 suppressed 0 finding(s): disable type in ** where extends PHPUnit\Framework\TestCase — matched nothing in this run — 3 more left in place: `where` could not be decided
 ```
 
 JSON, SARIF, MCP and `triage` rows gain `where` (the declared keys, as arrays)
@@ -521,10 +540,8 @@ the whole project is one region and transform behavior is unchanged.
 
 ## Designed, not yet shipped
 
-ADR-0023 and ADR-0050 §6 also give `[[policy]]` two things this build does not
-have: the `where.extends` matcher, which narrows an entry to classes with a
-given supertype, and `enable`, which adds ids inside a path set. Both are config
-errors today.
+ADR-0023 and ADR-0050 §6 also give `[[policy]]` `enable`, which adds ids
+inside a path set. It is a config error today.
 
 ## Precedence: CLI flag versus config key
 

@@ -154,8 +154,8 @@ directory moves the real file's findings into that directory's scope.
 ## Amendment: the `where` matchers (PENDING ratification)
 
 `where` narrows a `[[policy]]` entry to findings written inside a named
-class-like or method. `method` and `class` ship first; `extends` is specified
-here and ships second, and is a config error until it does.
+class-like or method, or to a class-like with a given supertype (`method`,
+`class` and `extends`).
 
 **The example in the body, as it loads.** Its two ids were never registry ids.
 The exemption is spelled:

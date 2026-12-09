@@ -172,15 +172,15 @@ the pipeline (ADR-0050 §6), and every entry reports its reach.
 
 Errors (exit 2, `doctor` contradiction): unknown `@name` or id, malformed glob,
 missing or empty `disable`/`in`, an empty or malformed `where` or pattern,
-`where.extends`, `enable`, message matching (top level or inside `where`).
+`enable`, message matching (top level or inside `where`).
 Another unknown key, inside `where` too, warns and leaves the entry unapplied. The user-facing reference is
 [the configuration chapter](../user-manual/03-configuration.md#policy).
 
 ## Designed, not implemented
 
-### `where.extends` and `enable` in `[[policy]]`
+### `enable` in `[[policy]]`
 
-`where` ships with `method` and `class` (ADR-0023, the `where` amendment):
+`where` ships with `method`, `class` and `extends` (ADR-0023, the `where` amendment):
 
 ```toml
 [[policy]]
@@ -193,9 +193,14 @@ Matchers read the enclosing declaration off the lowered tree at the finding's
 position (`SourceTree::enclosing`, from the `extent` of each `ClassDecl` and
 `MethodDecl`), so a finding carries no scope and no persisted schema changes. A
 finding that cannot be placed stays and is counted as `undecided` on the entry.
-The `extends` matcher (the declared supertype relation) is specified in the ADR
-and is a config error until it ships; `enable` adds ids inside a path set
-(ADR-0050 §6, later entries winning on overlap). Message-regex matching is
+`extends` reads the declared supertype relation, transitive through `extends` and
+`implements`, from the class index of the run (`steins_infer::supertype_names`:
+the merged index a warm run keeps on `GenerationOutcome::classes`, one built from
+the parsed trees on a cold run, on the first `extends` that asks) and decodes only
+the trees the walk reaches. A name nothing declares or two files share matches as
+a name and ends the walk; a non-match over such an ancestry stays and is counted
+`undecided`. `enable` adds ids inside a path set (ADR-0050 §6, later entries
+winning on overlap) and is not implemented. Message-regex matching is
 deliberately unsupported.
 
 ### Other declared-but-absent keys

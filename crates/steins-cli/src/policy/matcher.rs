@@ -1,13 +1,15 @@
-//! The `where` matchers of a `[[policy]]` entry (ADR-0023, issue #15): `method` and
-//! `class`, matched against the declaration a finding is written in.
+//! The `where` matchers of a `[[policy]]` entry (ADR-0023, issue #15): `method`, `class`
+//! and `extends`, matched against the declaration a finding is written in.
 //!
 //! Every matcher is positive: there is no negation, so a finding the matcher cannot
-//! place is read as "does not match" and stays. It is counted as undecided instead of
-//! being dropped quietly (ADR-0023, the `where` amendment).
+//! place, or whose ancestry it cannot read to the end, is read as "does not match" and
+//! stays. It is counted as undecided instead of being dropped quietly (ADR-0023, the
+//! `where` amendment).
 
 use steins_infer::Diagnostic;
 use steins_syntax::{Enclosing, EnclosingClass, SourceTree};
 
+use super::lineage::Lineage;
 use super::{MESSAGE_KEYS, match_name, match_segments, strings};
 
 /// The keys of a `where` table as written, in the order reports print them.
@@ -38,7 +40,15 @@ impl WhereKeys {
 pub(crate) struct Where {
     pub(crate) keys: WhereKeys,
     class: Vec<Vec<String>>,
+    extends: Vec<Vec<String>>,
     method: Vec<String>,
+}
+
+/// A finding placed in a readable tree: the file it is in and the declaration around it.
+pub(super) struct Placed<'a> {
+    path: &'a str,
+    tree: &'a SourceTree,
+    at: Enclosing<'a>,
 }
 
 /// What a `where` says about one finding.
@@ -48,7 +58,8 @@ pub(crate) enum Verdict {
     Match,
     /// Decided: it is not.
     No,
-    /// The finding could not be placed in a readable tree.
+    /// The finding could not be placed in a readable tree, or no ancestor named matches
+    /// and the ancestry is incomplete.
     Undecided,
 }
 
@@ -68,7 +79,7 @@ pub(super) fn parse(
         ));
     }
     let mut keys = WhereKeys::default();
-    let (mut class, mut method) = (Vec::new(), Vec::new());
+    let (mut class, mut extends, mut method) = (Vec::new(), Vec::new(), Vec::new());
     let mut unknown = Vec::new();
     for (key, value) in table {
         let at_key = format!("{at}: `where.{key}`");
@@ -86,7 +97,10 @@ pub(super) fn parse(
                 }
             }
             "extends" => {
-                return Err(format!("{at_key}: `extends` is not implemented yet"));
+                keys.extends = patterns(&at_key, value)?;
+                for p in &keys.extends {
+                    extends.push(class_pattern(&at_key, p)?);
+                }
             }
             k if MESSAGE_KEYS.contains(&k) => {
                 return Err(format!(
@@ -102,7 +116,7 @@ pub(super) fn parse(
         }
         return Ok(None);
     }
-    Ok(Some(Where { keys, class, method }))
+    Ok(Some(Where { keys, class, extends, method }))
 }
 
 /// A string or a non-empty array of strings.
@@ -162,42 +176,67 @@ fn class_pattern(at: &str, pattern: &str) -> Result<Vec<String>, String> {
 
 impl Where {
     /// What `where` says about a finding at `place`; `None` when the finding could not
-    /// be placed.
-    pub(super) fn judge(&self, place: Option<&Enclosing<'_>>) -> Verdict {
+    /// be placed. The cheap keys are asked first: the ancestry is read only for a finding
+    /// every other key already admits.
+    pub(super) fn judge(&self, place: Option<&Placed<'_>>, lineage: &Lineage<'_>) -> Verdict {
         let Some(place) = place else { return Verdict::Undecided };
-        if !self.class.is_empty() && !self.class_matches(place) {
+        if !self.class.is_empty() && !self.class_matches(&place.at) {
             return Verdict::No;
         }
-        if !self.method.is_empty() {
-            let name = place.method.map(|m| m.name.to_ascii_lowercase());
-            let hit = name.is_some_and(|n| {
-                self.method.iter().any(|p| match_name(p.as_bytes(), n.as_bytes()))
-            });
-            if !hit {
-                return Verdict::No;
-            }
+        if !self.method.is_empty() && !self.method_matches(&place.at) {
+            return Verdict::No;
+        }
+        if !self.extends.is_empty() {
+            return self.extends_verdict(place, lineage);
         }
         Verdict::Match
     }
 
+    fn method_matches(&self, place: &Enclosing<'_>) -> bool {
+        let name = place.method.map(|m| m.name.to_ascii_lowercase());
+        name.is_some_and(|n| self.method.iter().any(|p| match_name(p.as_bytes(), n.as_bytes())))
+    }
+
     fn class_matches(&self, place: &Enclosing<'_>) -> bool {
         let Some(EnclosingClass::Named(class)) = place.class else { return false };
-        let fqn = class.display.trim_start_matches('\\').to_ascii_lowercase();
-        let segments: Vec<String> = fqn.split('\\').map(str::to_owned).collect();
-        self.class.iter().any(|p| match_segments(p, &segments))
+        path_matches(&self.class, &class.display)
     }
+
+    /// A known ancestor's name matches: `Match`. None does and the ancestry is whole: `No`.
+    /// None does and it is not (a name nothing declares, or several declarations share,
+    /// ends the walk): the finding stays and is counted. No class-like around the finding:
+    /// decided `No`.
+    fn extends_verdict(&self, place: &Placed<'_>, lineage: &Lineage<'_>) -> Verdict {
+        let Some(class) = place.at.class else { return Verdict::No };
+        let supers = lineage.supertypes(place.path, place.tree, class);
+        if supers.names.iter().any(|n| path_matches(&self.extends, n)) {
+            Verdict::Match
+        } else if supers.complete {
+            Verdict::No
+        } else {
+            Verdict::Undecided
+        }
+    }
+}
+
+/// Whether the fully qualified `name` matches one of the class patterns.
+fn path_matches(patterns: &[Vec<String>], name: &str) -> bool {
+    let fqn = name.trim_start_matches('\\').to_ascii_lowercase();
+    let segments: Vec<String> = fqn.split('\\').map(str::to_owned).collect();
+    patterns.iter().any(|p| match_segments(p, &segments))
 }
 
 /// The declaration `d` is written in, read off the tree at the finding's own position.
 /// `None` when the finding cannot be placed: no tree, a position that maps to no byte,
 /// a recovered tree (declarations may nest wrongly) or a name a replaced byte spans.
 pub(super) fn locate<'a>(
-    trees: &std::collections::HashMap<&str, &'a SourceTree>,
-    d: &Diagnostic,
-) -> Option<Enclosing<'a>> {
+    trees: &std::collections::HashMap<&'a str, &'a SourceTree>,
+    d: &'a Diagnostic,
+) -> Option<Placed<'a>> {
     let tree = *trees.get(d.path.as_str())?;
     if !tree.parse_errors().is_empty() || tree.names_lossy() {
         return None;
     }
-    Some(tree.enclosing(tree.offset_at(d.line, d.column)?))
+    let at = tree.enclosing(tree.offset_at(d.line, d.column)?);
+    Some(Placed { path: d.path.as_str(), tree, at })
 }
