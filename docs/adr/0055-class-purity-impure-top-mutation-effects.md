@@ -1,9 +1,11 @@
 # Class-level purity defaults, the `Impure` top envelope, and the mutation label family
 
-> Amended 2026-12-10 by ADR-0107: A1's labels are respelled by ADR-0107's table. From slice S3
-> (#1259), `mutate.self` is `writes-this`, `mutate.arg` is `writes-args`, `mutate.instance`
-> dissolves into the call-site judgement of a later slice, and `mutate.static` is `writes-global`
-> (owner to confirm against this ADR's refusal of `global.*` for it).
+> Amended 2026-12-10 by ADR-0107: A1's labels are respelled by ADR-0107's table. Since slice S3
+> (#1259) `mutate` and `mutate.local` are retired and a by-reference write is named by its target:
+> `mutate.self` is `writes-this`, `mutate.arg` is `writes-args`, `mutate.instance` dissolves into
+> the call-site judgement of #1261, and `mutate.static` is `writes-global` (PENDING ratification:
+> this ADR refused `global.*` for it). Only by-reference writes carry these labels; E2's property
+> writes are still unlabelled.
 
 The effect system (ADR-0005/0006/0018) checks envelopes on the
 declarations that opt in, and the heap (ADR-0036) tracks property

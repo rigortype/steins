@@ -117,10 +117,11 @@ ratification): PHPStan's endorsed fix for higher-order purity is a
 analysis cannot see the callback; Steins answers **semantically first** —
 a callback-position catalog joins the callee envelope with the visible
 callback's envelope through the existing fixpoint — and consults the
-declared conditional form only for opaque `callable` parameters. By-ref
-out-params get a `mutate.local` effect color that Pure envelopes tolerate,
-instead of the per-function `hasSideEffects` flag PHPStan's maintainers
-rejected twice as a lie.
+declared conditional form only for opaque `callable` parameters. A by-ref
+out-param write is named per call by its target (`writes-this`, `writes-args`,
+`writes-global`, or nothing for the caller's own local, which a Pure envelope
+therefore admits), instead of the per-function `hasSideEffects` flag PHPStan's
+maintainers rejected twice as a lie.
 
 The docblock spelling of purity is not purely divergent, though: ADR-0082
 reads `@phpstan-impure <labels>` and `@phpstan-pure` as **interop

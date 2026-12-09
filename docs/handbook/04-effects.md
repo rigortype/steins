@@ -59,7 +59,6 @@ io   io.db   io.files   io.files.read   io.files.write   io.input
      io.process.signal   io.output   io.output.buffer
      io.output.stderr   io.output.stdout
 sleep
-mutate   mutate.local
 nondeterministic   nondeterministic.random   nondeterministic.time
 reads-global   reads-global.locale   reads-global.precision
      reads-global.timezone   reads-global.encoding   reads-global.env
@@ -67,6 +66,7 @@ reads-global   reads-global.locale   reads-global.precision
 writes-global   writes-global.locale   writes-global.precision
      writes-global.timezone   writes-global.encoding   writes-global.env
      writes-global.headers   writes-global.ini
+writes-this   writes-args
 failure   failure.environment   failure.input   failure.resource
 ```
 
@@ -74,13 +74,16 @@ You will not memorise these. You will read one off an `annotate`
 margin, decide whether it belongs on the function, and put it in
 the envelope if it does.
 
-One label is worth knowing by name: `mutate.local` is the one
-every envelope tolerates, `#[\Steins\Pure]` included. It marks a
-by-ref out-parameter write that lands in a binding of the
-*calling* frame — `preg_match($p, $s, $matches)`,
-`sort($localRows)` — and nothing escapes that frame, so no
-caller can ever observe it. That is why a `Pure` function may
-still call `preg_match` on its own local variables.
+A by-ref out-parameter write is named by where it lands. Into
+a binding of the *calling* frame — `preg_match($p, $s, $matches)`,
+`sort($localRows)` — it is no effect at all: nothing escapes that
+frame, so no caller can ever observe it, and a `Pure` function may
+call `preg_match` on its own local variables. Into `$this->items`
+it is `writes-this`; into the function's own by-ref parameter,
+`writes-args`; into a static property, a superglobal or a `global`
+import, `writes-global`. A target Steins cannot place — a property
+of an object parameter, say — carries no label and makes the body
+`…?` instead of guessing.
 
 ## Envelopes
 
@@ -256,7 +259,7 @@ State the effect system does not label yet ends the view the same
 way. A `global` or `static` declaration, a superglobal such as
 `$_GET`, a static property, or a write to an object's property
 marks the body `…?` until the `reads-global`, `writes-global` and
-`mutate.*` labels are inferred, so `function f() { return
+`writes-this` labels are inferred for them, so `function f() { return
 $_GET['q']; }` reads `effects: {…?}` rather than the `{}` of a
 pure function. A constructor setting its own `$this->…` properties
 is creating the object, not changing it, and stays `{}`.

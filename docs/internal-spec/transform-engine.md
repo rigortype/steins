@@ -212,11 +212,11 @@ inference is **exhaustive**; `@phpstan-all-methods-pure` only where every
 declared method of a body-bearing class (the constructor and void-returning
 methods included, upstream's read-side quirk deliberately not exploited) is
 provenly and exhaustively pure, and then no method tag at all; nothing anywhere
-else. `mutate.local` is the degenerate member every envelope tolerates
-(ADR-0063 §2.3) and is exactly what `@phpstan-pure` means (ADR-0082 §3), so a
-bound of `{}` or `{mutate.local}` is *pure* — and pure is never written, in
-either family. A declaration carrying the checked spelling
-(`#[\Steins\Effect]` / `#[\Steins\Pure]`) refuses `attribute-envelope`: that
+else. The empty bound is exactly what `@phpstan-pure` means (ADR-0082 §3), and
+a by-reference write into the function's own local leaves a bound empty (ADR-0107
+S3), so a bound of `{}` is *pure* — and pure is never written, in either family.
+A declaration carrying the checked spelling (`#[\Steins\Effect]` /
+`#[\Steins\Pure]`) refuses `attribute-envelope`: that
 stratum shadows this one outright (ADR-0082 §1), so a docblock twin would be
 duplication. A non-exhaustive declaration refuses `effects-not-exhaustive` — a
 bare `@phpstan-impure` is ⊤, which is what the absence of the tag already means.
