@@ -8,7 +8,10 @@
 //! inside the description is prose: `@var Foo the result, unlike $other` declares no
 //! variable, and `@param int the count $n` is an invalid tag.
 
-use steins_phpdoc::{TagKind, parse_type, scan_docblock, scan_magic_member_tags};
+use steins_phpdoc::{
+    TagKind, parse_type, scan_docblock, scan_inheritance_args, scan_magic_member_tags,
+    scan_template_names, scan_type_aliases,
+};
 
 /// What the reference made of one tag line.
 #[derive(Debug, PartialEq, Eq)]
@@ -122,4 +125,33 @@ fn a_tag_with_no_variable_carries_the_parsed_type_prefix() {
     assert_eq!(tags[0].type_text, "Foo");
     let s = tags[0].type_span;
     assert_eq!(&doc[s.start as usize..s.end as usize], "Foo");
+}
+
+/// The reference lexer reads a tag name as `[a-z][a-z0-9_\\-]*` (2.6 added the `_`), so
+/// `@param_foo` is one unknown tag and not `@param` with the description `_foo`. The
+/// oracle reads each of these as a `GenericTagValueNode`, a tag with no type.
+#[test]
+fn tag_name_is_read_whole_before_it_is_looked_up() {
+    for row in [
+        "@param_foo int $x",
+        "@var_x int $x",
+        "@return_x int",
+        "@phpstan-param_x int $x",
+        "@param2 int $x",
+        "@param\\Foo int $x",
+        "@template_x T",
+        "@extends_x Foo<int>",
+        "@phpstan-type_x Foo = int",
+        "@method_x int foo()",
+    ] {
+        let doc = format!("/** {row} */");
+        assert!(scan_docblock(&doc).is_empty(), "`{row}` scanned as a typed tag");
+        assert!(scan_template_names(&doc).is_empty(), "`{row}` scanned as a template");
+        assert!(scan_inheritance_args(&doc).is_empty(), "`{row}` scanned as an inheritance tag");
+        assert!(scan_type_aliases(&doc).is_empty(), "`{row}` scanned as a type alias");
+        assert!(scan_magic_member_tags(&doc).is_empty(), "`{row}` scanned as a member tag");
+    }
+    // The whole name still reads where it is a known tag.
+    assert_eq!(scan_docblock("/** @param int $x */").len(), 1);
+    assert_eq!(scan_docblock("/** @phpstan-param int $x */").len(), 1);
 }

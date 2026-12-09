@@ -238,6 +238,33 @@ pub fn scan_docblock(text: &str) -> Vec<DocTag> {
     tags
 }
 
+/// End of the tag name that starts at `start` (just past the `@`), as the reference
+/// lexer's `TOKEN_PHPDOC_TAG` reads it: `@(?:[a-z][a-z0-9-\\]+:)?[a-z][a-z0-9_\\-]*+`
+/// (phpdoc-parser 2.6 added the `_`). A name this reads in full and no scanner knows
+/// is a tag nobody here reads: `@param_foo` is not `@param` followed by `_foo`.
+fn tag_name_end(bytes: &[u8], start: usize, line_end: usize) -> usize {
+    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'\\';
+    let mut i = start;
+    if i < line_end && bytes[i].is_ascii_alphabetic() {
+        let mut k = i + 1;
+        while k < line_end && name_byte(bytes[k]) {
+            k += 1;
+        }
+        // The optional `vendor:` prefix: two or more name bytes, a colon, a letter.
+        if k > i + 1 && k + 1 < line_end && bytes[k] == b':' && bytes[k + 1].is_ascii_alphabetic() {
+            i = k + 1;
+        }
+    }
+    if i >= line_end || !bytes[i].is_ascii_alphabetic() {
+        return start;
+    }
+    i += 1;
+    while i < line_end && (name_byte(bytes[i]) || bytes[i] == b'_') {
+        i += 1;
+    }
+    i
+}
+
 /// Skip the docblock gutter on a physical line (whitespace, optional `/**`, a
 /// run of `*`, whitespace), returning the first non-gutter byte offset.
 fn skip_gutter(bytes: &[u8], line_start: usize, line_end: usize) -> usize {
@@ -267,10 +294,7 @@ fn scan_line(text: &str, line_start: usize, line_end: usize, tags: &mut Vec<DocT
     }
     let at_offset = i; // start of the tag proper, past the gutter
     let name_start = i + 1;
-    let mut j = name_start;
-    while j < line_end && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'-') {
-        j += 1;
-    }
+    let j = tag_name_end(bytes, name_start, line_end);
     let name = &text[name_start..j];
     let Some((mut kind, prefixed)) = TagKind::from_name(name) else { return };
 
@@ -563,10 +587,7 @@ fn scan_template_line(text: &str, line_start: usize, line_end: usize) -> Option<
         return None;
     }
     let name_start = i + 1;
-    let mut j = name_start;
-    while j < line_end && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'-') {
-        j += 1;
-    }
+    let mut j = tag_name_end(bytes, name_start, line_end);
     let variance = template_tag_variance(&text[name_start..j])?;
     while j < line_end && (bytes[j] == b' ' || bytes[j] == b'\t') { // then the template name
         j += 1;
@@ -656,10 +677,7 @@ fn scan_inheritance_line(text: &str, line_start: usize, line_end: usize) -> Opti
         return None;
     }
     let name_start = i + 1;
-    let mut j = name_start;
-    while j < line_end && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'-') {
-        j += 1;
-    }
+    let j = tag_name_end(bytes, name_start, line_end);
     if !is_inheritance_tag(&text[name_start..j]) {
         return None;
     }
@@ -827,10 +845,7 @@ fn magic_tag_head(text: &str, line_start: usize, line_end: usize) -> Option<TagH
     }
     let at_offset = i;
     let name_start = i + 1;
-    let mut j = name_start;
-    while j < line_end && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'-') {
-        j += 1;
-    }
+    let j = tag_name_end(bytes, name_start, line_end);
     let name = &text[name_start..j];
     let kind = MagicTagKind::from_name(name)?;
     let dialect = if name.starts_with("phpstan-") {

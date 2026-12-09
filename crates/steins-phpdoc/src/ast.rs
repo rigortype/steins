@@ -188,7 +188,8 @@ pub struct UnsealedType {
 /// A constant expression used as a type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstExpr {
-    /// Integer literal, underscores already stripped (e.g. `123`, `+0x1020`).
+    /// Integer literal, normalized to decimal as phpdoc-parser 2.6 does (`0x1020` is
+    /// `4128`, `+5` is `5`).
     Int(String),
     /// Float literal, underscores already stripped (e.g. `1.5`, `+8e+2`).
     Float(String),
@@ -241,6 +242,9 @@ impl fmt::Display for TypeKind {
         match self {
             TypeKind::Identifier(name) => f.write_str(name),
             TypeKind::This => f.write_str("$this"),
+            // `??Foo` is no type, so the inner nullable keeps its parentheses
+            // (`NullableTypeNode::__toString`, phpdoc-parser 2.6).
+            TypeKind::Nullable(t) if matches!(t.kind, TypeKind::Nullable(_)) => write!(f, "?({t})"),
             TypeKind::Nullable(t) => write!(f, "?{t}"),
             TypeKind::Union { types, .. } => {
                 f.write_str("(")?;
@@ -502,6 +506,11 @@ impl fmt::Display for Conditional {
 impl fmt::Display for ConditionalSubject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            // `?Foo is Bar ? …` would read as a nullable followed by more, so a
+            // nullable subject keeps its parentheses (2.6).
+            ConditionalSubject::Type(t) if matches!(t.kind, TypeKind::Nullable(_)) => {
+                write!(f, "({t})")
+            }
             ConditionalSubject::Type(t) => t.fmt(f),
             ConditionalSubject::Parameter(name) => f.write_str(name),
         }

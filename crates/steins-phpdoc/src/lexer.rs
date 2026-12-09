@@ -268,8 +268,9 @@ fn match_variable(b: &[u8], pos: usize) -> Option<usize> {
     Some(i)
 }
 
-/// `&` when followed (after optional whitespace) by `.`, `,`, `=`, `)`, or a
+/// `&` when followed (after optional whitespace) by `...`, `,`, `=`, `)`, or a
 /// `$variable` that is not `$this` — the reference's by-reference disambiguation.
+/// A lone `.` does not count (phpdoc-parser 2.6): `string & .5` is an intersection.
 fn match_reference(b: &[u8], pos: usize) -> Option<usize> {
     if b[pos] != b'&' {
         return None;
@@ -282,7 +283,8 @@ fn match_reference(b: &[u8], pos: usize) -> Option<usize> {
         return None;
     }
     match b[i] {
-        b'.' | b',' | b'=' | b')' => Some(pos + 1),
+        b',' | b'=' | b')' => Some(pos + 1),
+        b'.' => starts_with(b, i, b"...").then_some(pos + 1),
         b'$' => {
             // `$` not beginning `$this` + boundary.
             if starts_with_ci(b, i, b"$this") {
@@ -530,6 +532,10 @@ mod tests {
         assert_eq!(tokenize("&B")[0].kind, TokenKind::Intersection);
         // `&` before `$this` is an intersection, not a reference.
         assert_eq!(tokenize("&$this")[0].kind, TokenKind::Intersection);
+        // A variadic after `&` is a reference; a float's lone `.` is not.
+        assert_eq!(tokenize("& ...$a")[0].kind, TokenKind::Reference);
+        assert_eq!(tokenize("& .5")[0].kind, TokenKind::Intersection);
+        assert_eq!(tokenize("&.5")[0].kind, TokenKind::Intersection);
     }
 
     #[test]

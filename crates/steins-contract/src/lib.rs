@@ -1946,8 +1946,8 @@ fn contract_key_class(ty: &ContractTy) -> KeyClass {
 /// PHPStan reads it (`IntegerLiteralNormalizer::normalizeToDecimal`), so `0x10`
 /// in a type means `16`. Parsing the spelling as decimal read it as no number at
 /// all, and a value check that took "no number" for "not equal" rejected `16`
-/// against `@param 0x10`. Every consumer reads the value through here; the AST
-/// keeps the spelling, which is what the 2.3 oracle's canonical form prints.
+/// against `@param 0x10`. The parser now normalizes the literal to decimal as
+/// 2.6 does, and every consumer still reads the value through here.
 #[must_use]
 pub fn int_literal_value(literal: &str) -> Option<i64> {
     let literal = literal.replace('_', "");
