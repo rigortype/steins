@@ -37,6 +37,8 @@ pub(crate) fn closure_is_certain(cx: &Cx, c: &ClosureRef) -> bool {
         ClosureRef::FunctionName(r) => {
             matches!(cx.resolve_function(r), FnResolution::User(_) | FnResolution::Builtin(_))
         }
+        // Whether creation throws is the partial application's own question (issue #1154).
+        ClosureRef::Partial { .. } => false,
     }
 }
 

@@ -804,7 +804,8 @@ fn walk_run(
         // 2. Apply the statement's own effect on the environment + compute its flow.
         let flow = match &stmt.kind {
             // A label is reached from any `goto` naming it (ADR-0103).
-            StmtKind::Barrier | StmtKind::Label { .. } => {
+            // A const-receiver write (issue #1154) is read as the barrier it was before.
+            StmtKind::Barrier | StmtKind::ConstPropAssign { .. } | StmtKind::Label { .. } => {
                 env.clear();
                 store.clear();
                 w.note_heap_sweep();

@@ -8,7 +8,7 @@ mod coalesce;
 use std::collections::{HashMap, HashSet};
 
 use steins_domain::Fact;
-use steins_syntax::{ArgValue, CallExpr};
+use steins_syntax::{ArgValue, CallExpr, ClosureRef};
 
 use crate::cx::Cx;
 use crate::fold::Folder;
@@ -313,14 +313,14 @@ fn bind_value(
 
     // A closure value (ADR-0033): record a `ClosureVal` with its by-value capture
     // snapshot from the current (definition-site) env. A poisoned scope drops it.
-    if let ArgValue::Closure(cref) = value {
+    if let ArgValue::Closure(cref) = value && !matches!(cref, ClosureRef::Partial { .. }) {
         lhs.clear(env, store);
         if w.scope.poisoned {
             return;
         }
         // A closure that captures an object escapes it (ADR-0036): the closure holds
         // the object handle, so an unknown call may reach and mutate it.
-        if let steins_syntax::ClosureRef::Anonymous { captures, .. } = cref {
+        if let ClosureRef::Anonymous { captures, .. } = cref {
             for name in captures {
                 store.mark_escaped(name);
             }

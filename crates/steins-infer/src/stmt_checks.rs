@@ -359,7 +359,7 @@ fn check_member_reads(
                     check_undefined_class_const(w, folder, sc, name, span, out);
                 }
             }
-            ReadKind::Call | ReadKind::CallRef => {}
+            ReadKind::Call | ReadKind::CallRef | ReadKind::CallPartial(_) => {}
         }
     }
 }

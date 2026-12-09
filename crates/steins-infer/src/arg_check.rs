@@ -10,7 +10,9 @@ use steins_catalog::ResourceParam;
 use steins_contract::ContractTy;
 use steins_domain::{ArmKnown, Base, Fact};
 use steins_sidecar::BuiltinParam;
-use steins_syntax::{Arg, ArgValue, CallExpr, NativeType, Param, ScalarType, Span, TypeMember};
+use steins_syntax::{
+    Arg, ArgValue, CallExpr, ClosureRef, NativeType, Param, ScalarType, Span, TypeMember,
+};
 
 use crate::cx::Cx;
 use crate::descent::{
@@ -254,7 +256,7 @@ pub(crate) fn object_world_guard_blind(in_descent: bool, ty: &NativeType, value:
                 value,
                 ArgValue::New(..)
                     | ArgValue::EnumCase(..)
-                    | ArgValue::Closure(_)
+                    | ArgValue::Closure(ClosureRef::Anonymous { .. } | ClosureRef::FunctionName(_))
                     | ArgValue::Array(_)
             ))
 }

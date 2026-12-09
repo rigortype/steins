@@ -258,7 +258,7 @@ fn callable_arg_is_opaque(v: &ArgValue) -> bool {
     !matches!(
         v,
         ArgValue::Str(_)
-            | ArgValue::Closure(_)
+            | ArgValue::Closure(ClosureRef::Anonymous { .. } | ClosureRef::FunctionName(_))
             | ArgValue::Array(_)
             | ArgValue::Int(_)
             | ArgValue::Float(_)
