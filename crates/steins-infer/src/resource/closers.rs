@@ -315,7 +315,7 @@ pub(crate) fn mentioned_vars<'a>(value: &'a ArgValue, out: &mut Vec<&'a str>) {
         | ArgValue::Str(_)
         | ArgValue::Bool(_)
         | ArgValue::Null
-        | ArgValue::Closure(ClosureRef::FunctionName(_))
+        | ArgValue::Closure(ClosureRef::FunctionName(_) | ClosureRef::Partial { .. })
         | ArgValue::PropFetch { .. }
         | ArgValue::ClassConst(..)
         | ArgValue::EnumCase(..)

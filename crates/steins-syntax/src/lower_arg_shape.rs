@@ -23,7 +23,8 @@ use crate::ast::{
 };
 use crate::lower_effect::EffectScanCx;
 use crate::lower_expr::{
-    class_const_name, effect_recv_of_class, effect_recv_of_object, effect_recv_of_object_declared,
+    class_const_name, const_ref_of, effect_recv_of_class, effect_recv_of_object,
+    effect_recv_of_object_declared,
     lower_int_literal, method_name_of, prop_fetch_of, trace_static_class,
 };
 use crate::names::name_ref;
@@ -1188,6 +1189,7 @@ fn store_into_args(list: &ArgumentList<'_>, resolvable: bool, out: &mut Writes) 
 pub(crate) fn const_init(expr: &Expression<'_>) -> ConstInit {
     let mut init = ConstInit::default();
     collect_const_init(expr, &mut init, 0);
+    init.alias = const_ref_of(expr).filter(|_| !init.opaque);
     init
 }
 

@@ -142,6 +142,7 @@ pub(crate) fn walk(
                     span: to_span(item.name.span),
                     value,
                     conditional,
+                    init_new: init_new(item.value),
                 });
             }
         }
@@ -578,21 +579,28 @@ fn classify_define(c: &FunctionCall<'_>, conditional: bool, out: &mut Lowered) {
     // (ADR-0094 §4). A named or spread argument in either position is not a
     // shape this reader models, so the value declines while the NAME still
     // declares — existence and value are separate claims.
-    let value = match c.argument_list.arguments.iter().nth(1) {
-        Some(Argument::Positional(p)) if p.ellipsis.is_none() => {
-            Some(lower_arg_value(p.value.unparenthesized())).filter(ArgValue::is_literal)
-        }
+    let second = match c.argument_list.arguments.iter().nth(1) {
+        Some(Argument::Positional(p)) if p.ellipsis.is_none() => Some(p.value.unparenthesized()),
         _ => None,
     };
+    let value = second.map(lower_arg_value).filter(ArgValue::is_literal);
+    let init_new = second.and_then(init_new);
     match literal {
         Some(name) => out.global_const_decls.push(GlobalConstDecl {
             fqn: normalize_const_fqn(name.trim()),
             span,
             value,
             conditional,
+            init_new,
         }),
         None => out.dynamism.push(DynamismSite { kind: DynamismKind::DefineDynamic, span }),
     }
+}
+
+/// A global constant's initializer when it is a `new` of a statically named class
+/// ([`GlobalConstDecl::init_new`], issue #1154), lowered as a local assignment lowers it.
+fn init_new(value: &Expression<'_>) -> Option<ArgValue> {
+    Some(lower_arg_value(value)).filter(|v| matches!(v, ArgValue::New(..)))
 }
 
 /// Classify a `dl(...)` call (issue #928): any call of the global `dl` is an

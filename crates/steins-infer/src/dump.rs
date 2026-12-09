@@ -1302,9 +1302,12 @@ fn stmt_is_declaration(tree: &SourceTree, span: Span) -> bool {
 pub(crate) fn adopted_trace_docblock<'a>(w: &'a WalkCx, stmt: &Stmt) -> Option<&'a Comment> {
     let tree = w.cx.tree();
     let comment = tree.stmt_docblock(stmt.span.start)?;
-    // Only a `Barrier` can be a declaration statement (see
-    // `stmt_is_declaration`), so every other kind skips the index scan outright.
-    if matches!(stmt.kind, StmtKind::Barrier) && stmt_is_declaration(tree, stmt.span) {
+    // Only a `Barrier` can be a declaration statement (see `stmt_is_declaration`), so
+    // every other kind skips the index scan outright. A const-receiver write was one
+    // before issue #1154 and is still asked the question, so nothing moves.
+    if matches!(stmt.kind, StmtKind::Barrier | StmtKind::ConstPropAssign { .. })
+        && stmt_is_declaration(tree, stmt.span)
+    {
         return None;
     }
     Some(comment)

@@ -811,6 +811,7 @@ fn contains_opaque(stmts: &[Stmt]) -> bool {
         | StmtKind::DoWhile { .. }
         | StmtKind::LoopJump { .. }
         | StmtKind::Label { .. }
+        | StmtKind::ConstPropAssign { .. }
         | StmtKind::Barrier => true,
         StmtKind::If { then_trace, elseifs, else_trace, .. } => {
             contains_opaque(then_trace)

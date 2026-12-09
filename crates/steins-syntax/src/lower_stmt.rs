@@ -14,13 +14,14 @@ use mago_syntax::cst::{
 
 use crate::ast::{
     AppendStmt, ArgValue, ArmLanding, ArrayKey, ArrayLiteralElement, ArrayLiteralSite,
-    BinaryOperandOp, BodyEnd, CallExpr, Callee, CondExpr, CondOperand, ForeachBodyShape,
+    BinaryOperandOp, BodyEnd, CallExpr, Callee, ClosureRef, CondExpr, CondOperand, ForeachBodyShape,
     ForeachSite, Header, InvalidatedVar, MatchArmT, NameRef, NamedArg, OpaqueConstruct, OpaqueSite,
     OperandSite, OperandSiteKind, OperandSpan, PrevStmt, Receiver, RunArg, RunCall, Runs, Span,
     Stmt, StmtKind, StringContextKind, StringContextSite, UnaryOperandOp,
 };
 use crate::lower_expr::{
-    append_base, assert_stmt_cond, const_key_offset, const_key_offset_path, destructure_reads,
+    append_base, assert_stmt_cond, const_key_offset, const_key_offset_path, const_prop_fetch_of,
+    destructure_reads,
     instantiation_class, lower_arg_value,
     lower_array_key, lower_call, lower_cond, lower_cond_operand, lower_construct_call,
     lower_method_call, lower_opaque, lower_static_call, opaque_sets, prop_fetch_of,
@@ -321,7 +322,9 @@ fn kind_hides(kind: &StmtKind) -> bool {
 /// Whether a lowered value has an [`ArgValue::Other`] anywhere inside it.
 fn value_hides(value: &ArgValue) -> bool {
     match value {
-        ArgValue::Other => true,
+        // A partial application is what `Other` was before issue #1154: its bound
+        // arguments are not spelled for the heap.
+        ArgValue::Other | ArgValue::Closure(ClosureRef::Partial { .. }) => true,
         ArgValue::Array(items) => items.iter().any(|(k, v)| {
             matches!(k, ArrayKey::Expr(k) if value_hides(k)) || value_hides(v)
         }),
@@ -2078,6 +2081,17 @@ pub(crate) fn lower_expr_stmt(expr: &Expression<'_>) -> Stmt {
                 let span = to_span(a.lhs.span());
                 let kind = StmtKind::PropAssign { target_var, prop, value, value_call, span };
                 Stmt::lowered(kind, invalidated)
+            } else if let Expression::Access(Access::Property(pa)) = a.lhs.unparenthesized()
+                && let Some((recv, prop)) = const_prop_fetch_of(pa.object, &pa.property)
+            {
+                // `CONST->prop = <rvalue>` / `Foo::BAR->prop = <rvalue>` (issue #1154): a
+                // const-receiver write. The walk reads it as the barrier it was lowered to
+                // before, so it carries no invalidation, as that barrier did.
+                let value = if a.operator.is_assign() { lower_arg_value(a.rhs) } else { ArgValue::Other };
+                let value_call = if a.operator.is_assign() { named_call(a.rhs) } else { None };
+                let span = to_span(a.lhs.span());
+                let kind = StmtKind::ConstPropAssign { recv, prop, value, value_call, span };
+                Stmt::lowered(kind, Vec::new())
             } else if a.operator.is_assign()
                 && let Some(base) = append_base(a.lhs)
             {

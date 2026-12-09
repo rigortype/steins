@@ -8,14 +8,15 @@ use mago_span::HasSpan;
 use mago_syntax::cst::{
     Access, Argument, ArrayElement, Binary, BinaryOperator, Call, ClassLikeConstantSelector,
     ClassLikeMemberSelector, CompositeString, Construct, DeclareItem, Expression, FunctionCall,
-    Instantiation, Literal, Node, PartialApplication, Sequence, Statement, StringPart,
-    UnaryPrefixOperator, Variable,
+    FunctionPartialApplication, Instantiation, Literal, Node, PartialApplication, PartialArgument,
+    Sequence, Statement, StringPart, UnaryPrefixOperator, Variable,
 };
 use steins_domain::PhpStr;
 
 use crate::ast::{
     Arg, ArgValue, ArrayKey, CallExpr, Callee, CastTarget, ClosureRef, CmpOp, CondExpr, CondOperand,
-    EffectRecv, IssetOperand, LogicalOp, NameRef, NamedArg, OperandSpan, Receiver, RefKind, Span,
+    ConstRef, EffectRecv, IssetOperand, LogicalOp, NameRef, NamedArg, OperandSpan, PartialSlot,
+    Receiver, RefKind, Span,
     StaticClass, Stmt, StmtKind, ValueOp, EXISTENCE_PREDICATES,
     flatten_spread_operand,
 };
@@ -69,6 +70,8 @@ fn in_place_callee(callee: &Expression<'_>) -> Option<ArgValue> {
         return None;
     }
     match lower_arg_value(callee) {
+        // A partial application written in place (issue #1154) is judged by nothing yet.
+        ArgValue::Closure(ClosureRef::Partial { .. }) => None,
         v @ (ArgValue::Closure(_) | ArgValue::Str(_)) => Some(v),
         _ => None,
     }
@@ -109,6 +112,55 @@ pub(crate) fn first_class_function_ref(function: &Expression<'_>, span: Span) ->
         arg_conds: Vec::new(),
         dynamic_callee: None,
     }
+}
+
+/// Lower a **partial application** of a named free function, `f(1, ?, n: ?, ...)` (issue
+/// #1154), into a [`ClosureRef::Partial`]. `None` for what it does not model: `f(...)` alone (a
+/// first-class callable), a callee that is not a plain name, an unpacked argument, and a shape
+/// PHP rejects at compile time (a positional argument after a named one, a `...` that is not
+/// the last argument or that comes twice).
+pub(crate) fn lower_partial(fpa: &FunctionPartialApplication<'_>) -> Option<ClosureRef> {
+    if fpa.argument_list.is_first_class_callable() {
+        return None;
+    }
+    let Expression::Identifier(id) = fpa.function else { return None };
+    let bound = |value: &Expression<'_>| {
+        PartialSlot::Bound(Arg { value: lower_arg_value(value), span: to_span(value.span()) })
+    };
+    let (mut slots, mut named, mut rest) = (Vec::new(), Vec::new(), false);
+    for arg in fpa.argument_list.arguments.iter() {
+        // Nothing follows a `...`, and no positional argument follows a named one.
+        let positional =
+            matches!(arg, PartialArgument::Positional(_) | PartialArgument::Placeholder(_));
+        if rest || (positional && !named.is_empty()) {
+            return None;
+        }
+        match arg {
+            PartialArgument::Positional(p) if p.ellipsis.is_none() => slots.push(bound(p.value)),
+            PartialArgument::Positional(_) => return None,
+            PartialArgument::Placeholder(_) => slots.push(PartialSlot::Hole),
+            PartialArgument::Named(n) => {
+                named.push((bytes_to_string(n.name.value), bound(n.value)));
+            }
+            PartialArgument::NamedPlaceholder(n) => {
+                named.push((bytes_to_string(n.name.value), PartialSlot::Hole));
+            }
+            PartialArgument::VariadicPlaceholder(_) => rest = true,
+        }
+    }
+    Some(ClosureRef::Partial { callee: name_ref(id), slots, named, rest })
+}
+
+/// Whether an array element or key lowers to no value an array literal carries: an
+/// expression this vocabulary does not spell, an offset read (not a proven value), or a partial
+/// application (issue #1154), which was one of the first before it had a vocabulary.
+fn unrepresentable(value: &ArgValue) -> bool {
+    matches!(
+        value,
+        ArgValue::Other
+            | ArgValue::OffsetRead { .. }
+            | ArgValue::Closure(ClosureRef::Partial { .. })
+    )
 }
 
 /// The lowered condition of a statement-position `assert(<expr>[, <desc>])` call
@@ -375,6 +427,30 @@ pub(crate) fn prop_fetch_of(object: &Expression<'_>, selector: &ClassLikeMemberS
     };
     let prop = method_name_of(selector)?;
     Some((var, prop))
+}
+
+/// The constant `expr` fetches when it is exactly one: `FOO`, `Foo::BAR`, `self::BAR`, a
+/// parenthesized one too. `None` for `Foo::class` (a name, not a constant), a dynamic selector
+/// and every other expression.
+pub(crate) fn const_ref_of(expr: &Expression<'_>) -> Option<ConstRef> {
+    match expr.unparenthesized() {
+        Expression::ConstantAccess(ca) => Some(ConstRef::Global(name_ref(&ca.name))),
+        Expression::Access(Access::ClassConstant(cc)) => {
+            let name = class_const_name(&cc.constant)
+                .filter(|n| !n.eq_ignore_ascii_case("class"))?;
+            Some(ConstRef::Class { class: trace_static_class(cc.class)?, name })
+        }
+        _ => None,
+    }
+}
+
+/// The receiver constant and the statically named property of `CONST->prop` (the left-hand
+/// side of a const-receiver write, issue #1154), as [`prop_fetch_of`] reads a variable's.
+pub(crate) fn const_prop_fetch_of(
+    object: &Expression<'_>,
+    selector: &ClassLikeMemberSelector<'_>,
+) -> Option<(ConstRef, String)> {
+    Some((const_ref_of(object)?, method_name_of(selector)?))
 }
 
 /// The trace [`StaticClass`] of a static-call class expression.
@@ -757,6 +833,11 @@ pub(crate) fn lower_arg_value(expr: &Expression<'_>) -> ArgValue {
                 _ => ArgValue::Other,
             }
         }
+        // A partial application of a named free function `f(1, ?)` (issue #1154); any other
+        // callee, and a shape PHP rejects, is `Other`.
+        Expression::PartialApplication(PartialApplication::Function(fpa)) => {
+            lower_partial(fpa).map_or(ArgValue::Other, ArgValue::Closure)
+        }
         // Unary `-`/`+` on a numeric literal is itself a proven numeric literal
         // (so `-5` is `Int(-5)`, not `Other`). A `!` carries structurally and
         // TOTALLY (issue #625): `!<anything>` is a `bool`, so an operand this
@@ -939,7 +1020,7 @@ fn lower_array_elements<'a>(elements: impl Iterator<Item = &'a ArrayElement<'a>>
                 // An offset read is not a proven element value — collapse the whole
                 // literal to `Other` exactly as any other unrepresentable element,
                 // so `[$a[0]]` never carries an `OffsetRead` into a "concrete array".
-                if matches!(value, ArgValue::Other | ArgValue::OffsetRead { .. }) {
+                if unrepresentable(&value) {
                     return ArgValue::Other;
                 }
                 items.push((ArrayKey::Auto, value));
@@ -952,12 +1033,12 @@ fn lower_array_elements<'a>(elements: impl Iterator<Item = &'a ArrayElement<'a>>
                 let key = match lower_array_key(kv.key) {
                     Some(k) => k,
                     None => match lower_arg_value(kv.key) {
-                        ArgValue::Other | ArgValue::OffsetRead { .. } => return ArgValue::Other,
+                        e if unrepresentable(&e) => return ArgValue::Other,
                         e => ArrayKey::Expr(Box::new(e)),
                     },
                 };
                 let value = lower_arg_value(kv.value);
-                if matches!(value, ArgValue::Other | ArgValue::OffsetRead { .. }) {
+                if unrepresentable(&value) {
                     return ArgValue::Other;
                 }
                 items.push((key, value));

@@ -1669,6 +1669,11 @@ pub struct ConstInit {
     pub opaque: bool,
     /// The constants the initializer takes its value from, whatever else it is made of.
     pub refs: Vec<ConstRef>,
+    /// The constant the whole initializer is, when it is exactly one constant fetch
+    /// (`const B = self::A;`, `const D = DEFAULTS;`; issue #1154): the constant is an alias of
+    /// it. `None` for any other initializer, and for an opaque one. Appended after
+    /// [`Self::refs`].
+    pub alias: Option<ConstRef>,
 }
 
 /// A constant an initializer takes a value from ([`ConstInit::refs`]).
@@ -2207,6 +2212,33 @@ pub enum ClosureRef {
     /// A first-class callable of a named free function: `strtolower(...)`.
     /// Method/static first-class callables lower to [`ArgValue::Other`].
     FunctionName(NameRef),
+    /// A **partial application** of a named free function (PHP 8.6, issue #1154):
+    /// `f(1, ?, n: ?, ...)`. Only a function name lowers to one; a method, a static,
+    /// a closure-variable or a string callee, and a spread argument, stay
+    /// [`ArgValue::Other`], as does `f(...)` alone ([`Self::FunctionName`]).
+    ///
+    /// `slots` are the positional arguments in written order and `named` the named ones
+    /// in written order, each a bound argument or a hole; `rest` is a trailing `...`.
+    /// A shape PHP rejects at compile time (a positional after a named argument, a
+    /// `...` that is not last) does not lower. [`NameRef::offset`] of `callee` is the
+    /// callee's own position, so it names the creation site.
+    Partial {
+        callee: NameRef,
+        slots: Vec<PartialSlot>,
+        named: Vec<(String, PartialSlot)>,
+        rest: bool,
+    },
+}
+
+/// One argument of a [`ClosureRef::Partial`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum PartialSlot {
+    /// A hole, `?` or `name: ?`: the closure takes this argument in the call's place.
+    Hole,
+    /// A bound argument, evaluated once when the closure is created. The span is the
+    /// value's.
+    Bound(Arg),
 }
 
 /// A lowered array-literal key. `Auto` is an absent key, resolved to its next
@@ -2597,6 +2629,8 @@ impl ArgValue {
             }
             ArgValue::Closure(ClosureRef::FunctionName(n)) => format!("{}(...)", n.simple()),
             ArgValue::Closure(ClosureRef::Anonymous { .. }) => "Closure".to_owned(),
+            // Rendered as the `Other` it lowered to before issue #1154.
+            ArgValue::Closure(ClosureRef::Partial { .. }) => "<expr>".to_owned(),
             ArgValue::PropFetch { var, prop } => format!("${var}->{prop}"),
             ArgValue::Clone(v) => format!("clone ${v}"),
             ArgValue::Coalesce(l, r, _) => format!("({} ?? {})", l.render(), r.render()),
@@ -3181,6 +3215,20 @@ pub enum StmtKind {
     /// A dynamic property or chained lvalue (`$a->b->c=…`) stays [`StmtKind::Barrier`].
     PropAssign {
         target_var: String,
+        prop: String,
+        value: ArgValue,
+        value_call: Option<CallExpr>,
+        span: Span,
+    },
+    /// `CONST->prop = <rvalue>;` / `Class::CONST->prop = <rvalue>;` — a const-receiver write
+    /// (issue #1154): a property assignment whose receiver is a constant fetch, valid
+    /// from PHP 8.1 where a `const` may hold an object. Spelled like [`Self::PropAssign`]
+    /// (`value` is [`ArgValue::Other`] for a compound operator; `value_call` the full
+    /// call when statically named), but the walk reads it as a [`Self::Barrier`] and it
+    /// spells no [`StmtKind::own_calls`], so a call in `value` stays a read position.
+    /// A dynamic property name or a chained lvalue stays [`Self::Barrier`].
+    ConstPropAssign {
+        recv: ConstRef,
         prop: String,
         value: ArgValue,
         value_call: Option<CallExpr>,
@@ -4063,6 +4111,11 @@ pub enum ReadKind {
     /// apply. Its carrier is folded like any read's (`$f && missing(...)` is
     /// [`Carrier::Conditional`]).
     CallRef,
+    /// A partial application of a named function, `f(1, ?)` (PHP 8.6, issue #1154): PHP
+    /// throws at creation when the callee is missing or the arguments cannot bind, but
+    /// evaluates no call. Carries the lowered [`ClosureRef::Partial`], and only that.
+    /// It records no [`ReadSet::calls`] entry. Folded like any read's.
+    CallPartial(Box<ClosureRef>),
     /// `$base[$key]`, every level of a chain a position of its own.
     Offset(Box<(Place, Key)>),
     /// `$var->prop` with a bare-variable receiver and a statically named property; a deeper
@@ -4884,6 +4937,11 @@ pub struct GlobalConstDecl {
     /// define('X', 1);` states what the value is *when this branch runs*, and a
     /// reader that took it would report one arm of a fork as the answer.
     pub conditional: bool,
+    /// **The declared value when it is a `new` of a statically named class** (PHP 8.1
+    /// `const FOO = new Bar(1);`, issue #1154): the [`ArgValue::New`] a local assignment
+    /// of the same expression lowers to, a spread argument dropped as there. Apart from
+    /// [`Self::value`], which keeps literals only. Appended after [`Self::conditional`].
+    pub init_new: Option<ArgValue>,
 }
 
 /// Normalize a global constant name into the index's matching key: leading `\` stripped,

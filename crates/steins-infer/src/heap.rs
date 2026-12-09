@@ -1343,5 +1343,6 @@ pub(crate) fn build_closure_val(
             let _ = cx;
             Some(ClosureVal { target: ClosureTarget::Named(nameref.clone()), captures: Vec::new(), def_line: line })
         }
+        ClosureRef::Partial { .. } => crate::partial::build_partial_val(cx, cref, line, env),
     }
 }

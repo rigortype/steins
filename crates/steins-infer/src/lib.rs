@@ -92,6 +92,7 @@ mod out_params;
 mod override_attribute;
 mod overrides;
 mod panic_guard;
+mod partial;
 mod predicates;
 pub mod profile;
 mod progress;

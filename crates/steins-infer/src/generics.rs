@@ -798,11 +798,12 @@ enum ObligationViolation {
 
 /// The [`ClosureTarget`] a lowered [`ClosureRef`] argument denotes — the one shape
 /// [`callable_obl_violation`] judges, so the direct pass and the propagation pass
-/// ask exactly the same question.
-fn closure_target_of_ref(cref: &ClosureRef) -> ClosureTarget {
+/// ask exactly the same question. A partial application denotes none (issue #1154).
+fn closure_target_of_ref(cref: &ClosureRef) -> Option<ClosureTarget> {
     match cref {
-        ClosureRef::Anonymous { def_offset, .. } => ClosureTarget::Scope(*def_offset),
-        ClosureRef::FunctionName(name) => ClosureTarget::Named(name.clone()),
+        ClosureRef::Anonymous { def_offset, .. } => Some(ClosureTarget::Scope(*def_offset)),
+        ClosureRef::FunctionName(name) => Some(ClosureTarget::Named(name.clone())),
+        ClosureRef::Partial { .. } => None,
     }
 }
 
@@ -917,7 +918,8 @@ pub(crate) fn check_callable_arg(
     // apply to a bare `pure-callable` with no signature; when both halves are
     // violated, the obligation is the more specific report.
     if !obl.is_bare()
-        && let Some(violation) = callable_obl_violation(cx, obl, &closure_target_of_ref(closure))
+        && let Some(target) = closure_target_of_ref(closure)
+        && let Some(violation) = callable_obl_violation(cx, obl, &target)
     {
         push_obligation_diag(cx, violation, callee, ty, &param.name, arg_offset, out);
         return;
@@ -941,6 +943,8 @@ pub(crate) fn check_callable_arg(
             }
             _ => return,
         },
+        // A partial application's signature is derived, not declared (issue #1154).
+        ClosureRef::Partial { .. } => return,
     };
 
     let Some(violation) = callable_sig_violation(&sig, closure_params, closure_ret) else {

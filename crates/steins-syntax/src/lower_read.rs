@@ -76,6 +76,7 @@
 //! | `match (s) { ... }` | `s` | inherited | evaluated first |
 //! | | the arms, conditions and bodies | not descended | bodies are statements of their own; conditions belong to the headers |
 //! | `f(...)`, `$o->m(...)`, `C::m(...)` | the callable | kind `CallRef`, folded like a call | throws at creation if missing; no call runs |
+//! | `f(1, ?)`, `f(n: ?, ...)` | the partial application | kind `CallPartial`, folded like a call | throws at creation if missing or unbindable; no call runs |
 //!
 //! [`string_context_sites`]: crate::lower_stmt
 //! [`scan_string_contexts`]: crate::lower_stmt::scan_string_contexts
@@ -92,7 +93,7 @@ use crate::ast::{
 };
 use crate::lower_expr::{
     class_const_name, first_class_function_ref, lower_arg_value, lower_construct_call,
-    prop_fetch_of, trace_static_class,
+    lower_partial, prop_fetch_of, trace_static_class,
 };
 use crate::{bytes_to_string, children, stack_guard, strip_dollar, to_span};
 
@@ -489,7 +490,8 @@ impl Scan {
     }
 
     /// `f(...)`, `$o->m(...)`, `C::m(...)`: a reference to the callee, whose existence PHP
-    /// checks at creation. A partial application with placeholders is not one.
+    /// checks at creation. A partial application with placeholders is not one: a named
+    /// function's is the position [`ReadKind::CallPartial`], any other is only descended.
     fn first_class_callable(&mut self, node: &Node<'_, '_>, ctx: Ctx) {
         let (span, object, selector) = match node {
             Node::FunctionPartialApplication(fpa)
@@ -509,6 +511,12 @@ impl Scan {
             }
             _ => {
                 self.descend(node, ctx, &Local::Plain);
+                if let Node::FunctionPartialApplication(fpa) = node
+                    && let Some(partial) = lower_partial(fpa)
+                {
+                    let kind = ReadKind::CallPartial(Box::new(partial));
+                    self.push(kind, to_span(fpa.span()), resolve(Local::Plain, ctx, false));
+                }
                 return;
             }
         };
