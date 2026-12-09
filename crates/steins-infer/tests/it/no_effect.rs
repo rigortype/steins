@@ -126,10 +126,20 @@ fn an_effect_outside_the_discardable_set_is_silence() {
         ("sort($rows)", "mutate.local: the caller-visible mutation is the point"),
         ("print_r([1])", "io.output.buffer: it writes"),
         ("file_put_contents('/tmp/x', 'y')", "io: a write"),
-        ("header('X: 1')", "io.output.header"),
+        ("header('X: 1')", "writes-global.headers"),
     ] {
         silent("$h, array $rows", call, why);
     }
+}
+
+#[test]
+fn a_header_write_or_a_sleep_is_not_a_dead_statement() {
+    // ADR-0107 (#1258): the header family is `writes-global.headers` and `sleep`/`usleep` are
+    // `sleep`; neither is discardable, so the statements stay silent as they were under `io`.
+    for call in ["header('X: y')", "sleep(1)", "usleep(1)", "http_response_code(404)"] {
+        silent("", call, "a header write or a sleep is the point of the call");
+    }
+    reports("", "time()", "the premise holds: nothing observable changes");
 }
 
 #[test]

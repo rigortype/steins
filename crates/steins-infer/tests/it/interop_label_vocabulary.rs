@@ -167,7 +167,7 @@ fn the_retired_output_root_gets_the_d_v2_migration_and_no_phantom_bound() {
         d.message,
         "unknown effect label 'output' in @phpstan-impure on render() — the whole tag reads as \
          unspecified and bounds nothing; 'output' was retired, so write io.output.buffer for \
-         echo-shaped code, io.output.header for header()/setcookie(), or the umbrella io.output"
+         echo-shaped code, writes-global.headers for header()/setcookie(), or the umbrella io.output"
     );
     assert!(
         of_id(src, EFFECT_ID).is_empty(),
@@ -185,7 +185,7 @@ fn the_exactly_replaceable_retirement_names_its_one_replacement() {
     assert_eq!(
         d.message,
         "unknown effect label 'output.header' in @phpstan-impure on send() — the whole tag reads \
-         as unspecified and bounds nothing; 'output.header' was retired, so write io.output.header"
+         as unspecified and bounds nothing; 'output.header' was retired, so write writes-global.headers"
     );
 }
 
@@ -280,7 +280,7 @@ fn the_attribute_spelling_of_a_retired_label_now_says_what_to_write() {
     assert_eq!(
         f[0].message,
         "unknown effect label 'output' in #[\\Steins\\Effect] on render() — 'output' was retired, \
-         so write io.output.buffer for echo-shaped code, io.output.header for \
+         so write io.output.buffer for echo-shaped code, writes-global.headers for \
          header()/setcookie(), or the umbrella io.output"
     );
     assert_eq!(f[0].id, UNKNOWN_LABEL_ID, "still the mechanics id it always was");

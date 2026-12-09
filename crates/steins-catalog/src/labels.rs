@@ -42,7 +42,7 @@ pub fn known_labels() -> &'static [&'static str] {
 pub fn core_roots() -> &'static [&'static str] {
     &[
         "eval", "exit", "failure", "ffi", "io", "mutate", "nondeterministic", "reads-global",
-        "writes-global",
+        "sleep", "writes-global",
     ]
 }
 
@@ -85,7 +85,6 @@ const BUILTIN_LABELS: &[&str] = {
         // Ambient output channel (ADR-0083); children split on `ob_start()` capture.
         "io.output",
         "io.output.buffer", // OB-layer output — the only `ob_start()`-deductible.
-        "io.output.header", // HTTP header mutation (effects_gaps.md §2), outside OB.
         "io.output.stderr", // Process-fd writes, which OB cannot touch.
         "io.output.stdout",
         "io.process",
@@ -113,9 +112,14 @@ const BUILTIN_LABELS: &[&str] = {
         // `precision`, as a `%s` of a float reads it (S3: the first row to colour it).
         "reads-global.precision",
         "reads-global.timezone", // `ini_get('date.timezone')` (S6-core).
+        // Passes time and writes nothing (ADR-0107, upstream's `sleep`): `sleep`, `usleep`.
+        "sleep",
         "writes-global",
         "writes-global.encoding",
         "writes-global.env", // `putenv` rewrites the block `getenv` reads (S6c).
+        // The response-header list `header()`, `setcookie()` and `http_response_code()` rewrite
+        // and `headers_list()` reads back (ADR-0107, upstream's name; effects_gaps.md §2).
+        "writes-global.headers",
         "writes-global.ini",
         "writes-global.locale",
         "writes-global.precision", // `ini_set('precision', …)` (S6-core).
@@ -196,10 +200,10 @@ const RETIRED_LABELS: &[RetiredLabel] = &[
     // `ob_start()` capture this?), so there is no single replacement to name.
     RetiredLabel {
         spelling: "output",
-        guidance: "io.output.buffer for echo-shaped code, io.output.header for \
+        guidance: "io.output.buffer for echo-shaped code, writes-global.headers for \
                    header()/setcookie(), or the umbrella io.output",
     },
-    RetiredLabel { spelling: "output.header", guidance: "io.output.header" },
+    RetiredLabel { spelling: "output.header", guidance: "writes-global.headers" },
     // ADR-0107: the spelling moved to PHPStan 2.4's. A row per retired node, each naming
     // what to write; the `setting` parents have no one-label successor.
     RetiredLabel {
@@ -245,6 +249,8 @@ const RETIRED_LABELS: &[RetiredLabel] = &[
     RetiredLabel { spelling: "io.ipc", guidance: "io.process.ipc" },
     RetiredLabel { spelling: "io.net", guidance: "io.network" },
     RetiredLabel { spelling: "io.net.http", guidance: "io.network.http" },
+    // ADR-0107 S2: the header family crossed roots, into `writes-global`.
+    RetiredLabel { spelling: "io.output.header", guidance: "writes-global.headers" },
     RetiredLabel { spelling: "io.signal", guidance: "io.process.signal" },
     RetiredLabel { spelling: "nondet", guidance: "nondeterministic" },
     RetiredLabel { spelling: "nondet.random", guidance: "nondeterministic.random" },
@@ -458,14 +464,21 @@ mod tests {
         assert_eq!(out.spelling, "output");
         assert_eq!(
             out.guidance,
-            "io.output.buffer for echo-shaped code, io.output.header for \
+            "io.output.buffer for echo-shaped code, writes-global.headers for \
              header()/setcookie(), or the umbrella io.output"
         );
-        assert_eq!(retired_label("output.header").map(|r| r.guidance), Some("io.output.header"));
+        assert_eq!(
+            retired_label("output.header").map(|r| r.guidance),
+            Some("writes-global.headers")
+        );
+        assert_eq!(
+            retired_label("io.output.header").map(|r| r.guidance),
+            Some("writes-global.headers")
+        );
         assert_eq!(retired_label("io.output"), None);
         assert_eq!(retired_label("io.netwrok"), None);
         assert_eq!(retired_label("database"), None);
-        for label in ["io.output", "io.output.buffer", "io.output.header"] {
+        for label in ["io.output", "io.output.buffer", "writes-global.headers"] {
             assert!(is_known_label(label), "{label} is named as a replacement");
         }
     }
@@ -584,7 +597,7 @@ mod tests {
     #[test]
     fn new_effect_labels_are_registered_and_subsume() {
         for label in
-            ["ffi", "io.process.signal", "io.process.ipc", "io.output.header", "io.input"]
+            ["ffi", "io.process.signal", "io.process.ipc", "writes-global.headers", "sleep", "io.input"]
         {
             assert!(is_known_label(label), "{label} should be a known registry label");
         }
@@ -597,10 +610,12 @@ mod tests {
         // ADR-0083: bare `io` is the ambient channels' ancestor too.
         assert!(subsumes("io", "io.output.buffer"), "io admits the ambient output channel");
         assert!(subsumes("io", "io.input"));
-        assert!(
-            !subsumes("io.output.buffer", "io.output.header"),
-            "headers are outside the OB-capturable family"
-        );
+        assert!(!is_known_label("io.output.header"), "retired: the headers left `io`");
+        assert!(subsumes("writes-global", "writes-global.headers"));
+        assert!(!subsumes("io", "writes-global.headers"), "headers are outside `io`");
+        assert!(!subsumes("io.output", "writes-global.headers"));
+        assert!(!subsumes("io", "sleep"), "a sleep is not an io effect (ADR-0107)");
+        assert!(!subsumes("nondeterministic", "sleep"));
         assert!(!subsumes("io.process.signal", "io.process.ipc"), "siblings do not subsume");
         assert!(!subsumes("io", "ffi"));
     }
