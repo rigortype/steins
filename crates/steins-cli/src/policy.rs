@@ -177,10 +177,13 @@ impl Policy {
                 .entry(d.path.clone())
                 .or_insert_with(|| base.as_deref().and_then(|b| config_relative(b, &d.path)));
             let mut covered = false;
+            // The entries whose `where` could not decide this finding: counted only if
+            // no entry removes it, since `undecided` says what stayed.
+            let mut undecided = Vec::new();
             // Placed once per finding, and only if an entry's ids and paths reach it.
             let mut place: Option<Option<steins_syntax::Enclosing<'_>>> = None;
             if let Some(segments) = segments {
-                for (entry, reach) in self.entries.iter().zip(&mut reach) {
+                for (index, (entry, reach)) in self.entries.iter().zip(&mut reach).enumerate() {
                     if !(entry.disable.iter().any(|p| pattern_matches(p, d.id))
                         && entry.globs.iter().any(|g| g.matches(segments)))
                     {
@@ -196,13 +199,14 @@ impl Policy {
                             covered = true;
                         }
                         Verdict::No => {}
-                        Verdict::Undecided => {
-                            *reach.undecided.get_or_insert(0) += 1;
-                        }
+                        Verdict::Undecided => undecided.push(index),
                     }
                 }
             }
             if !covered {
+                for index in undecided {
+                    *reach[index].undecided.get_or_insert(0) += 1;
+                }
                 kept.push(d);
             }
         }
@@ -517,6 +521,29 @@ mod tests {
             "{}",
             reach[0].line()
         );
+    }
+
+    /// `undecided` counts what stayed: a finding another entry removed is not "left in
+    /// place" by the entry that could not place it.
+    #[test]
+    fn a_finding_another_entry_removed_is_not_counted_undecided() {
+        let policy = policy(
+            "[[policy]]\ndisable = [\"untyped.return\"]\nin = \"**\"\n\n\
+             [[policy]]\ndisable = [\"untyped.return\"]\nin = \"**\"\nwhere = { method = \"test_*\" }\n",
+        );
+        let files: Vec<(String, &SourceTree)> = Vec::new();
+        let (kept, reach) = policy.apply(vec![finding("src/ghost.php", 3, 14)], &files);
+        assert!(kept.is_empty(), "entry 1 removes it");
+        assert_eq!(reach[0].reach, 1);
+        assert_eq!(reach[1].reach, 0);
+        assert_eq!(reach[1].undecided, Some(0), "entry 2 could not decide it, but it did not stay");
+
+        let only_second = self::policy(
+            "[[policy]]\ndisable = [\"untyped.return\"]\nin = \"**\"\nwhere = { method = \"test_*\" }\n",
+        );
+        let (kept, reach) = only_second.apply(vec![finding("src/ghost.php", 3, 14)], &files);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(reach[0].undecided, Some(1), "kept and undecided is still counted");
     }
 
     #[test]
