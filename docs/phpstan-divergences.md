@@ -119,8 +119,8 @@ a callback-position catalog joins the callee envelope with the visible
 callback's envelope through the existing fixpoint — and consults the
 declared conditional form only for opaque `callable` parameters. A by-ref
 out-param write is named per call by its target (`writes-this`, `writes-args`,
-`writes-global`, or nothing for the caller's own local, which a Pure envelope
-therefore admits), instead of the per-function `hasSideEffects` flag PHPStan's
+`writes-global`, or nothing for the caller's own variable written whole, which a
+Pure envelope therefore admits), instead of the per-function `hasSideEffects` flag PHPStan's
 maintainers rejected twice as a lie.
 
 The docblock spelling of purity is not purely divergent, though: ADR-0082

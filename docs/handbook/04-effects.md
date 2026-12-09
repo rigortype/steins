@@ -75,15 +75,18 @@ margin, decide whether it belongs on the function, and put it in
 the envelope if it does.
 
 A by-ref out-parameter write is named by where it lands. Into
-a binding of the *calling* frame — `preg_match($p, $s, $matches)`,
-`sort($localRows)` — it is no effect at all: nothing escapes that
-frame, so no caller can ever observe it, and a `Pure` function may
-call `preg_match` on its own local variables. Into `$this->items`
-it is `writes-this`; into the function's own by-ref parameter,
-`writes-args`; into a static property, a superglobal or a `global`
-import, `writes-global`. A target Steins cannot place — a property
-of an object parameter, say — carries no label and makes the body
-`…?` instead of guessing.
+a variable of the *calling* frame, written whole —
+`preg_match($p, $s, $matches)`, `sort($localRows)` — it is no effect
+at all: it replaces the frame's own binding, which no caller holds,
+and a `Pure` function may call `preg_match` on its own local
+variables. Into `$this->items` or `$this[]` it is `writes-this`; into
+the function's own by-ref parameter, `writes-args`; into a static
+property, a superglobal, a `global` import or a `static` local,
+`writes-global`. A target Steins cannot place — a property of an
+object parameter, or an element of a local or by-value array
+(`$m['k']`, `$o[]`), which may be an `ArrayAccess` object or hold a
+caller's reference — carries no label and makes the body `…?`
+instead of guessing.
 
 ## Envelopes
 

@@ -202,26 +202,45 @@ discharges the read at judgment, and `--no-tolerated-effects` shows it again.
 
 A by-reference out-parameter write is named by its **target**, decided per call
 site from the argument's lvalue root with offsets and appends peeled (ADR-0063 §2.3,
-ADR-0107 S3):
+ADR-0107 S3). A peeled path is placed only by a root that is itself shared state: an
+offset or append on an object runs its `ArrayAccess` methods (an `&offsetGet` lands the
+write wherever its reference points), and an element of an array may be a reference the
+caller handed in, so an offset or append on a frame local or a by-value parameter is
+unplaced, never no label:
 
 | Root of the written argument | Label |
 | --- | --- |
-| a binding of the calling frame: not a by-ref parameter, not a superglobal, in a frame with no aliasing construct (`preg_match($p, $s, $matches)`, `sort($localRows)`), or a temporary no binding holds (`sort([3, 1])`) | none |
-| `$this->p` | `writes-this` |
-| a by-ref parameter of the enclosing function | `writes-args` |
-| a superglobal, a static property (`self::$p`, `static::$p`, `Foo::$p`), or a name the frame imports with `global $v;` when such imports are its only aliasing construct | `writes-global` |
-| anything else: a variable of a frame with another aliasing construct, a property of another object, `$$v`, a call result | none, and the gap `unplaced-write` |
+| a binding of the calling frame written whole: not a by-ref parameter, not a superglobal, in a frame with no aliasing construct (`preg_match($p, $s, $matches)`, `sort($localRows)`), or a temporary no binding holds (`sort([3, 1])`, and under a path only one shown to hold no object) | none |
+| `$this->p`, `$this` itself under an offset or append (`$this[]`), by any path | `writes-this` |
+| a by-ref parameter of the enclosing function, by any path | `writes-args` |
+| a superglobal, a static property (`self::$p`, `static::$p`, `Foo::$p`), or a name the frame binds with `global $v;` or `static $v;` when such statements are its only aliasing construct, by any path | `writes-global` |
+| anything else: an offset or append on a frame local or a by-value parameter (`$m[]`, `$o['k']`), a variable of a frame with another aliasing construct, a property of another object, `$$v`, a call result | none, and the gap `unplaced-write` |
 
-A write into the calling frame's own binding carries no label at all: nothing escapes
-the frame, so no caller can observe it, and an envelope constrains only what a caller
-can observe. `#[\Steins\Pure]` and a bare `@phpstan-pure` are therefore simply the
-empty envelope. A root the scan cannot place may land in the frame or in state a
-caller sees, so it is a coverage gap rather than a guess: the summary reads `…?`, and
-`effect.maybe-envelope-exceeded` names it at the `strict` floor. Two targets are left
-to that gap until a project callee's by-reference writes are judged at the call edge
-(#1261): a property of an object parameter, and a variable of an aliased frame. The
-retired `mutate` and `mutate.local` are `effect.unknown-label` with the three-way
-guidance and "nothing: a write into the function's own local is no longer an effect".
+A write that rebinds the calling frame's own binding carries no label at all: it
+replaces the frame's slot, which no caller holds, and an envelope constrains only what
+a caller can observe. That claim stops at the binding: a by-value array may hold
+reference elements the caller handed in (`sort($rows[0])` over `[&$x]`), and an offset
+on an `ArrayAccess` parameter runs its methods, which is why a path through such a
+root is unplaced. A static local or a `global` statement after the write
+over-approximates soundly: the label is `writes-global` though the write lands in the
+local the name still was. `#[\Steins\Pure]` and a bare `@phpstan-pure` are therefore
+simply the empty envelope. A root the scan cannot place may land in the frame or in
+state a caller sees, so it is a coverage gap rather than a guess: the summary reads
+`…?`, and `effect.maybe-envelope-exceeded` names it at the `strict` floor. Every write
+the gap leaves unnamed that PHP shows a caller sees is demoted from a definite finding
+to the `strict` floor until a project callee's by-reference writes are judged at the
+call edge (#1261): a property of an object parameter (`sort($o->items)`); an element a
+by-ref `foreach` binds over `$this`'s state or a by-ref parameter (`foreach
+($this->items as &$v) sort($v);`, `foreach ($rows as &$r) sort($r);` with `&$rows`); a
+name a destructuring binds by reference from a by-ref parameter (`[&$a] = $src;`); and
+an offset or append on a by-value parameter (`preg_match($p, $s, $o[])` on an
+`ArrayAccess` `$o`). Two holes predate this and stay open at `contracts`, as silent
+there as before S3 and tracked in #1273: an offset write that lands in a reference
+element of a by-value array (`sort($rows[0])` with the caller passing `[&$x]`), and an
+offset on an `ArrayAccess` parameter (`preg_match($p, $s, $o['k'])`). S3 names both at
+`strict` as `unplaced-write`. The retired `mutate` and `mutate.local` are
+`effect.unknown-label` with the three-way guidance and "nothing: a write into the
+function's own local is no longer an effect".
 
 `ffi` is a deliberate top-level escape hatch beside `exit`: FFI runs arbitrary C,
 so the catalog can prove nothing about it. No plain builtin is colored `ffi`

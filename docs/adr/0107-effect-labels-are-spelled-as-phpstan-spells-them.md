@@ -106,12 +106,15 @@ now follow `nondeterministic.*`. `{global.read.setting.timezone, nondet.time}` i
   them (findings can appear). `time_nanosleep()` and `time_sleep_until()` have no catalog row
   yet (F2, #1262).
 - **A by-reference write names its target** (S3, in force): the written argument's lvalue
-  root, offsets and appends peeled, is `$this->p` (`writes-this`), a by-ref parameter of the
-  enclosing function (`writes-args`), a superglobal, a static property or a name the frame
-  imports with `global` when such imports are its only aliasing construct (`writes-global`), or
-  a frame-private local or a temporary no binding holds (no label). The residue — a variable of
-  a frame with another aliasing construct, a property of another object, `$$v`, a call result —
-  is the coverage gap `unplaced-write`: no label, `…?`, and `effect.maybe-envelope-exceeded` at
+  root, offsets and appends peeled, is `$this->p` or `$this` itself (`writes-this`), a by-ref
+  parameter of the enclosing function (`writes-args`), a superglobal, a static property or a
+  name the frame binds with `global` or `static` when such statements are its only aliasing
+  construct (`writes-global`), or a frame binding written whole or a temporary no binding holds
+  (no label). A peeled path places only through such a shared root: on a frame local or a
+  by-value parameter it may run an `ArrayAccess` object's `&offsetGet` or land in a reference
+  element, so it is unplaced. The residue — that path, a variable of a frame with another
+  aliasing construct, a property of another object, `$$v`, a call result — is the coverage gap
+  `unplaced-write`: no label, `…?`, and `effect.maybe-envelope-exceeded` at
   `strict`. `PDOStatement::setFetchMode` is `writes-this`; `data://` and `php://memory` narrow to
   the empty row. No label is tolerated by every envelope any more, so a bare `@phpstan-pure` and
   `#[\Steins\Pure]` are the empty envelope. ADR-0055's `mutate.self` is `writes-this`,
@@ -175,15 +178,24 @@ The three upgrade behaviours, which the changelog states:
    (`effect.interop-unknown-label`), and `steins transform effects-envelope` refuses to touch it
    (`existing-tag-unreadable`).
 
-S3 moves verdicts on code that never spelled `mutate`, in four classes the changelog states:
+S3 moves verdicts on code that never spelled `mutate`, in five classes the changelog states:
 `mutate.local` leaves every summary, baseline and written tag without moving a verdict (every
-envelope tolerated it); `mutate` is a placed name, so a declared `writes-this` admits
-`sort($this->items)`; an unplaced write loses its definite `effect.envelope-exceeded` and
-gains the gap; and `data://` / `php://memory` rows are empty. One true positive moves to the
-possibly-grade id until #1261 judges a project callee's by-reference writes at the call edge: a
-property of an object parameter (`sort($o->items)`), which PHP 8.6 shows the caller sees. A
-false positive stays definite under a truer name until then: an own local passed to a project
-function's by-ref parameter is `writes-args` via that function.
+envelope tolerated it); an offset or append on a local or a by-value parameter that was
+`mutate.local` gains the gap `unplaced-write`, reported at `strict` only; `mutate` is a placed
+name, so a declared `writes-this` admits `sort($this->items)`; an unplaced write loses its
+definite `effect.envelope-exceeded` and gains the gap; and `data://` / `php://memory` rows are
+empty. Five true positives move to the possibly-grade id until #1261 judges a project callee's
+by-reference writes at the call edge, each a write PHP 8.6 shows the caller sees: a property of
+an object parameter (`sort($o->items)`); an element a by-ref `foreach` binds over `$this`'s
+state or a by-ref parameter (`foreach ($this->items as &$v) sort($v);`, `foreach ($rows as &$r)
+sort($r);` with `&$rows`); a name a destructuring binds by reference from a by-ref parameter
+(`[&$a] = $src;`); and an offset or append on a by-value parameter (`preg_match($p, $s, $o[])`
+on an `ArrayAccess` `$o`). Two holes predate S3 and stay as silent at `contracts` as before,
+tracked in #1273: an offset write that lands in a reference element of a by-value array
+(`sort($rows[0])` over a caller's `[&$x]`), and an offset on an `ArrayAccess` parameter
+(`$o['k']`); S3 names both at `strict` as `unplaced-write`. A false positive stays definite
+under a truer name until then: an own local passed to a project function's by-ref parameter is
+`writes-args` via that function.
 
 Two changes reach code that never used a retired spelling, and the changelog says so:
 `io.process` now admits `io.process.signal` and `io.process.ipc` (an

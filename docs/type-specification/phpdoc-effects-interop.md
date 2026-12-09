@@ -116,12 +116,15 @@ relation, not the whole implementation.)
   compatibility](#backward-compatibility).)
 - `@phpstan-pure` is the empty envelope. Mutation of a local binding that the
   enclosing function **owns**, that is **not aliased**, and that does **not
-  escape** the frame — `preg_match($p, $s, $matches)` into a local, `sort($rows)`
-  on a local copy — is no effect at all and carries no label, since no caller can
-  observe it. A by-reference write elsewhere is named by its target, as upstream
-  names it: `writes-this` for a property of `$this`, `writes-args` for a by-ref
-  formal parameter, `writes-global` for a static property, a superglobal or a
-  `global` import, and outside the pure bound in each case. Note the call
+  escape** the frame, written whole — `preg_match($p, $s, $matches)` into a local,
+  `sort($rows)` on a local copy — is no effect at all and carries no label, since it
+  replaces a binding no caller holds. A by-reference write elsewhere is named by its
+  target, as upstream names it: `writes-this` for a property of `$this` or `$this[]`,
+  `writes-args` for a by-ref formal parameter, `writes-global` for a static property,
+  a superglobal, a `global` import or a `static` local, and outside the pure bound in
+  each case. An element of a local or by-value array (`$m['k']`, `$o[]`) is not
+  placed: the root may be an `ArrayAccess` object or hold a caller's reference
+  (effects.md). Note the call
   boundary: `sort()` itself is not pure — it is the *enclosing function*, having
   confined the mutation, whose envelope holds, and only that enclosing function is
   a candidate for the pure-call optimizations below. This is the answer to the
