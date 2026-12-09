@@ -103,7 +103,7 @@ impl Verdict {
                 assert!(
                     effect_labels(name).is_none_or(|labels| labels
                         .iter()
-                        .all(|l| !l.starts_with("global.") || *l == precision)),
+                        .all(|l| !in_setting_family(l) || *l == precision)),
                     "{name} reads a setting but the precision on its row"
                 );
                 Some(false)
@@ -130,6 +130,14 @@ const DIGIT_TABLE: &str =
     r#"implode(",", array_map(fn($b) => var_export(ctype_digit(chr($b)), true), range(0, 255)))"#;
 const XDIGIT_TABLE: &str =
     r#"implode(",", array_map(fn($b) => var_export(ctype_xdigit(chr($b)), true), range(0, 255)))"#;
+
+/// Whether `label` is `reads-global` or `writes-global` or a refinement of either, matched on
+/// whole dot segments so a sibling root never passes by sharing a prefix.
+fn in_setting_family(label: &str) -> bool {
+    ["reads-global", "writes-global"]
+        .iter()
+        .any(|root| label == *root || label.strip_prefix(root).is_some_and(|r| r.starts_with('.')))
+}
 
 /// The rows of what the catalog colours, certifies or leaves out, name by name.
 fn rows() -> Vec<Row> {

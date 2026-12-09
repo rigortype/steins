@@ -12,6 +12,14 @@ use steins_syntax::SourceTree;
 
 const READ: &str = "reads-global.locale";
 
+/// Whether `label` is `reads-global` or `writes-global` or a refinement of either, matched on
+/// whole dot segments so a sibling root never passes by sharing a prefix.
+fn in_setting_family(label: &str) -> bool {
+    ["reads-global", "writes-global"]
+        .iter()
+        .any(|root| label == *root || label.strip_prefix(root).is_some_and(|r| r.starts_with('.')))
+}
+
 fn summary(src: &str, symbol: &str) -> EffectSummary {
     let tree = SourceTree::parse(src);
     let functions = tree.functions().to_vec();
@@ -189,7 +197,7 @@ fn a_body_with_no_printf_family_call_keeps_no_read() {
     let precision = "reads-global.precision";
     for call in ["(string) $f", "strval($f)", "json_encode($f)", "round($f, 2)", "'%f'"] {
         let s = summary(&body("float $f", &format!("return {call};")), "f");
-        let others = s.labels.iter().any(|l| l.starts_with("global.") && *l != precision);
+        let others = s.labels.iter().any(|l| in_setting_family(l) && *l != precision);
         assert!(!others, "{call}: {s:?}");
         assert!(!s.labels.contains(&READ.to_owned()), "{call}: {s:?}");
     }
