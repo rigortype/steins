@@ -1,5 +1,7 @@
 # Loop-to-array_map: the first effect-preconditioned transform
 
+> Amended 2026-12-10 by ADR-0107: example labels read through ADR-0107's table.
+
 Issue #116. Status: PENDING ratification (autonomous design under the
 owner's post-hoc-ratification mode, per the ADR-0063/0067 precedent).
 Context: ADR-0010 names loop→`array_map` the flagship transform whose

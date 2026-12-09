@@ -1,5 +1,10 @@
 # Class-level purity defaults, the `Impure` top envelope, and the mutation label family
 
+> Amended 2026-12-10 by ADR-0107: `mutate.self` is `writes-this`, `mutate.arg` is `writes-args`,
+> `mutate.instance` dissolves into the call-site judgement of a later slice, and `mutate.static`
+> is `writes-global` (owner to confirm against this ADR's refusal of `global.*` for it); A1's
+> labels are respelled by ADR-0107's table.
+
 The effect system (ADR-0005/0006/0018) checks envelopes on the
 declarations that opt in, and the heap (ADR-0036) tracks property
 writes precisely — by allocation identity, with `$this` as a

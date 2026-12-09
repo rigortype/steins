@@ -54,7 +54,7 @@ An expression folds only when three things hold:
 
 1. The callee is on the catalog's **folding allowlist** — a hand-picked set of
    builtins that are pure and deterministic under ADR-0008's rule (empty effect
-   set, no `nondet` on the concrete path). See [catalog.md](catalog.md).
+   set, no `nondeterministic` on the concrete path). See [catalog.md](catalog.md).
 2. The callee is **not a user function** — user functions are propagation edges,
    not folds.
 3. Every argument resolves to a **concrete value**: a scalar literal (`int`,

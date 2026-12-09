@@ -1,5 +1,9 @@
 # A locale read is an effect, decided lexically: ambient settings, their labelled reads and writes, and the `%F` remedy
 
+> Amended 2026-12-10 by ADR-0107: the labels are `reads-global.<cell>` and `writes-global.<cell>`,
+> the `setting` parent is retired, `ini_get_all` is `reads-global`, and §5.4 is respelled
+> (ADR-0107); the encoding cell splits in ADR-0107's slice S4.
+
 **Status: proposed (2026-10-03), PENDING ratification.** Designed by the
 architect under the owner's standing delegation. Three owner rulings of
 2026-10-03 shape it and are recorded as rulings, not derivations: **O1** a

@@ -413,7 +413,7 @@ silent.
 
 | Kind | Margin body |
 | --- | --- |
-| `Effects { labels, exhaustive }` | `effects: {io.fs.read, …?}` |
+| `Effects { labels, exhaustive }` | `effects: {io.files.read, …?}` |
 | `Throws { classes, exhaustive }` | `throws: {RuntimeException}` |
 | `Value { var, rendered }` | `$x = 'abc'` |
 | `ExactClass { var, class }` | `$u: App\User (exact)` |

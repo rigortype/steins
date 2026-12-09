@@ -26,42 +26,46 @@ An effect's canonical identity is a **hierarchical dot-path string**
 (ADR-0018). Checking is by **prefix subsumption**, segment-aware:
 
 ```text
-subsumes("io", "io.net.http")  = true
+subsumes("io", "io.network.http")  = true
 subsumes("io", "iota")         = false      // segment-aware, not string prefix
 ```
 
-A declared `io` therefore admits an inferred `io.net.http`.
+A declared `io` therefore admits an inferred `io.network.http`.
 
 ### The registry
 
 The **builtin** label set is the union of every label the catalog can color a
-builtin with, plus the ADR-0018 taxonomy roots:
+builtin with, plus the ADR-0018 taxonomy roots. Since ADR-0107 every label is
+spelled as PHPStan 2.4 spells it, is a child of such a name (`io.files.read`,
+`reads-global.locale`), or is a documented Steins extension root (`eval`, `ffi`,
+`failure`):
 
 ```text
 eval
 exit
 ffi
-global.read   global.write
-     global.read.setting   global.read.setting.locale   global.read.setting.precision
-                           global.read.setting.timezone global.read.setting.encoding
-                           global.read.setting.env global.read.setting.ini
-     global.write.setting  global.write.setting.locale  global.write.setting.precision
-                           global.write.setting.timezone  global.write.setting.encoding
-                           global.write.setting.env global.write.setting.ini
-io   io.db   io.fs   io.fs.read   io.fs.write   io.input   io.ipc
-     io.net  io.net.http   io.process   io.signal
+reads-global   writes-global
+     reads-global   reads-global.locale   reads-global.precision
+                           reads-global.timezone reads-global.encoding
+                           reads-global.env reads-global.ini
+     writes-global  writes-global.locale  writes-global.precision
+                           writes-global.timezone  writes-global.encoding
+                           writes-global.env writes-global.ini
+io   io.db   io.files   io.files.read   io.files.write   io.input
+     io.network  io.network.http   io.process   io.process.ipc   io.process.signal
      io.output   io.output.buffer   io.output.header
                  io.output.stderr   io.output.stdout
 mutate   mutate.local
-nondet   nondet.random   nondet.time
+nondeterministic   nondeterministic.random   nondeterministic.time
 failure   failure.environment   failure.input   failure.resource
 ```
 
 A declared label outside this set — and not an ancestor of an entry — earns
-`effect.unknown-label`, with a Levenshtein-based suggestion (`io.netw` → did you
-mean `io.net`) or, where the spelling is one Steins **retired**, the replacement
+`effect.unknown-label`, with a Levenshtein-based suggestion (`io.netwrok` → did you
+mean `io.network`) or, where the spelling is one Steins **retired**, the replacement
 to write instead (`output` → `io.output.buffer` / `io.output.header` /
-`io.output`, ADR-0083 — a rename no edit-distance metric can reach). Typo safety
+`io.output`, ADR-0083; `nondet.time` → `nondeterministic.time`, `io.fs.read` →
+`io.files.read`, ADR-0107 — renames no edit-distance metric can reach). Typo safety
 is Steins' own job, not the user's. This is the **checked** stratum's rule
 (`#[\Steins\Effect]` / `#[\Steins\Pure]`); the interop envelope below reads an
 unrecognized label differently — see
@@ -105,43 +109,57 @@ caught. "Does io, but does not output" is spelled by enumerating the children.
 `php://stdin`). Recognizing that channel is a question about the *argument*, so
 it is the narrowing below that produces it — `file_get_contents('php://input')`
 — and no argument-blind row carries it. `$_GET`-style reads of parsed request
-memory stay `global.read`; they are memory, not a stream.
+memory stay `reads-global`; they are memory, not a stream.
 
-The `global.*.setting` family (ADR-0101) is the **ambient settings**: process-owned
-cells the script is born holding, that only the script's own calls rewrite, and that a
-builtin reads implicitly rather than through an argument. A repeat read with no write
-between returns the same value, which separates a setting from `nondet.*`, and nothing
-outside the process writes it, which separates it from `io.*`. A setting read is the
-effect of reading a cell and a setting write the effect of rewriting one.
+**Retired spellings (ADR-0107).** The vocabulary moved to PHPStan 2.4's names in
+v0.2.0, with no aliases: `global.read` and `global.write` are `reads-global` and
+`writes-global`; `global.read.setting.<cell>` and `global.write.setting.<cell>` are
+`reads-global.<cell>` and `writes-global.<cell>`, the `setting` parent gone (so
+`ini_get_all` is `reads-global`); `io.fs*` is `io.files*`; `io.net*` is
+`io.network*`; `io.ipc` and `io.signal` are `io.process.ipc` and `io.process.signal`;
+`nondet*` is `nondeterministic*`. A declared `global` has no successor, because no
+string is a prefix of both verb roots: write `reads-global` and `writes-global`. The
+roots `global`, `nondet` and `output` stay reserved, so a plugin neither refines one nor
+claims it as a vendor root. A retired spelling in a `#[\Steins\Effect]` declaration is
+`effect.unknown-label` naming the replacement; in `steins.toml` (`[effects] tolerated`,
+`[effects.attribution]`) it is a configuration error, exit 2; in an interop tag it reads
+as unspecified, and `effect.interop-unknown-label` names the replacement.
+
+The cells under `reads-global` and `writes-global` (ADR-0101) are the **ambient settings**:
+process-owned cells the script is born holding, that only the script's own calls rewrite,
+and that a builtin reads implicitly rather than through an argument. A repeat read with no
+write between returns the same value, which separates a setting from `nondeterministic.*`,
+and nothing outside the process writes it, which separates it from `io.*`. A setting read is
+the effect of reading a cell and a setting write the effect of rewriting one.
 
 | Label | Meaning | Origins |
 | --- | --- | --- |
-| `global.read.setting` | a read of some setting; the parent of every cell's read | `ini_get_all`, whose default lists every entry and so reads more than one cell (ADR-0101 §3.16, S6e); otherwise no row, the cells' labels hang here |
-| `global.read.setting.locale` | a read of `LC_*` as `setlocale` leaves it | `sprintf`, `vsprintf`, `printf`, `vprintf` (`%f`, `%g`, `%G` render the locale's decimal point), `localeconv`, `nl_langinfo`, `strcoll`, `basename`, and the locale readers beyond printf, which read the locale only where the call reaches the routine that consults it: `ctype_*` (but `ctype_digit` and `ctype_xdigit`) over a non-empty string or an `int` in -128..=255, `strnatcmp` and `strnatcasecmp` over two non-empty operands, `escapeshellarg`, `strip_tags` (over a `<`), `parse_url`, `strftime` and `gmstrftime` (for the conversions that name the locale; they also carry the time family's labels), and, under the argument that selects the read, the sorts (`SORT_LOCALE_STRING`, `SORT_NATURAL`), `substr_compare` (case-insensitive) and `pathinfo` (unless only the directory is asked for), and the `preg_*` functions that compile a pattern (`preg_match`, `preg_match_all`, `preg_replace`, `preg_replace_callback`, `preg_replace_callback_array`, `preg_filter`, `preg_split`, `preg_grep`) under a literal pattern that asks the locale's character tables (`\w`, `\s`, `\b`, a POSIX class, `i` over a character that can be a letter, `x` over a byte of `0x80..=0xFF`; `u` and `(*UCP)` exempt the classes but not the last two or `[:ascii:]`). A literal argument decides, an omitted one defaults, and a read that depends on a value the call does not show is the `value-dependent-read` gap and no label; `setlocale('...', '0')` queries the cell |
-| `global.read.setting.precision` | a read of the `precision` or `serialize_precision` ini (one cell for both) | `sprintf`, `vsprintf`, `printf`, `vprintf` (a `%s` of a float renders it through `precision`: `1234.5678` is `1.23E+3` at `precision=3`), `ini_get('precision')` and `ini_get('serialize_precision')`, and the float renderers (ADR-0101 §3.15, S6a), each only where the value it renders is a float: `strval`, `settype` to `'string'`, `implode`, `join` and `print_r` (`precision`), `var_export`, `json_encode`, `serialize`, `var_dump` and `debug_zval_dump` (`serialize_precision`). `implode` reads its elements one level down, the rest walk every array and object; a float proves the read, a value shown to hold none drops it, and any other is the `value-dependent-read` gap and no label. `number_format`, `round` and the string cast, interpolation, `.` and `echo` of a float are not labelled |
-| `global.read.setting.timezone` | a read of the default timezone | `ini_get('date.timezone')`, `date_default_timezone_get`, and every call of `date`, `idate`, `mktime`, `strtotime`, `getdate`, `localtime` and `strftime`, which read it whatever their arguments (`strtotime('… UTC')` included); `gmdate`, `gmmktime`, `gmstrftime` and `checkdate` do not (ADR-0101 §3.14, S6b-1). Those functions read the clock (`nondet.time`) only where the timestamp is omitted or `null`, so a call handed a timestamp shown not to be `null` (an integer literal, an `int` parameter, `time()`, arithmetic) carries the zone alone, and `gmdate($f, 0)` carries nothing; `mktime` keeps the clock at every arity. `new DateTime(...)`, `new DateTimeImmutable(...)`, `createFromFormat` and `date_create*` read it unless a `DateTimeZone` is passed or the literal string names its zone and every field (`'@0'`, `'2020-01-01 10:00 UTC'`), and read the clock unless the literal fills every field (`'2020-01-01'`) or the format resets them (`'!Y-m-d'`); a string the call does not spell keeps both (ADR-0101 §3.17, S6b-2) |
-| `global.read.setting.encoding` | a read of the default charset, the mbstring and iconv entries and the mb-regex state | `ini_get` of `default_charset`, `internal_encoding`, `input_encoding`, `output_encoding`, `mbstring.internal_encoding`, `iconv.{internal,input,output}_encoding` or `mbstring.{language,detect_order,http_input,http_output,substitute_character,strict_detection}`; the 42 `mb_*`, `iconv_*` and HTML functions that take an `$encoding`, where it is omitted or `null` (a charset with a `//` suffix is undecided for `iconv_*`) (`htmlspecialchars`, `htmlentities`, `html_entity_decode` and `get_html_translation_table` also for `''`), and for the `mb_*` functions that rebuild the string under the substitution character also whatever literal name is given, as the gap; the accessors `mb_internal_encoding`, `mb_regex_encoding`, `mb_http_output`, `mb_detect_order`, `mb_language` and `mb_substitute_character` with no argument; `mb_regex_set_options`, `iconv_get_encoding`; and `mb_ereg`, `mb_eregi`, `mb_ereg_replace`, `mb_eregi_replace`, `mb_ereg_match` and `mb_split`, which read the mb-regex encoding and options on every call (ADR-0101 §3.13, S6d) |
-| `global.read.setting.ini` | a read of an ini entry no other cell owns | `ini_get` of `bcmath.scale`, `include_path`, `error_reporting` or `max_execution_time`; the ten bcmath functions with a `$scale` (`bcadd`, `bccomp`, `bcdiv`, `bcdivmod`, `bcmod`, `bcmul`, `bcpow`, `bcpowmod`, `bcsqrt`, `bcsub`), where the scale is omitted or `null` (ADR-0101 §3.16, S6e); `bcscale` and `error_reporting`, on every call (they return the old value); `get_include_path` and `set_include_path`, which also returns the old value |
-| `global.write.setting` | a rewrite of some setting | — |
-| `global.write.setting.locale` | a rewrite of the locale cell | `setlocale` (which also carries `global.read.setting.env` for the environment block it consults when its locale is `''` or `null` (#1020); a call whose only locale is a written non-empty string reads no environment and is the write alone) |
-| `global.write.setting.precision` | a rewrite of `precision` or `serialize_precision` | `ini_set` and `ini_alter` (which also read it, as the old value they return) and `ini_restore` of either name |
-| `global.write.setting.timezone` | a rewrite of the default timezone | `date_default_timezone_set`; `ini_set` and `ini_alter` (which also read it) and `ini_restore` of `date.timezone` |
-| `global.write.setting.encoding` | a rewrite of the default charset, an mbstring or iconv entry or the mb-regex state | `ini_set` and `ini_alter` (which also read it) and `ini_restore` of the names `global.read.setting.encoding` lists; the accessors given a value; `mb_regex_set_options` given a string (which also reads, as the previous options it returns); `iconv_set_encoding`; and `mb_convert_encoding` and `mb_scrub`, which add to the illegal-character counter that `mb_get_info('illegal_chars')` and the zero-argument `mb_check_encoding()` read; `ini_set` of `mbstring.regex_retry_limit` and `mbstring.regex_stack_limit` (the limits every `mb_ereg*` search reads) |
-| `global.read.setting.env` | a read of the process environment block | `getenv`, at every arity: `getenv()` lists the block and `getenv($name)` and `getenv($name, true)` read one entry (ADR-0101 S6c). `$_ENV` is a startup copy that no call reaches through this cell, and `apache_getenv` has no row |
-| `global.write.setting.env` | a rewrite of the process environment block | `putenv`, the entry `getenv` reads back (ADR-0101 S6c). `apache_setenv` has no row |
-| `global.write.setting.ini` | a rewrite of an ini entry no other cell owns | `ini_set` and `ini_alter` (which also read it) and `ini_restore` of `bcmath.scale`, `include_path`, `error_reporting` or `max_execution_time`; `set_time_limit`; `set_include_path`; `bcscale` and `error_reporting` given a non-`null` value (ADR-0101 §3.16, S6e) |
+| `reads-global` | a read of some setting; the parent of every cell's read | `ini_get_all`, whose default lists every entry and so reads more than one cell (ADR-0101 §3.16, S6e); otherwise no row, the cells' labels hang here |
+| `reads-global.locale` | a read of `LC_*` as `setlocale` leaves it | `sprintf`, `vsprintf`, `printf`, `vprintf` (`%f`, `%g`, `%G` render the locale's decimal point), `localeconv`, `nl_langinfo`, `strcoll`, `basename`, and the locale readers beyond printf, which read the locale only where the call reaches the routine that consults it: `ctype_*` (but `ctype_digit` and `ctype_xdigit`) over a non-empty string or an `int` in -128..=255, `strnatcmp` and `strnatcasecmp` over two non-empty operands, `escapeshellarg`, `strip_tags` (over a `<`), `parse_url`, `strftime` and `gmstrftime` (for the conversions that name the locale; they also carry the time family's labels), and, under the argument that selects the read, the sorts (`SORT_LOCALE_STRING`, `SORT_NATURAL`), `substr_compare` (case-insensitive) and `pathinfo` (unless only the directory is asked for), and the `preg_*` functions that compile a pattern (`preg_match`, `preg_match_all`, `preg_replace`, `preg_replace_callback`, `preg_replace_callback_array`, `preg_filter`, `preg_split`, `preg_grep`) under a literal pattern that asks the locale's character tables (`\w`, `\s`, `\b`, a POSIX class, `i` over a character that can be a letter, `x` over a byte of `0x80..=0xFF`; `u` and `(*UCP)` exempt the classes but not the last two or `[:ascii:]`). A literal argument decides, an omitted one defaults, and a read that depends on a value the call does not show is the `value-dependent-read` gap and no label; `setlocale('...', '0')` queries the cell |
+| `reads-global.precision` | a read of the `precision` or `serialize_precision` ini (one cell for both) | `sprintf`, `vsprintf`, `printf`, `vprintf` (a `%s` of a float renders it through `precision`: `1234.5678` is `1.23E+3` at `precision=3`), `ini_get('precision')` and `ini_get('serialize_precision')`, and the float renderers (ADR-0101 §3.15, S6a), each only where the value it renders is a float: `strval`, `settype` to `'string'`, `implode`, `join` and `print_r` (`precision`), `var_export`, `json_encode`, `serialize`, `var_dump` and `debug_zval_dump` (`serialize_precision`). `implode` reads its elements one level down, the rest walk every array and object; a float proves the read, a value shown to hold none drops it, and any other is the `value-dependent-read` gap and no label. `number_format`, `round` and the string cast, interpolation, `.` and `echo` of a float are not labelled |
+| `reads-global.timezone` | a read of the default timezone | `ini_get('date.timezone')`, `date_default_timezone_get`, and every call of `date`, `idate`, `mktime`, `strtotime`, `getdate`, `localtime` and `strftime`, which read it whatever their arguments (`strtotime('… UTC')` included); `gmdate`, `gmmktime`, `gmstrftime` and `checkdate` do not (ADR-0101 §3.14, S6b-1). Those functions read the clock (`nondeterministic.time`) only where the timestamp is omitted or `null`, so a call handed a timestamp shown not to be `null` (an integer literal, an `int` parameter, `time()`, arithmetic) carries the zone alone, and `gmdate($f, 0)` carries nothing; `mktime` keeps the clock at every arity. `new DateTime(...)`, `new DateTimeImmutable(...)`, `createFromFormat` and `date_create*` read it unless a `DateTimeZone` is passed or the literal string names its zone and every field (`'@0'`, `'2020-01-01 10:00 UTC'`), and read the clock unless the literal fills every field (`'2020-01-01'`) or the format resets them (`'!Y-m-d'`); a string the call does not spell keeps both (ADR-0101 §3.17, S6b-2) |
+| `reads-global.encoding` | a read of the default charset, the mbstring and iconv entries and the mb-regex state | `ini_get` of `default_charset`, `internal_encoding`, `input_encoding`, `output_encoding`, `mbstring.internal_encoding`, `iconv.{internal,input,output}_encoding` or `mbstring.{language,detect_order,http_input,http_output,substitute_character,strict_detection}`; the 42 `mb_*`, `iconv_*` and HTML functions that take an `$encoding`, where it is omitted or `null` (a charset with a `//` suffix is undecided for `iconv_*`) (`htmlspecialchars`, `htmlentities`, `html_entity_decode` and `get_html_translation_table` also for `''`), and for the `mb_*` functions that rebuild the string under the substitution character also whatever literal name is given, as the gap; the accessors `mb_internal_encoding`, `mb_regex_encoding`, `mb_http_output`, `mb_detect_order`, `mb_language` and `mb_substitute_character` with no argument; `mb_regex_set_options`, `iconv_get_encoding`; and `mb_ereg`, `mb_eregi`, `mb_ereg_replace`, `mb_eregi_replace`, `mb_ereg_match` and `mb_split`, which read the mb-regex encoding and options on every call (ADR-0101 §3.13, S6d) |
+| `reads-global.ini` | a read of an ini entry no other cell owns | `ini_get` of `bcmath.scale`, `include_path`, `error_reporting` or `max_execution_time`; the ten bcmath functions with a `$scale` (`bcadd`, `bccomp`, `bcdiv`, `bcdivmod`, `bcmod`, `bcmul`, `bcpow`, `bcpowmod`, `bcsqrt`, `bcsub`), where the scale is omitted or `null` (ADR-0101 §3.16, S6e); `bcscale` and `error_reporting`, on every call (they return the old value); `get_include_path` and `set_include_path`, which also returns the old value |
+| `writes-global` | a rewrite of some setting | — |
+| `writes-global.locale` | a rewrite of the locale cell | `setlocale` (which also carries `reads-global.env` for the environment block it consults when its locale is `''` or `null` (#1020); a call whose only locale is a written non-empty string reads no environment and is the write alone) |
+| `writes-global.precision` | a rewrite of `precision` or `serialize_precision` | `ini_set` and `ini_alter` (which also read it, as the old value they return) and `ini_restore` of either name |
+| `writes-global.timezone` | a rewrite of the default timezone | `date_default_timezone_set`; `ini_set` and `ini_alter` (which also read it) and `ini_restore` of `date.timezone` |
+| `writes-global.encoding` | a rewrite of the default charset, an mbstring or iconv entry or the mb-regex state | `ini_set` and `ini_alter` (which also read it) and `ini_restore` of the names `reads-global.encoding` lists; the accessors given a value; `mb_regex_set_options` given a string (which also reads, as the previous options it returns); `iconv_set_encoding`; and `mb_convert_encoding` and `mb_scrub`, which add to the illegal-character counter that `mb_get_info('illegal_chars')` and the zero-argument `mb_check_encoding()` read; `ini_set` of `mbstring.regex_retry_limit` and `mbstring.regex_stack_limit` (the limits every `mb_ereg*` search reads) |
+| `reads-global.env` | a read of the process environment block | `getenv`, at every arity: `getenv()` lists the block and `getenv($name)` and `getenv($name, true)` read one entry (ADR-0101 S6c). `$_ENV` is a startup copy that no call reaches through this cell, and `apache_getenv` has no row |
+| `writes-global.env` | a rewrite of the process environment block | `putenv`, the entry `getenv` reads back (ADR-0101 S6c). `apache_setenv` has no row |
+| `writes-global.ini` | a rewrite of an ini entry no other cell owns | `ini_set` and `ini_alter` (which also read it) and `ini_restore` of `bcmath.scale`, `include_path`, `error_reporting` or `max_execution_time`; `set_time_limit`; `set_include_path`; `bcscale` and `error_reporting` given a non-`null` value (ADR-0101 §3.16, S6e) |
 
-The ini rows are call-decided (ADR-0101 §3.11): `ini_get` with one argument, `ini_set` and `ini_alter` with two and `ini_restore` with one, whose option name is a written string literal that a cell owns, carry that cell's read (`ini_get`), read and write (`ini_set`, `ini_alter`: they return the old value) or write (`ini_restore`). The value an `ini_set` stores is converted to a string, which reads `precision` where it is a float: a value shown a float adds `global.read.setting.precision`, one shown no float adds nothing, and any other is the `value-dependent-read` gap. The names are exact and case-sensitive, as the engine's lookup is. A name no cell owns, a name the call does not spell as a literal, a count that is not the function's own and a function handed over as a callback keep the coarse `global.read` (`ini_get`) or `global.write` (`ini_set`, `ini_alter`, `ini_restore`).
+The ini rows are call-decided (ADR-0101 §3.11): `ini_get` with one argument, `ini_set` and `ini_alter` with two and `ini_restore` with one, whose option name is a written string literal that a cell owns, carry that cell's read (`ini_get`), read and write (`ini_set`, `ini_alter`: they return the old value) or write (`ini_restore`). The value an `ini_set` stores is converted to a string, which reads `precision` where it is a float: a value shown a float adds `reads-global.precision`, one shown no float adds nothing, and any other is the `value-dependent-read` gap. The names are exact and case-sensitive, as the engine's lookup is. A name no cell owns, a name the call does not spell as a literal, a count that is not the function's own and a function handed over as a callback keep the coarse `reads-global` (`ini_get`) or `writes-global` (`ini_set`, `ini_alter`, `ini_restore`).
 
-All of them are `global.read` and `global.write` children, so prefix subsumption carries
-every existing consumer: a declared `global.read` or `global` envelope admits a setting
-read, a declared `global.write` admits `setlocale`'s write (a locale of `''` or `null` also reads the environment, which needs `global.read`, `global.read.setting` or `global.read.setting.env`, or `global`, as well), and a discarded locale read is still a
-discardable read (ADR-0096). `global.read` without a child stays the row for a read the
+All of them are `reads-global` and `writes-global` children, so prefix subsumption carries
+every existing consumer: a declared `reads-global` envelope admits a setting
+read, a declared `writes-global` admits `setlocale`'s write (a locale of `''` or `null` also reads the environment, which needs `reads-global` or `reads-global.env` as well), and a discarded locale read is still a
+discardable read (ADR-0096). `reads-global` without a child stays the row for a read the
 catalog cannot place in a cell. A cell's label is registered in the slice that colours its
 first row and never ahead of one: the timezone, encoding and ini cells are registered with the
 ini rows, and the environment cell joined with its first rows, `getenv` and `putenv` (ADR-0101 S6c).
 The encoding readers are call-decided too (ADR-0101 §3.13): a function that takes an `$encoding` reads the cell where it is omitted or `null`, none where a literal names it, and the `value-dependent-read` gap where it is anything else; the `mb_*` functions that rebuild the string through the substitution character (`mb_substr`, `mb_strtoupper`, `mb_convert_encoding` and 18 more) leave a literal name undecided, because an invalid subject reads the substitution character, which the cell holds. An accessor reads with no argument or `null` and writes with any other. A `%s` of a float reads `precision`
-(`global.read.setting.precision`, registered with that first row, ADR-0101 D4), so a printf
+(`reads-global.precision`, registered with that first row, ADR-0101 D4), so a printf
 call that drops the locale read is not thereby free of settings; the float-to-string operator
 sites (`(string) $f`, `.`, `echo`) and the other float renderers (`strval`, `implode`,
 `print_r`) do not carry the read yet.
@@ -167,7 +185,7 @@ An envelope that does not admit the read is exceeded at the call: a `#[\Steins\P
 that keeps a locale read is `effect.envelope-exceeded`, and so is an interop
 `@phpstan-pure` body. PHPStan has no locale concept and accepts `sprintf` under its purity
 model, so this is a finding Steins can make and PHPStan cannot. A project that wants the
-old silence has the project's `tolerated = ["global.read.setting"]` (ADR-0084), which
+old silence has the project's `tolerated = ["reads-global"]` (ADR-0084), which
 discharges the read at judgment, and `--no-tolerated-effects` shows it again.
 
 `mutate.local` is the degenerate member of the `mutate` family and the one label
@@ -181,7 +199,7 @@ rejecting it under a wider declaration would make the check non-monotone.
 
 The same builtin call *does* exceed `Pure` when its by-ref argument points
 somewhere else. The color is decided per call site by the argument's lvalue root:
-a frame-private binding earns `mutate.local`, a superglobal earns `global.write`,
+a frame-private binding earns `mutate.local`, a superglobal earns `writes-global`,
 and a property, static property, by-ref parameter, or unclassifiable target earns
 the conservative parent `mutate`. Refining that parent into ADR-0055's
 `mutate.self` / `mutate.instance` / `mutate.static` is that ADR's slice E2; until
@@ -198,7 +216,7 @@ earns no exception — `eval($c ? 'return 1;' : 'return 2;')` is `$c ? 1 : 2`
 written the long way — so a pure envelope over any `eval` is exceeded. Because
 the code it runs is unseen, the body is also `…?`: `effects: {eval, …?}`. The
 same goes for the four inclusion constructs, which read a file whatever the
-file holds: `effects: {io.fs.read, …?}`.
+file holds: `effects: {io.files.read, …?}`.
 
 The two make up the **escape-hatch family**, and its membership rule is where
 the code runs: **outside the analyzed universe**, as native code (`ffi`) or as
@@ -211,17 +229,17 @@ prefix: **an escape-hatch label is ⊤** to anything asking what a call could
 touch. A statement carrying one is never a dead statement, and crossing one
 invalidates everything remembered.
 
-That is why `eval` is a root and not `nondet.eval` (ADR-0046 amendment):
+That is why `eval` is a root and not `nondeterministic.eval` (ADR-0046 amendment):
 
 - `eval` is deterministic given its input; its problem is unanalyzability,
   which is ADR-0046's own thesis, not nondeterminism.
-- Prefix subsumption would let a `nondet` envelope admit an `eval` whose payload
+- Prefix subsumption would let a `nondeterministic` envelope admit an `eval` whose payload
   can `exit` or write files. `io.eval` fails the same way under `io`.
-- Consumers that treat labels as read-shaped (`nondet.*`, `global.read`,
-  `io.fs.read`) — the no-effect statement rule, label-scoped forgetting of
+- Consumers that treat labels as read-shaped (`nondeterministic.*`, `reads-global`,
+  `io.files.read`) — the no-effect statement rule, label-scoped forgetting of
   remembered values — would read a bare `eval($code);` as a dead statement and
   keep their memory across it. The same reasoning is why an inclusion's
-  read-shaped `io.fs.read` never travels without its `…?`.
+  read-shaped `io.files.read` never travels without its `…?`.
 
 A shared `escape.*` parent was considered while it still cost no compatibility,
 and declined: the membership is closed at two, and the ⊤ property is what
@@ -284,7 +302,7 @@ Envelopes are spelled as **native PHP attributes**, not docblock tags
 #[\Steins\Pure]                          // the empty set — the tightest bound
 function slug(string $s): string { … }
 
-#[\Steins\Effect('io', 'nondet.time')]   // an upper bound of two labels
+#[\Steins\Effect('io', 'nondeterministic.time')]   // an upper bound of two labels
 function log(string $m): void { … }
 ```
 
@@ -328,7 +346,7 @@ Recognized origins in a body:
 | `echo` / `print` / `<?=` / inline HTML | `io.output.buffer` |
 | `exit` / `die` | `exit` (ADR-0019 rule 4 — `Pure` forbids exit) |
 | `eval(...)` | `eval`, **and** exhaustiveness is tainted: the payload is unseen (ADR-0046 amendment) |
-| `include` / `include_once` / `require` / `require_once` | `io.fs.read`, **and** exhaustiveness is tainted: the included file's code is unseen (ADR-0046 amendment) |
+| `include` / `include_once` / `require` / `require_once` | `io.files.read`, **and** exhaustiveness is tainted: the included file's code is unseen (ADR-0046 amendment) |
 | a resolvable method call (`$this->`, `self::`, `parent::`, `Foo::`, `new Foo()->`) | a method→method propagation edge into the project class, else the catalog's labels for the *builtin* class's method |
 | a higher-order builtin with a resolvable callback | the callback's effects, per the [invocation shape](closures.md) |
 | a `$fn()` call resolved to a known callback | the callback's effects |
@@ -364,13 +382,13 @@ handed was opened on. Argument-blind, all of them are `io` — the parent of eve
 channel a registered stream wrapper can reach. A narrower row would be a false
 negative of the worst kind, an envelope that admits an effect it does not name.
 Every filesystem row is in that position, so no argument-blind builtin row names
-an `io.fs.*` label at all.
+an `io.files.*` label at all.
 
 Precision comes back at the call sites that **prove** their target. A quoted
 string literal with no interpolation, or a bare `STDIN`/`STDOUT`/`STDERR`
 constant, is read for the channel it names: a plain path is that target's own
-`io.fs.*` direction (`fopen` composes it from a literal mode), `https://` is
-`io.net.http`, `unix://` is `io.ipc`, `php://output` is `io.output.buffer`,
+`io.files.*` direction (`fopen` composes it from a literal mode), `https://` is
+`io.network.http`, `unix://` is `io.process.ipc`, `php://output` is `io.output.buffer`,
 `php://input` is `io.input`, `php://filter/…/resource=<target>` resolves the
 target it wraps, and an unknown scheme narrows nothing. A row with two targets
 reads each one in its own role — `copy` reads its source and writes its
@@ -382,7 +400,7 @@ Everything else is `io`, with no attempt to guess: a variable, a concatenation,
 an interpolated string and a call result are all "unknown provenance", and this
 is a *syntactic* reading of the argument, not dataflow. The practical shape of
 the rule is that ordinary code — literal paths — is unaffected, while
-`file_get_contents($url)` under an `io.fs.read` envelope now reports, which is
+`file_get_contents($url)` under an `io.files.read` envelope now reports, which is
 the truth about what that envelope promises. This is the ADR-0064 symbolic
 argument-dependent transfer seam, used for effects.
 
@@ -412,7 +430,7 @@ flattened `…?` string. A catalogued-pure function reports `effects: []` and
 `--set-baseline` captures every analyzed function's proven labels, declared
 bounds and exhaustiveness bit into `steins-effects-baseline.json`; a later run
 reports the delta, one line per changed function — `a.php Checkout::confirm: +
-io.net.http` when an occurrence appeared. It is a sidecar of its own: it shares
+io.network.http` when an occurrence appeared. It is a sidecar of its own: it shares
 nothing with the diagnostic baseline (ADR-0022) but that file's path handling,
 suppresses nothing, and always exits 0, because an effect delta is information,
 not a verdict. Three rules keep it honest. Only functions present on **both**
@@ -502,7 +520,7 @@ ignore the new field.
 
 The connection between the effect system and value precision (ADR-0008): an
 expression may be folded by executing it in the [sidecar](overview.md) only when
-its effect set is empty and `nondet` is absent on the concrete path.
+its effect set is empty and `nondeterministic` is absent on the concrete path.
 
 In this slice that rule is applied as a **hand-picked allowlist** rather than a
 computed property. Uncoloured functions widen — a miss, never a false positive —

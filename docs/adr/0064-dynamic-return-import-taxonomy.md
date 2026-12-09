@@ -1,5 +1,7 @@
 # Dynamic return typing: the PHPStan extension-point import lands in five named seams
 
+> Amended 2026-12-10 by ADR-0107: example labels read through ADR-0107's table.
+
 Owner directive (2026-07-29): organize and advance the port of PHPStan's
 dynamic-typing machinery. Status: PENDING ratification (post-hoc mode).
 Scope: the behaviors PHPStan ships as `Dynamic{Function,Method,StaticMethod}ReturnTypeExtension`

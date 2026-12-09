@@ -1,5 +1,9 @@
 # Hierarchical effect labels: dot-path strings, prefix subsumption, open registry
 
+> Amended 2026-12-10 by ADR-0107: the taxonomy and the core roots are ADR-0107's (labels spelled
+> as PHPStan 2.4 spells them); the shape rules below (dot paths, prefix subsumption, an open
+> registry) stand.
+
 > Amended by ADR-0083: the taxonomy's shape is unchanged, but the `output`
 > root it inherited from ADR-0008 is retired in favour of `io.output` (plus
 > `io.input`) — so a bare `io` envelope now admits output.

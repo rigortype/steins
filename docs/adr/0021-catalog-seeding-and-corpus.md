@@ -1,5 +1,8 @@
 # Catalog seeding is demand-driven; the initial FP-gate corpus
 
+> Amended 2026-12-10 by ADR-0107: rows named by label read through ADR-0107's table
+> (`global.read.setting.<cell>` is `reads-global.<cell>`).
+
 > Amended by ADR-0101: the 2026-10-01 amendment's Decision 2 keeps its bar for
 > an **empty** row ("reads only its arguments: no ini setting, locale, …"), and
 > a builtin that fails the bar only by reading a setting is now catalogued with

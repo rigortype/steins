@@ -1,5 +1,10 @@
 # Interop envelopes: parameterized purity tags as the unchecked docblock spelling of effect envelopes
 
+> Amended 2026-12-10 by ADR-0107: §3: a bare `@phpstan-pure` is the empty envelope; §4: a hyphen
+> inside a segment and a reserved parameter list are admitted, and the vocabulary list is
+> ADR-0107's. A retired spelling keeps the 2026-08-12 reading (unspecified,
+> `effect.interop-unknown-label`).
+
 Issue #303. Status: **accepted 2026-08-11, owner-ratified** (settled in a live
 grilling session with the owner; every decision below is an owner ruling, not a
 delegated draft). **Amends ADR-0006** — the refusal of a docblock effect syntax

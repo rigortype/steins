@@ -1,5 +1,7 @@
 # Generics under call-site propagation: no solver where values flow
 
+> Amended 2026-12-10 by ADR-0107: example labels read through ADR-0107's table.
+
 `@template` handling has three tiers, inverting PHPStan's solver-centric
 model (a registered divergence, ADR-0030):
 

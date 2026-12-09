@@ -1,5 +1,9 @@
 # Plugin effect facts live in the declared lane; label roots follow the vendor name
 
+> Amended 2026-12-10 by ADR-0107: §2's core roots are ADR-0107's list; the retired roots `global`,
+> `nondet` and `output` stay reserved, and a manifest label or colour under a retired node is
+> refused.
+
 Issue #68. Amends ADR-0039 (plugin contract) where effect facts are
 concerned; consumes ADR-0067's proven/declared vocabulary. Status: PENDING
 ratification (autonomous design under the owner's post-hoc-ratification

@@ -1,5 +1,7 @@
 # The fold surface reaches the browser by request replay, over a transport the policy does not know
 
+> Amended 2026-12-10 by ADR-0107: example labels read through ADR-0107's table.
+
 Issue #64 brings the real engine to the browser: php-wasm is php-src compiled
 to WebAssembly, so the fold is still answered by php-src and only the
 compilation target changed (ADR-0004 intact). This ADR records the Rust-side

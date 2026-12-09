@@ -1,5 +1,8 @@
 # Discardable effects: a dead statement read off the label lattice, not off a curated boolean
 
+> Amended 2026-12-10 by ADR-0107: the discardable set is `reads-global`, `nondeterministic.time`
+> and `io.files.read` (ADR-0107).
+
 **Status: proposed (2026-09-12), PENDING ratification. Amended 2026-12-09
 (see the end of the document): `nondet.random` leaves the discardable set,
 PENDING ratification.** Drafted under the

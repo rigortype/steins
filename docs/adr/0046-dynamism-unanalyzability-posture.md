@@ -1,5 +1,8 @@
 # Dynamism posture: eval, dynamic include, unserialize — unanalyzability, not nondeterminism
 
+> Amended 2026-12-10 by ADR-0107: the read-shaped family is now `nondeterministic.*`,
+> `reads-global` and `io.files.read` (ADR-0107).
+
 `eval` and `unserialize` are deterministic given their inputs; the
 problem they pose is *unanalyzability* — code as data, values as data —
 which is a different axis from true nondeterminism (random/time/IO,

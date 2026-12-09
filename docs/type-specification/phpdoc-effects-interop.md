@@ -18,7 +18,7 @@ Allow a list of **effect labels** as a parameter of the existing
 into a declared upper bound on *what kind* of impurity a function may perform.
 
 ```php
-/** @phpstan-impure io.db, nondet.time (reads the clock for cache TTL) */
+/** @phpstan-impure io.db, nondeterministic.time (reads the clock for cache TTL) */
 function refreshCache(string $key): CacheEntry { … }
 ```
 
@@ -68,7 +68,7 @@ comment         = "(" text-without-close-paren ")" ;
 ### Labels are hierarchical; the declaration is a bound
 
 A label is a dot-path in a known vocabulary, checked by **segment-aware prefix
-subsumption**: a declared `io` admits an inferred `io.net.http`; it does not
+subsumption**: a declared `io` admits an inferred `io.network.http`; it does not
 admit `iota`. The label list on a tag is an **upper bound** (an *envelope*) on
 the function's effects — a claim that every effect the body performs is
 subsumed by some listed label. It is not an exhaustive description: declaring
@@ -82,19 +82,19 @@ which names value provenance rather than an effect and is out of scope here):
 eval
 exit
 ffi
-global.read   global.write
-     global.read.setting   global.read.setting.locale   global.read.setting.precision
-                           global.read.setting.timezone global.read.setting.encoding
-                           global.read.setting.env global.read.setting.ini
-     global.write.setting  global.write.setting.locale  global.write.setting.precision
-                           global.write.setting.timezone  global.write.setting.encoding
-                           global.write.setting.env global.write.setting.ini
-io   io.db   io.fs   io.fs.read   io.fs.write   io.input   io.ipc
-     io.net  io.net.http   io.process   io.signal
+reads-global   writes-global
+     reads-global   reads-global.locale   reads-global.precision
+                           reads-global.timezone reads-global.encoding
+                           reads-global.env reads-global.ini
+     writes-global  writes-global.locale  writes-global.precision
+                           writes-global.timezone  writes-global.encoding
+                           writes-global.env writes-global.ini
+io   io.db   io.files   io.files.read   io.files.write   io.input   io.process.ipc
+     io.network  io.network.http   io.process   io.process.signal
      io.output   io.output.buffer   io.output.header
                  io.output.stderr   io.output.stdout
 mutate   mutate.local
-nondet   nondet.random   nondet.time
+nondeterministic   nondeterministic.random   nondeterministic.time
 ```
 
 Because a bound is checked by subsumption, a checker never needs the full leaf
@@ -142,11 +142,11 @@ to the labels it does recognize — it makes the **whole tag** unspecified (the
 PHPStan discards everything after `@phpstan-impure`, so a docblock may
 legitimately carry a human's one-word note in that position —
 `@phpstan-impure database` — syntactically indistinguishable from a typo of a
-real label (`@phpstan-impure io.netw`). A checker cannot tell those apart, so
+real label (`@phpstan-impure io.netwrok`). A checker cannot tell those apart, so
 it must not choose the reading that manufactures a violation: judging the
 body against only the recognized subset of the list would hold the function
 to a narrower claim than its author wrote, which is not what `@phpstan-impure
-io.db, io.netw` says. Widening the whole tag to ⊤ can only lose a finding,
+io.db, io.netwrok` says. Widening the whole tag to ⊤ can only lose a finding,
 never invent one.
 
 An unspecified tag still **wins** whatever precedence rule applies to it (the
@@ -187,6 +187,9 @@ shape, as implemented:
   migration is exactly when a project's docblocks still name the old node, so
   a checker that renames labels wants a small table of retired spellings with
   their replacements — and the diagnostic that spells the replacement out.
+  The respelling to PHPStan 2.4's names (ADR-0107) is such a migration: a tag
+  that v0.1.x's transform wrote (`@phpstan-impure io.fs.read`) reads as
+  unspecified, and the paired diagnostic says to write `io.files.read`.
 - The message says what happened to the **bound**, not only that a word is
   unknown: the whole tag reads as unspecified and bounds nothing. That is the
   consequence the author cannot see, since their tag is still sitting there.
@@ -221,14 +224,14 @@ PHPStan's implemented semantics, verbatim:
   overrides, nor from an interface to its implementations.
 - `@phpstan-all-methods-impure` accepts a label list with the same
   bound-over-all-covered-methods meaning: `/** @phpstan-all-methods-impure
-  io.net */ class RedisClient` bounds every method at once.
+  io.network */ class RedisClient` bounds every method at once.
   `@phpstan-all-methods-pure` takes no labels, like `@phpstan-pure`.
 
 ### Checking
 
 A checker that understands the labels verifies the bound: an effect inferred
 in the body that no declared label subsumes is a diagnostic on the
-declaration ("declared `io`, performs `nondet.time`"). A checker that does not
+declaration ("declared `io`, performs `nondeterministic.time`"). A checker that does not
 understand the labels loses nothing: the tag still carries its current
 boolean meaning.
 
@@ -273,14 +276,14 @@ describe, and with only a boolean impurity flag the trigger is
 all-or-nothing: *any* side-effecting call forces forgetting. Labels let the
 invalidation be scoped to what the memory actually depends on. Memory
 derived from the filesystem's stat cache (`is_dir($x)`, `file_exists($x)`)
-is invalidated by a call whose labels reach `io.fs` or `global.write` —
-`clearstatcache()` is precisely a `global.write` — while an intervening
-`rand()` (`nondet.random`) provably cannot have touched it and need not
+is invalidated by a call whose labels reach `io.files` or `writes-global` —
+`clearstatcache()` is precisely a `writes-global` — while an intervening
+`rand()` (`nondeterministic.random`) provably cannot have touched it and need not
 forget anything.
 
 **Discardability keys.** The same decomposition sorts the no-effect
 statement rules and the must-use question. Read-shaped effects —
-`global.read`, `nondet.time`, `io.fs.read` (a policy choice
+`reads-global`, `nondeterministic.time`, `io.files.read` (a policy choice
 that declines to count atime) — change nothing a caller can observe, so a
 call whose proven effects stay inside that set, and whose throw set is
 empty, is a **dead statement** when its result is discarded: derivable, no
@@ -296,7 +299,7 @@ stream position advances, observably), and `mutate.local` is not discardable
 mutation) even though a callee's own pure envelope tolerates it — two
 predicates a single boolean is forced to conflate. A boolean also cannot say
 "`time()` may not be collapsed into one call, yet a bare `time();` statement
-is dead" — the label vocabulary says both at once. `nondet.random` is not in
+is dead" — the label vocabulary says both at once. `nondeterministic.random` is not in
 the discardable set: a discarded draw advances the seedable generator state a
 later draw reads (ADR-0096 §2, amended 2026-12-09).
 
@@ -393,7 +396,7 @@ project-wide tolerance for its logging facade — and an implementation of one
 is not an implementation of the other.
 
 **Tolerate semantic labels, not transport labels.** Discharging
-`nondet.time` outright is too blunt: it silences the log timestamp and the
+`nondeterministic.time` outright is too blunt: it silences the log timestamp and the
 business logic that branches on the current date in the same stroke. The
 composition worth specifying is that something first attributes the facade
 with a *semantic* label — `telemetry`, or a vendor-rooted equivalent — and
@@ -455,7 +458,7 @@ Anyone can start writing labels today, under any checker.
 **Semantic migration (at adoption).** A checker that *adopts* this proposal
 reinterprets every already-written recognized suffix: `@phpstan-impure io`
 goes from ⊤ (boolean impure, suffix ignored) to the bounded claim `io`, and
-a body performing `nondet.time` earns a new finding. That is the feature
+a body performing `nondeterministic.time` earns a new finding. That is the feature
 working as intended — the docblock was lying — but it is a semantic change
 for pre-existing docblocks, and an adopter should treat it as one: ship the
 checking behind an opt-in (or a migration release), and provide the
@@ -488,14 +491,14 @@ of the same envelope concept, one trust stratum below the attribute.
   (`effect.envelope-exceeded`) — reading the tag is not believing it, it is
   verifying it.
 - A locale read is an effect (ADR-0101): a `@phpstan-pure` body that keeps a
-  `global.read.setting.locale` read, which the printf family's `%f`, `%g` and
+  `reads-global.locale` read, which the printf family's `%f`, `%g` and
   `%G` conversions make, is `effect.envelope-exceeded` at that call. PHPStan has
   no locale concept and accepts `sprintf` under its purity model, so this is a
   finding Steins can make and PHPStan cannot, not a divergence of imported type
   semantics. `steins transform effects-envelope` writes `@phpstan-impure
-  global.read.setting.locale` for a function whose only effect is that read, like
+  reads-global.locale` for a function whose only effect is that read, like
   any other label, and a project that wants the old silence tolerates
-  `global.read.setting` (ADR-0084).
+  `reads-global` (ADR-0084).
 - A bare `@phpstan-impure` stays a non-tag in Steins (⊤ adds no information);
   a bare `@phpstan-pure` is read as the `{mutate.local}` envelope.
 - Within the interop stratum the class/method precedence is upstream's

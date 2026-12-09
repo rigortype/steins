@@ -1,5 +1,7 @@
 # A call's result is remembered on its key until a site invalidates it: the value-lane half of "remembering and forgetting"
 
+> Amended 2026-12-10 by ADR-0107: §5.4's labels are respelled by ADR-0107's table.
+
 **Status: proposed (2026-10-03), PENDING ratification. Slice 1 landed 2026-10-07 (§7, which narrows
 §2.5's gate to an allowlist), PENDING ratification.** Designed by the
 architect under the owner's standing delegation, as the separate ADR that
