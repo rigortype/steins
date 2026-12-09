@@ -569,8 +569,13 @@ Recorded imprecisions, stated rather than hidden:
   their precise transport component (`io.process`, `io.network`).
 - The `ob_start` family is deliberately absent — widening to unknown effect is
   sound until masking exists (ADR-0083).
-- `sleep` / `usleep` are `io` — an observable timing side effect, closest to the
-  `io` root among the initial labels.
+- `sleep` / `usleep` are `sleep` (ADR-0107), a root of their own: they pass time and write
+  nothing, so no `io` envelope admits them. `time_nanosleep` and `time_sleep_until` have no
+  row yet (#1262).
+- `header` / `header_remove` / `setcookie` / `setrawcookie` / `http_response_code` are
+  `writes-global.headers` (ADR-0107; `io.output.header` before v0.2.0), and `session_start`'s
+  composite is `io.files.write` and `writes-global`, whose bare parent already names the
+  headers child.
 - `srand` / `mt_srand` / `clearstatcache` are `writes-global`: all three replace
   process-global state (the RNG generator, the engine's stat cache). Drawing
   from the RNG stays `nondeterministic.random` — seeding writes the state a draw reads,

@@ -2,8 +2,9 @@
 
 **Status: the core (§1) is accepted, owner-ratified 2026-12-10; the decisions of §4 are
 PENDING ratification.** Run #1254 (v0.2.0). Slice S1a (#1256) lands the respelling, the
-retired-spelling table, the configuration error and this ADR; the other slices are named
-where §4 and §5 mention them (S2 #1258, S3 #1259, S4 #1260). Amends ADR-0006, ADR-0082,
+retired-spelling table, the configuration error and this ADR; slice S2 (#1258) lands the header
+family and `sleep`; the other slices are named where §4 and §5 mention them (S3 #1259, S4
+#1260). Amends ADR-0006, ADR-0082,
 ADR-0083 and ADR-0101, and points at the ADRs listed in §8 (their bodies stay as history).
 
 ## 1. The ratified core
@@ -62,16 +63,16 @@ A Steins label is upstream's name, a child of one, or a documented extension roo
 | `io.ipc` | `io.process.ipc` | re-parent | S1a | `io.process.ipc` |
 | `io.signal` | `io.process.signal` | re-parent | S1a | `io.process.signal` |
 | `nondet`, `nondet.random`, `nondet.time` | `nondeterministic`, `.random`, `.time` | rename | S1a | the new spelling |
-| `io.output.header` | `writes-global.headers` | crosses roots | S2 | `writes-global.headers` |
-| `sleep`, `usleep` (rows under `io`) | the root `sleep` | new root | S2 | - |
+| `io.output.header` | `writes-global.headers` | crosses roots | S2 (in force) | `writes-global.headers` |
+| `sleep`, `usleep` (rows under `io`) | the root `sleep` | new root | S2 (in force) | - |
 | `mutate` | by target: `writes-this`, `writes-args`, `writes-global`, or no label and a gap | semantic | S3 | `writes-this for the object's own state, writes-args for a by-reference argument, writes-global for static or global state` |
 | `mutate.local` | no label | semantic | S3 | `nothing: a write into the function's own local is no longer an effect` |
 | encoding cell | `reads-global.mbstring` for `mb_*` readers; `.encoding` stays for `iconv_*` and the HTML functions | split | S4 | - |
-| `output`, `output.header` (retired by ADR-0083) | guidance re-pointed | - | S1a, S2 | `output.header` points at `io.output.header` until S2 |
+| `output`, `output.header` (retired by ADR-0083) | guidance re-pointed | - | S1a, S2 | `output.header` and `io.output.header` point at `writes-global.headers`; `output` names it for `header()`/`setcookie()` |
 
 The core roots after the run are `eval`, `exit`, `failure`, `ffi`, `io`, `nondeterministic`,
-`reads-global`, `sleep`, `writes-args`, `writes-global` and `writes-this` (S1a: the roots
-that exist before S2 and S3, with `mutate` still a root until S3). The retired roots
+`reads-global`, `sleep`, `writes-args`, `writes-global` and `writes-this` (S1a and S2: `sleep` joined in S2,
+`writes-args` and `writes-this` join with S3, and `mutate` stays a root until S3). The retired roots
 `global`, `mutate` (from S3), `nondet` and `output` stay reserved: a plugin may neither refine
 one nor claim one as a vendor root (ADR-0068 §2). A label or colour a plugin manifest names under
 a retired node (`io.fs.s3`) is refused with the retirement sentence.
@@ -93,10 +94,17 @@ now follow `nondeterministic.*`. `{global.read.setting.timezone, nondet.time}` i
   `sem_acquire`, `shm_attach`, `posix_kill` and `pcntl_alarm`. The move is monotone: every
   envelope that admitted them still does, so the move itself can only silence a finding: a
   declared or tolerated `io.process` now admits signal and IPC calls it used to report.
-- **`io.output.header` is `writes-global.headers`** (S2), crossing roots, because upstream has a
-  name for exactly this state and ruling 1 decides the spelling.
-- **`sleep` is a root** (S2), recoloured from `io`, so `#[\Steins\Effect('io')]` over `sleep()`
-  means the same in both tools.
+- **`io.output.header` is `writes-global.headers`** (S2, in force), crossing roots, because
+  upstream has a name for exactly this state and ruling 1 decides the spelling. A declared or
+  tolerated `io` or `io.output` no longer admits `header()`, `header_remove()`, `setcookie()`,
+  `setrawcookie()` or `http_response_code()` (findings can appear), and `writes-global` now does
+  (findings can disappear). `session_start`'s row is `io.files.write` and `writes-global`: the
+  parent subsumes the headers child, so a pure body earns two findings where it earned three.
+- **`sleep` is a root** (S2, in force), recoloured from `io`, so `#[\Steins\Effect('io')]` over
+  `sleep()` means the same in both tools. `sleep()` and `usleep()` pass time and write nothing
+  (PHP 8.6: no output byte, no header); a declared or tolerated `io` or `io.db` no longer admits
+  them (findings can appear). `time_nanosleep()` and `time_sleep_until()` have no catalog row
+  yet (F2, #1262).
 - **A by-reference write names its target** (S3): this, an argument, global state, or nothing
   (a frame-private local), and the residue is a coverage gap. ADR-0055's `mutate.self` is
   `writes-this`, `mutate.arg` is `writes-args`, `mutate.instance` dissolves into the call-site
