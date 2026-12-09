@@ -133,6 +133,101 @@ fn publish_then_reopen_round_trips() {
     assert_eq!(reader.section(&sec("symbols")).unwrap(), b"the payload");
 }
 
+/// A streamed artifact is the artifact the builder would have written, is
+/// claimed in the roster like one, and leaves no scratch file in the published
+/// generation; a second write of the package is refused like the builder's.
+#[test]
+fn a_streamed_artifact_publishes_like_a_built_one() {
+    use std::io::Write;
+    let project = TempProject::new("streamed");
+    let store = Store::open(&project.dir).unwrap();
+    let sources = sample_sources(&project);
+    let id = id_for(&sources, "v1");
+    let mut candidate = store.begin(id, vec![sources]).unwrap();
+    let names = [sec("symbols"), sec("summaries")];
+    candidate
+        .write_artifact_streaming(&pkg("streamed"), &names, |writer| {
+            let mut spill = writer.spill()?;
+            spill.write_all(b"spilled payload")?;
+            writer.write_section(|out| out.write_all(b"the payload"))?;
+            writer.write_section(|out| spill.copy_to(out))
+        })
+        .unwrap();
+    let again = candidate.write_artifact_streaming(&pkg("streamed"), &names, |_| Ok(()));
+    assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    let mut built = ArtifactBuilder::new();
+    built.section(sec("symbols"), b"the payload".to_vec()).unwrap();
+    built.section(sec("summaries"), b"spilled payload".to_vec()).unwrap();
+    candidate.write_artifact(&pkg("built"), &built).unwrap();
+    let published = candidate.publish().unwrap();
+    let dir = project.dir.join(".steins/gen").join(id.to_hex());
+    let bytes = |package: &str| {
+        let mut files = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path());
+        let file = files.find(|p| p.to_string_lossy().contains(package)).unwrap();
+        std::fs::read(file).unwrap()
+    };
+    assert_eq!(bytes("streamed"), bytes("built"));
+    let mut reader = published.artifact(&pkg("streamed")).unwrap();
+    assert_eq!(reader.section(&sec("summaries")).unwrap(), b"spilled payload");
+    let spills = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains("spill"))
+        .count();
+    assert_eq!(spills, 0);
+}
+
+/// A streamed write that fails leaves nothing of itself in the candidate, so
+/// the package can still be written the other way — the fallback
+/// `adopt_artifact` advertises — and a name already taken is refused without
+/// touching what is there.
+#[test]
+fn a_failed_streamed_write_leaves_the_package_writable() {
+    use std::io::Write;
+    let project = TempProject::new("streamed-failure");
+    let store = Store::open(&project.dir).unwrap();
+    let sources = sample_sources(&project);
+    let id = id_for(&sources, "v1");
+    let mut candidate = store.begin(id, vec![sources]).unwrap();
+    let names = [sec("symbols"), sec("summaries")];
+    let dir = project.dir.join(".steins/gen");
+    fn leftovers(dir: &Path) -> Vec<String> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(leftovers(&path));
+            } else if path.to_string_lossy().contains("pkg") {
+                found.push(path.to_string_lossy().into_owned());
+            }
+        }
+        found
+    }
+
+    // `fill` fails after one section, with a spill open.
+    let failed = candidate.write_artifact_streaming(&pkg("first_party"), &names, |writer| {
+        let mut spill = writer.spill()?;
+        spill.write_all(b"half")?;
+        writer.write_section(|out| out.write_all(b"the payload"))?;
+        Err(std::io::Error::other("the fill gave up"))
+    });
+    assert!(failed.is_err());
+    assert_eq!(leftovers(&dir), Vec::<String>::new());
+    // `fill` succeeds but is short a declared section: `finish` refuses.
+    let short = candidate.write_artifact_streaming(&pkg("first_party"), &names, |writer| {
+        writer.write_section(|out| out.write_all(b"the payload"))
+    });
+    assert!(short.is_err());
+    assert_eq!(leftovers(&dir), Vec::<String>::new());
+
+    candidate.write_artifact(&pkg("first_party"), &artifact(b"the payload")).unwrap();
+    // A second streamed write is refused and leaves the first one's file.
+    let again = candidate.write_artifact_streaming(&pkg("first_party"), &names, |_| Ok(()));
+    assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    let published = candidate.publish().unwrap();
+    let mut reader = published.artifact(&pkg("first_party")).unwrap();
+    assert_eq!(reader.section(&sec("symbols")).unwrap(), b"the payload");
+}
+
 #[test]
 fn empty_store_has_no_current() {
     let project = TempProject::new("empty");

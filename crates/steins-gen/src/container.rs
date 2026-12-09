@@ -79,6 +79,7 @@ const MAGIC: [u8; 8] = *b"steinsgn";
 const HEADER_LEN: u64 = 16;
 const DIR_ENTRY_LEN: u64 = 32;
 const NAME_FIELD_LEN: usize = 16;
+const WRITE_BUFFER: usize = 64 << 10;
 
 /// Why a read degraded to rebuild-from-source. Every variant means the same
 /// thing to the caller — rebuild; the standing invariant is that a miss may
@@ -164,7 +165,8 @@ impl std::error::Error for DuplicateSection {}
 /// Accumulates sections in memory and writes the complete container in one
 /// pass — the file exists on disk only in its finished form, fsynced, so a
 /// torn write can never masquerade as a short artifact. (Torn *candidates*
-/// are the store's problem; see the in-progress marker.)
+/// are the store's problem; see the in-progress marker.) [`ArtifactWriter`]
+/// writes the same bytes without holding the sections.
 ///
 /// Not every artifact in a generation goes through here: one that another
 /// generation already holds byte for byte is shared rather than rebuilt
@@ -211,9 +213,7 @@ impl ArtifactBuilder {
         out.write_all(&(self.sections.len() as u32).to_le_bytes())?;
         let mut offset = HEADER_LEN + DIR_ENTRY_LEN * self.sections.len() as u64;
         for (name, bytes) in &self.sections {
-            let mut field = [0u8; NAME_FIELD_LEN];
-            field[..name.as_str().len()].copy_from_slice(name.as_str().as_bytes());
-            out.write_all(&field)?;
+            out.write_all(&name_field(name))?;
             out.write_all(&offset.to_le_bytes())?;
             out.write_all(&(bytes.len() as u64).to_le_bytes())?;
             offset += bytes.len() as u64;
@@ -224,6 +224,179 @@ impl ArtifactBuilder {
         out.flush()?;
         drop(out);
         file.sync_all()
+    }
+}
+
+/// Writes the same container [`ArtifactBuilder`] does, one section at a time,
+/// without holding a section's bytes: the layout puts the directory — each
+/// section's offset and length — *before* the sections, so the writer
+/// declares the section names up front, reserves the directory, streams each
+/// section through a sink that counts what passes, and seeks back to fill the
+/// directory in once every length is known. The file's bytes are those
+/// `ArtifactBuilder::write_to` writes for the same sections, so a store built
+/// either way is the same store and the layout needs no new schema version.
+///
+/// Sections are written in the declared order, each exactly once, and
+/// [`Self::finish`] refuses a file with one missing. The file is created
+/// `O_CREAT | O_EXCL` like the builder's, and fsynced by `finish`. A file the
+/// writer has not finished is one a reader would call a miss (its directory
+/// is still zeros), and it is only ever inside a candidate, which is not
+/// reachable until the whole of it is published: a writer dropped before
+/// `finish` leaves its partial file for the candidate's removal.
+pub struct ArtifactWriter {
+    out: io::BufWriter<File>,
+    path: std::path::PathBuf,
+    names: Vec<SectionName>,
+    lens: Vec<u64>,
+    spills: u32,
+}
+
+impl ArtifactWriter {
+    /// Create the file at `path` (which must not exist) and reserve the
+    /// directory for `names`, which must be distinct.
+    pub fn create(path: &Path, names: &[SectionName]) -> io::Result<Self> {
+        for (i, name) in names.iter().enumerate() {
+            if names[..i].contains(name) {
+                let dup = DuplicateSection(name.clone());
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, dup));
+            }
+        }
+        let count = u32::try_from(names.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many sections"))?;
+        let mut out = io::BufWriter::with_capacity(WRITE_BUFFER, File::create_new(path)?);
+        out.write_all(&MAGIC)?;
+        out.write_all(&SCHEMA_VERSION.to_le_bytes())?;
+        out.write_all(&count.to_le_bytes())?;
+        out.write_all(&vec![0u8; DIR_ENTRY_LEN as usize * names.len()])?;
+        Ok(Self {
+            out,
+            path: path.to_owned(),
+            names: names.to_vec(),
+            lens: Vec::with_capacity(names.len()),
+            spills: 0,
+        })
+    }
+
+    /// Write the next declared section: whatever `fill` writes to the sink is
+    /// the section's bytes, and its length is what the directory will say.
+    pub fn write_section(
+        &mut self,
+        fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if self.lens.len() == self.names.len() {
+            return Err(io::Error::other("every declared section is already written"));
+        }
+        let mut sink = Counting { inner: &mut self.out, written: 0 };
+        fill(&mut sink)?;
+        self.lens.push(sink.written);
+        Ok(())
+    }
+
+    /// A scratch file beside the artifact for a section whose own head depends
+    /// on what follows it — a per-file payload directory, which lists every
+    /// payload's length before the first payload. The caller streams the
+    /// payloads into it and later copies them out behind the head
+    /// ([`Spill::copy_to`]); it removes itself when dropped.
+    pub fn spill(&mut self) -> io::Result<Spill> {
+        self.spills += 1;
+        let mut name = self.path.as_os_str().to_owned();
+        name.push(format!(".spill-{}", self.spills));
+        Spill::create(name.into())
+    }
+
+    /// Fill the directory in, flush and fsync. Every declared section must
+    /// have been written.
+    pub fn finish(mut self) -> io::Result<()> {
+        if self.lens.len() != self.names.len() {
+            return Err(io::Error::other("a declared section was never written"));
+        }
+        let mut directory = Vec::with_capacity(DIR_ENTRY_LEN as usize * self.names.len());
+        let mut offset = HEADER_LEN + DIR_ENTRY_LEN * self.names.len() as u64;
+        for (name, &len) in self.names.iter().zip(&self.lens) {
+            directory.extend_from_slice(&name_field(name));
+            directory.extend_from_slice(&offset.to_le_bytes());
+            directory.extend_from_slice(&len.to_le_bytes());
+            offset += len;
+        }
+        self.out.seek(SeekFrom::Start(HEADER_LEN))?;
+        self.out.write_all(&directory)?;
+        self.out.flush()?;
+        self.out.get_ref().sync_all()
+    }
+}
+
+/// Counts the bytes that pass through to the artifact.
+struct Counting<'a> {
+    inner: &'a mut io::BufWriter<File>,
+    written: u64,
+}
+
+impl Write for Counting<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> { self.inner.flush() }
+}
+
+/// A scratch file named for its artifact (`<artifact>.spill-N`, in the same
+/// directory): written once, read back once, and removed when dropped,
+/// whichever way the build ends.
+pub struct Spill {
+    path: std::path::PathBuf,
+    file: Option<io::BufWriter<File>>,
+    written: u64,
+}
+
+impl Spill {
+    fn create(path: std::path::PathBuf) -> io::Result<Self> {
+        let file = io::BufWriter::with_capacity(WRITE_BUFFER, File::create_new(&path)?);
+        Ok(Self { path, file: Some(file), written: 0 })
+    }
+
+    /// How many bytes have been written so far.
+    #[must_use]
+    pub fn len(&self) -> u64 { self.written }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool { self.written == 0 }
+
+    /// Copy everything written to `out`, in order, and drop the file.
+    pub fn copy_to(mut self, out: &mut dyn Write) -> io::Result<()> {
+        let buffered = self.file.take().expect("a spill is read once");
+        let mut file = buffered.into_inner().map_err(io::IntoInnerError::into_error)?;
+        file.seek(SeekFrom::Start(0))?;
+        let mut buf = vec![0u8; WRITE_BUFFER];
+        let mut remaining = self.written;
+        while remaining > 0 {
+            let want = buf.len().min(remaining as usize);
+            file.read_exact(&mut buf[..want])?;
+            out.write_all(&buf[..want])?;
+            remaining -= want as u64;
+        }
+        Ok(())
+    }
+}
+
+impl Write for Spill {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.file.as_mut().expect("a spill is written before it is read").write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.as_mut().expect("a spill is written before it is read").flush()
+    }
+}
+
+impl Drop for Spill {
+    fn drop(&mut self) {
+        // Close before removing: an open file cannot be removed everywhere.
+        self.file = None;
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -354,6 +527,12 @@ impl ArtifactReader {
         self.file.read_exact(&mut bytes)?;
         Ok(bytes)
     }
+}
+
+fn name_field(name: &SectionName) -> [u8; NAME_FIELD_LEN] {
+    let mut field = [0u8; NAME_FIELD_LEN];
+    field[..name.as_str().len()].copy_from_slice(name.as_str().as_bytes());
+    field
 }
 
 fn parse_name_field(field: &[u8]) -> Result<SectionName, Miss> {
