@@ -56,8 +56,9 @@ catalog can color a function with:
 eval   exit   ffi
 io   io.db   io.files   io.files.read   io.files.write   io.input
      io.network   io.network.http   io.process   io.process.ipc
-     io.process.signal   io.output   io.output.buffer   io.output.header
+     io.process.signal   io.output   io.output.buffer
      io.output.stderr   io.output.stdout
+sleep
 mutate   mutate.local
 nondeterministic   nondeterministic.random   nondeterministic.time
 reads-global   reads-global.locale   reads-global.precision
@@ -65,7 +66,7 @@ reads-global   reads-global.locale   reads-global.precision
      reads-global.ini
 writes-global   writes-global.locale   writes-global.precision
      writes-global.timezone   writes-global.encoding   writes-global.env
-     writes-global.ini
+     writes-global.headers   writes-global.ini
 failure   failure.environment   failure.input   failure.resource
 ```
 
@@ -350,7 +351,7 @@ fetch.php:4:10: error[effect.interop-unknown-label]: unknown effect label 'io.ne
 It reports only where the token *shows* it was meant as a label:
 near a real one, beside a real one in the same list, shaped like
 a dot-path, or a spelling Steins retired (`output`, which the
-message walks you to `io.output.buffer` / `io.output.header` /
+message walks you to `io.output.buffer` / `writes-global.headers` /
 `io.output`, since that rename is too far for a "did you mean").
 `@phpstan-impure database`, alone and far from everything, stays
 silent on every profile — permanently. That is the deal the
