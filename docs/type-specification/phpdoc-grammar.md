@@ -401,7 +401,7 @@ a long time: they were refused as the metadata lie upstream rejected twice,
 and Steins spells unconditional purity `#[\Steins\Pure]`, where inference can
 check it. ADR-0082 supersedes that refusal with a design that keeps its
 spirit rather than repealing it — the parameterized forms (`@phpstan-impure
-<labels>`, and bare `@phpstan-pure` as the `{mutate.local}` envelope) are
+<labels>`, and bare `@phpstan-pure` as the empty envelope) are
 read as *checkable* unchecked bounds, the **interop envelope** row above.
 A bare `@phpstan-impure` is the one spelling still unread, and by the same
 logic as before: it is ⊤ (every effect possible), which is exactly what the

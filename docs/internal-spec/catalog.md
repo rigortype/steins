@@ -613,7 +613,7 @@ pair collapses to `io.files.write`.
 | `php://output` | `io.output.buffer` |
 | `php://stdout`, `php://stderr` | `io.output.stdout`, `io.output.stderr` |
 | `php://input`, `php://stdin` | `io.input` |
-| `php://memory`, `data://` | `mutate.local` |
+| `php://memory`, `data://` | the empty row: the process's own memory (ADR-0107 S3) |
 | `php://filter/…/resource=<target>` | the trailing target, resolved **one** step (a filter naming a filter stops) |
 | `STDIN`, `STDOUT`, `STDERR` on a resource row | `io.input`, `io.output.stdout`, `io.output.stderr` |
 | anything else — `php://fd/3`, an unknown or userland scheme | `None`: the `io` default stands |
@@ -662,7 +662,7 @@ emit it. `prepare` takes the same coarse colour as the rest: whether it is a
 round trip to the server depends on PDO's emulated-prepares setting, which is
 runtime configuration the catalog cannot read, so the row takes the upper bound.
 
-`PDO::setAttribute` (`io.db`) and `PDOStatement::setFetchMode` (`mutate`: it
+`PDO::setAttribute` (`io.db`) and `PDOStatement::setFetchMode` (`writes-this`: it
 stores on the statement what the next fetch observes) are rowed
 for what they **register** (issue #870). A class or object named by an earlier
 call is constructed or written through by a later fetch, and an argument-reach

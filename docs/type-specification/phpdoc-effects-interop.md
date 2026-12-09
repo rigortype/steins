@@ -93,7 +93,7 @@ io   io.db   io.files   io.files.read   io.files.write   io.input   io.process.i
      io.network  io.network.http   io.process   io.process.signal
      io.output   io.output.buffer   io.output.stderr   io.output.stdout
 sleep
-mutate   mutate.local
+writes-this   writes-args
 nondeterministic   nondeterministic.random   nondeterministic.time
 ```
 
@@ -114,18 +114,18 @@ relation, not the whole implementation.)
   no existing docblock changes meaning. (What adoption itself changes is a
   separate, honest claim — see [Backward
   compatibility](#backward-compatibility).)
-- `@phpstan-pure` is the empty envelope — with one deliberate, precisely
-  bounded exception, spelled `mutate.local`: mutation of a local binding that
-  the enclosing function **owns**, that is **not aliased**, and that does
-  **not escape** the frame — `preg_match($p, $s, $matches)` into a local,
-  `sort($rows)` on a local copy. Writes reaching by-ref formal parameters,
-  properties, statics, superglobals, `global` aliases, reference aliases, or
-  escaping captures are *not* `mutate.local` and stay outside the pure bound.
-  Note the call boundary: `sort()` itself is not pure — it is the *enclosing
-  function*, having confined the mutation, whose envelope discharges it, and
-  only that enclosing function is a candidate for the pure-call optimizations
-  below. This is the answer to the long-standing by-ref question that
-  `hasSideEffects` flags could not express.
+- `@phpstan-pure` is the empty envelope. Mutation of a local binding that the
+  enclosing function **owns**, that is **not aliased**, and that does **not
+  escape** the frame — `preg_match($p, $s, $matches)` into a local, `sort($rows)`
+  on a local copy — is no effect at all and carries no label, since no caller can
+  observe it. A by-reference write elsewhere is named by its target, as upstream
+  names it: `writes-this` for a property of `$this`, `writes-args` for a by-ref
+  formal parameter, `writes-global` for a static property, a superglobal or a
+  `global` import, and outside the pure bound in each case. Note the call
+  boundary: `sort()` itself is not pure — it is the *enclosing function*, having
+  confined the mutation, whose envelope holds, and only that enclosing function is
+  a candidate for the pure-call optimizations below. This is the answer to the
+  long-standing by-ref question that `hasSideEffects` flags could not express.
 - `@phpstan-pure` takes no labels: "pure, except it performs effects" is a
   contradiction. A partially-effectful function is spelled as an impure bound.
 - `@phpstan-pure` does **not** claim termination. The vocabulary has no
@@ -294,10 +294,10 @@ by default — it was called *for* the effect — and a must-use declaration
 (PHP 8.5's `#[\NoDiscard]`) is then the opt-in for the one quadrant that
 genuinely needs declaring: effectful calls whose result is still the point
 (`fopen()`). Two boundary choices matter: `io.input` is not discardable (the
-stream position advances, observably), and `mutate.local` is not discardable
-*at the call site* (`sort($rows);` is called precisely for the caller-visible
-mutation) even though a callee's own pure envelope tolerates it — two
-predicates a single boolean is forced to conflate. A boolean also cannot say
+stream position advances, observably), and a by-reference write is not
+discardable *at the call site* (`sort($rows);` is called precisely for the write)
+even though a callee's own pure envelope holds over it — two predicates a single
+boolean is forced to conflate. A boolean also cannot say
 "`time()` may not be collapsed into one call, yet a bare `time();` statement
 is dead" — the label vocabulary says both at once. `nondeterministic.random` is not in
 the discardable set: a discarded draw advances the seedable generator state a
@@ -429,8 +429,8 @@ drops any of them has built the metadata lie instead:
 
 Most purity checkers already ship one hard-coded instance of this operation:
 the local-mutation carve-out that lets a pure function assign to its own
-variables (`mutate.local` in this vocabulary). That one is justified by
-caller-unobservability and needs no configuration, which is exactly what
+variables (in this vocabulary, such a write carries no label at all). That one is
+justified by caller-unobservability and needs no configuration, which is exactly what
 telemetry cannot claim — fire-and-forget logging is unobservable *to the
 program* but observable to the world, and "unobservable to whom" is the
 project's call, not the analyzer's. So the mechanism generalizes and the
@@ -500,7 +500,7 @@ of the same envelope concept, one trust stratum below the attribute.
   any other label, and a project that wants the old silence tolerates
   `reads-global` (ADR-0084).
 - A bare `@phpstan-impure` stays a non-tag in Steins (⊤ adds no information);
-  a bare `@phpstan-pure` is read as the `{mutate.local}` envelope.
+  a bare `@phpstan-pure` is read as the empty envelope.
 - Within the interop stratum the class/method precedence is upstream's
   nearest-wins rule above; checked (attribute) envelopes continue to conjoin.
 - **Unknown labels never reach `effect.unknown-label`** (owner ruling,
@@ -525,10 +525,10 @@ of the same envelope concept, one trust stratum below the attribute.
   is its first entry. The same table now also supplies the attribute-side
   `effect.unknown-label` message with its replacement text, which nothing else
   changed about that id.
-- Until `mutate.self` narrows Steins' conservative `mutate` coloring of
-  property writes (ADR-0055 E2), a pure-declared constructor's own-property
-  initialization is admissible rather than a finding — matching the upstream
-  fixtures that bless it.
+- Until a property write is coloured `writes-this` (ADR-0055 E2; today only a
+  by-reference write into `$this->p` is), a pure-declared constructor's
+  own-property initialization is admissible rather than a finding — matching the
+  upstream fixtures that bless it.
 - `steins transform effects-envelope` emits these tags conservatively:
   class-level pure only when every declared method is provenly, exhaustively
   pure; per-method impure bounds only from exhaustive inference;

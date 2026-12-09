@@ -1,7 +1,8 @@
 # Pure-function typing: semantic effect propagation first, conditional-purity contracts second
 
-> Amended 2026-12-10 by ADR-0107: from slice S3 (#1259), §2.3's tolerated label is replaced by "a
-> frame-local by-ref write is no effect".
+> Amended 2026-12-10 by ADR-0107: since slice S3 (#1259), §2.3's tolerated label is replaced by "a
+> frame-local by-ref write is no effect", and the target leg names the rest (`writes-this`,
+> `writes-args`, `writes-global`, or the gap `unplaced-write`).
 
 Owner directive (2026-07-29): organize and advance pure-function typing.
 Status: PENDING ratification (autonomous design under the owner's

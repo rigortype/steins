@@ -397,7 +397,7 @@ _Avoid_: destructor site, release site
 
 **Interop envelope**:
 The unchecked docblock spelling of an effect envelope — `@phpstan-impure
-<label-list>` (and `@phpstan-pure` as the `{mutate.local}` envelope), sharing
+<label-list>` (and `@phpstan-pure` as the empty envelope), sharing
 `@phpstan-ignore`'s list-and-comment grammar; at class level, PHPStan's own
 `@phpstan-all-methods-pure` / `@phpstan-all-methods-impure`. It is an interop
 surface, not a second canonical spelling: `#[\Steins\Effect]` stays the

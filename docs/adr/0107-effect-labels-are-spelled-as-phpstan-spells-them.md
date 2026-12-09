@@ -3,8 +3,8 @@
 **Status: the core (§1) is accepted, owner-ratified 2026-12-10; the decisions of §4 are
 PENDING ratification.** Run #1254 (v0.2.0). Slice S1a (#1256) lands the respelling, the
 retired-spelling table, the configuration error and this ADR; slice S2 (#1258) lands the header
-family and `sleep`; the other slices are named where §4 and §5 mention them (S3 #1259, S4
-#1260). Amends ADR-0006, ADR-0082,
+family and `sleep`; slice S3 (#1259) places a by-reference write by its target; the other slice
+is named where §4 mentions it (S4 #1260). Amends ADR-0006, ADR-0082,
 ADR-0083 and ADR-0101, and points at the ADRs listed in §8 (their bodies stay as history).
 
 ## 1. The ratified core
@@ -65,15 +65,15 @@ A Steins label is upstream's name, a child of one, or a documented extension roo
 | `nondet`, `nondet.random`, `nondet.time` | `nondeterministic`, `.random`, `.time` | rename | S1a | the new spelling |
 | `io.output.header` | `writes-global.headers` | crosses roots | S2 (in force) | `writes-global.headers` |
 | `sleep`, `usleep` (rows under `io`) | the root `sleep` | new root | S2 (in force) | - |
-| `mutate` | by target: `writes-this`, `writes-args`, `writes-global`, or no label and a gap | semantic | S3 | `writes-this for the object's own state, writes-args for a by-reference argument, writes-global for static or global state` |
-| `mutate.local` | no label | semantic | S3 | `nothing: a write into the function's own local is no longer an effect` |
+| `mutate` | by target: `writes-this`, `writes-args`, `writes-global`, or no label and a gap | semantic | S3 (in force) | `writes-this for the object's own state, writes-args for a by-reference argument, writes-global for static or global state` |
+| `mutate.local` | no label | semantic | S3 (in force) | `nothing: a write into the function's own local is no longer an effect` |
 | encoding cell | `reads-global.mbstring` for `mb_*` readers; `.encoding` stays for `iconv_*` and the HTML functions | split | S4 | - |
 | `output`, `output.header` (retired by ADR-0083) | guidance re-pointed | - | S1a, S2 | `output.header` and `io.output.header` point at `writes-global.headers`; `output` names it for `header()`/`setcookie()` |
 
 The core roots after the run are `eval`, `exit`, `failure`, `ffi`, `io`, `nondeterministic`,
-`reads-global`, `sleep`, `writes-args`, `writes-global` and `writes-this` (S1a and S2: `sleep`
-joined in S2, `writes-args` and `writes-this` join with S3, and `mutate` stays a root until S3).
-The retired roots `global`, `mutate` (from S3), `nondet` and `output` stay reserved: a plugin may
+`reads-global`, `sleep`, `writes-args`, `writes-global` and `writes-this` (`sleep` joined in
+S2, `writes-args` and `writes-this` in S3, which retired the root `mutate`).
+The retired roots `global`, `mutate`, `nondet` and `output` stay reserved: a plugin may
 neither refine one nor claim one as a vendor root (ADR-0068 §2). A label or colour a plugin
 manifest names under a retired node (`io.fs.s3`) is refused with the retirement sentence.
 
@@ -105,12 +105,20 @@ now follow `nondeterministic.*`. `{global.read.setting.timezone, nondet.time}` i
   (PHP 8.6: no output byte, no header); a declared or tolerated `io` or `io.db` no longer admits
   them (findings can appear). `time_nanosleep()` and `time_sleep_until()` have no catalog row
   yet (F2, #1262).
-- **A by-reference write names its target** (S3): this, an argument, global state, or nothing
-  (a frame-private local), and the residue is a coverage gap. ADR-0055's `mutate.self` is
-  `writes-this`, `mutate.arg` is `writes-args`, `mutate.instance` dissolves into the call-site
-  judgement of a later slice, and `mutate.static` is `writes-global` (a `.static` child when
-  ADR-0055's E2 lands), which the ADR-0055 pointer asks the owner to confirm against that ADR's
-  refusal of `global.*` for it.
+- **A by-reference write names its target** (S3, in force): the written argument's lvalue
+  root, offsets and appends peeled, is `$this->p` (`writes-this`), a by-ref parameter of the
+  enclosing function (`writes-args`), a superglobal, a static property or a name the frame
+  imports with `global` when such imports are its only aliasing construct (`writes-global`), or
+  a frame-private local or a temporary no binding holds (no label). The residue — a variable of
+  a frame with another aliasing construct, a property of another object, `$$v`, a call result —
+  is the coverage gap `unplaced-write`: no label, `…?`, and `effect.maybe-envelope-exceeded` at
+  `strict`. `PDOStatement::setFetchMode` is `writes-this`; `data://` and `php://memory` narrow to
+  the empty row. No label is tolerated by every envelope any more, so a bare `@phpstan-pure` and
+  `#[\Steins\Pure]` are the empty envelope. ADR-0055's `mutate.self` is `writes-this`,
+  `mutate.arg` is `writes-args`, `mutate.instance` dissolves into the call-site judgement of
+  #1261, and `mutate.static` is `writes-global` (a `.static` child when ADR-0055's E2 lands),
+  which the ADR-0055 pointer asks the owner to confirm against that ADR's refusal of `global.*`
+  for it.
 - **The interop grammar admits a hyphen inside a segment** and reserves a parameter list (S0,
   #1255), so the transform's tags can spell `writes-global`.
 - **A retired spelling in `steins.toml` is a configuration error, exit 2.** `[effects] tolerated`
@@ -166,6 +174,16 @@ The three upgrade behaviours, which the changelog states:
    nothing after the upgrade, says so only from `contracts` up
    (`effect.interop-unknown-label`), and `steins transform effects-envelope` refuses to touch it
    (`existing-tag-unreadable`).
+
+S3 moves verdicts on code that never spelled `mutate`, in four classes the changelog states:
+`mutate.local` leaves every summary, baseline and written tag without moving a verdict (every
+envelope tolerated it); `mutate` is a placed name, so a declared `writes-this` admits
+`sort($this->items)`; an unplaced write loses its definite `effect.envelope-exceeded` and
+gains the gap; and `data://` / `php://memory` rows are empty. One true positive moves to the
+possibly-grade id until #1261 judges a project callee's by-reference writes at the call edge: a
+property of an object parameter (`sort($o->items)`), which PHP 8.6 shows the caller sees. A
+false positive stays definite under a truer name until then: an own local passed to a project
+function's by-ref parameter is `writes-args` via that function.
 
 Two changes reach code that never used a retired spelling, and the changelog says so:
 `io.process` now admits `io.process.signal` and `io.process.ipc` (an

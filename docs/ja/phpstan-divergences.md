@@ -138,10 +138,11 @@ ImpurePoint が「不純である点の証拠集め」であるのに対し、Ef
 **宣言**である — modular 解析はコールバックの本体を見られないからだ。
 Steins は**意味論を先に**答える: 即時起動コールバック位置のカタログを引き、
 可視のコールバックの envelope を既存の不動点で join する。宣言形を参照する
-のは本体の見えない不透明 `callable` 引数だけである。by-ref out 引数
-(`preg_match` の `$matches`)には Pure envelope が許容する `mutate.local`
-色を与える — PHPStan 側で「嘘のフラグ」として二度却下された関数単位の
-`hasSideEffects=false` は採らない。
+のは本体の見えない不透明 `callable` 引数だけである。by-ref out 引数への
+書き込みは呼び出しごとに書き込み先で名付ける(`writes-this`、`writes-args`、
+`writes-global`。呼び出し側自身のローカル、たとえば `preg_match` の `$matches`
+への書き込みは効果ではなく、Pure envelope はそれを許す)— PHPStan 側で
+「嘘のフラグ」として二度却下された関数単位の `hasSideEffects=false` は採らない。
 
 ただし純粋性の docblock 表記は、分岐一辺倒ではない。ADR-0082 は
 `@phpstan-impure <labels>` と `@phpstan-pure` を**相互運用エンベロープ**

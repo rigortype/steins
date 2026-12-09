@@ -52,10 +52,10 @@ reads-global   writes-global
                            writes-global.timezone  writes-global.encoding
                            writes-global.env writes-global.headers writes-global.ini
 sleep
+writes-this   writes-args
 io   io.db   io.files   io.files.read   io.files.write   io.input
      io.network  io.network.http   io.process   io.process.ipc   io.process.signal
      io.output   io.output.buffer   io.output.stderr   io.output.stdout
-mutate   mutate.local
 nondeterministic   nondeterministic.random   nondeterministic.time
 failure   failure.environment   failure.input   failure.resource
 ```
@@ -200,22 +200,28 @@ model, so this is a finding Steins can make and PHPStan cannot. A project that w
 old silence has the project's `tolerated = ["reads-global"]` (ADR-0084), which
 discharges the read at judgment, and `--no-tolerated-effects` shows it again.
 
-`mutate.local` is the degenerate member of the `mutate` family and the one label
-**every** envelope tolerates, `#[\Steins\Pure]` included (ADR-0063 §2.3). It
-names a by-ref out-parameter write whose target is a binding of the *calling*
-frame — `preg_match($p, $s, $matches)`, `sort($localRows)`. Nothing escapes the
-frame, so no caller can observe it, and an envelope constrains only what a caller
-can observe. The tolerance is implemented for every envelope rather than for
-`Pure` alone because `Pure` is the tightest one: tolerating a label there and
-rejecting it under a wider declaration would make the check non-monotone.
+A by-reference out-parameter write is named by its **target**, decided per call
+site from the argument's lvalue root with offsets and appends peeled (ADR-0063 §2.3,
+ADR-0107 S3):
 
-The same builtin call *does* exceed `Pure` when its by-ref argument points
-somewhere else. The color is decided per call site by the argument's lvalue root:
-a frame-private binding earns `mutate.local`, a superglobal earns `writes-global`,
-and a property, static property, by-ref parameter, or unclassifiable target earns
-the conservative parent `mutate`. Refining that parent into ADR-0055's
-`mutate.self` / `mutate.instance` / `mutate.static` is that ADR's slice E2; until
-it exists, the coarse-but-true label is preferred to a precise guess.
+| Root of the written argument | Label |
+| --- | --- |
+| a binding of the calling frame: not a by-ref parameter, not a superglobal, in a frame with no aliasing construct (`preg_match($p, $s, $matches)`, `sort($localRows)`), or a temporary no binding holds (`sort([3, 1])`) | none |
+| `$this->p` | `writes-this` |
+| a by-ref parameter of the enclosing function | `writes-args` |
+| a superglobal, a static property (`self::$p`, `static::$p`, `Foo::$p`), or a name the frame imports with `global $v;` when such imports are its only aliasing construct | `writes-global` |
+| anything else: a variable of a frame with another aliasing construct, a property of another object, `$$v`, a call result | none, and the gap `unplaced-write` |
+
+A write into the calling frame's own binding carries no label at all: nothing escapes
+the frame, so no caller can observe it, and an envelope constrains only what a caller
+can observe. `#[\Steins\Pure]` and a bare `@phpstan-pure` are therefore simply the
+empty envelope. A root the scan cannot place may land in the frame or in state a
+caller sees, so it is a coverage gap rather than a guess: the summary reads `…?`, and
+`effect.maybe-envelope-exceeded` names it at the `strict` floor. Two targets are left
+to that gap until a project callee's by-reference writes are judged at the call edge
+(#1261): a property of an object parameter, and a variable of an aliased frame. The
+retired `mutate` and `mutate.local` are `effect.unknown-label` with the three-way
+guidance and "nothing: a write into the function's own local is no longer an effect".
 
 `ffi` is a deliberate top-level escape hatch beside `exit`: FFI runs arbitrary C,
 so the catalog can prove nothing about it. No plain builtin is colored `ffi`

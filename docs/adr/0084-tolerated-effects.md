@@ -2,7 +2,8 @@
 
 > Amended 2026-12-10 by ADR-0107: §5: a retired spelling in `steins.toml` is a configuration error
 > (exit 2), not a notice, and the examples are respelled by ADR-0107; the `mutate.local` precedent
-> is historical once ADR-0107's slice S3 lands.
+> is historical since ADR-0107's slice S3 (#1259): a frame-local by-ref write carries no label, so
+> the policy is leg 1's only source of tolerance.
 
 Issue #323. Status: **proposed 2026-08-13; pending ratification.** The
 load-bearing choices are owner-decided (2026-08-13): config lives at the
