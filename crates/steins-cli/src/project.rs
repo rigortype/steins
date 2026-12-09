@@ -268,7 +268,6 @@ fn attribution_notices(db: &SteinsDatabase, project: Project) -> Vec<String> {
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
