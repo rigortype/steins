@@ -452,6 +452,17 @@ the mb-regex encoding and options), with no gate; `mb_ereg` and `mb_eregi` also 
 `mb_encode_mimeheader`, `mb_ereg_search*` (which keep a search state outside the cell) and `mb_ereg_replace_callback`
 (which runs user code) are not coloured.
 
+**The mbstring split** (ADR-0107 S4). `SettingCell::Mbstring` (`reads-global.mbstring`, `writes-global.mbstring`) is
+the 7th cell. Everything above that says "the cell" for an `mb_*` function means it: the 32 `mb_*` readers, the
+accessors, `mb_convert_encoding`, `mb_scrub`, `mb_regex_set_options` and the mb-regex functions read (and where
+described, write) `mbstring`, and `mbstring.*` ini names map to it. The HTML functions, the six `iconv_*` readers,
+`iconv_get_encoding`, `iconv_set_encoding` and the `iconv.*` names stay on `encoding`. `default_charset`,
+`internal_encoding`, `input_encoding` and `output_encoding` are the root: `ini_get` reads `encoding`, and `ini_set`,
+`ini_alter` and `ini_restore` also write `mbstring` (`IniCall::charset_root`), because `default_charset` feeds the
+mbstring internal encoding (`ini_set('default_charset', 'ISO-8859-1')` makes `mb_strlen("\xC3\xA9")` 2). An
+mbstring-only write leaves `default_charset` and the iconv entries alone (witnessed, #1260 A1-A7). No `mb_*` result is
+foldable, so nothing remembers an `mb_*` read across a `default_charset` write.
+
 **The residue cell** (S6e, `setting_reads/ini.rs` in `steins-catalog`; ADR-0101 §3.16). The cell is the ini entries no
 other cell owns: `bcmath.scale`, `include_path`, `error_reporting` and `max_execution_time`. The ten bcmath functions
 with a `$scale` carry `reads-global.ini` as an upper bound, and the gate reads the scale at the position the

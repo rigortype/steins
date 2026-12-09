@@ -3,8 +3,8 @@
 **Status: the core (§1) is accepted, owner-ratified 2026-12-10; the decisions of §4 are
 PENDING ratification.** Run #1254 (v0.2.0). Slice S1a (#1256) lands the respelling, the
 retired-spelling table, the configuration error and this ADR; slice S2 (#1258) lands the header
-family and `sleep`; slice S3 (#1259) places a by-reference write by its target; the other slice
-is named where §4 mentions it (S4 #1260). Amends ADR-0006, ADR-0082,
+family and `sleep`; slice S3 (#1259) places a by-reference write by its target; slice S4 (#1260)
+splits the encoding cell so `mb_*` readers carry upstream's `reads-global.mbstring`. Amends ADR-0006, ADR-0082,
 ADR-0083 and ADR-0101, and points at the ADRs listed in §8 (their bodies stay as history).
 
 ## 1. The ratified core
@@ -67,7 +67,7 @@ A Steins label is upstream's name, a child of one, or a documented extension roo
 | `sleep`, `usleep` (rows under `io`) | the root `sleep` | new root | S2 (in force) | - |
 | `mutate` | by target: `writes-this`, `writes-args`, `writes-global`, or no label and a gap | semantic | S3 (in force) | `writes-this for the object's own state, writes-args for a by-reference argument, writes-global for static or global state` |
 | `mutate.local` | no label | semantic | S3 (in force) | `nothing: a write into the function's own local is no longer an effect` |
-| encoding cell | `reads-global.mbstring` for `mb_*` readers; `.encoding` stays for `iconv_*` and the HTML functions | split | S4 | - |
+| encoding cell | `reads-global.mbstring` for `mb_*` readers; `.encoding` stays for `iconv_*` and the HTML functions | split | S4 (in force) | `reads-global.encoding` over `mb_strlen($s)` is exceeded by `reads-global.mbstring` |
 | `output`, `output.header` (retired by ADR-0083) | guidance re-pointed | - | S1a, S2 | `output.header` and `io.output.header` point at `writes-global.headers`; `output` names it for `header()`/`setcookie()` |
 
 The core roots after the run are `eval`, `exit`, `failure`, `ffi`, `io`, `nondeterministic`,
@@ -133,9 +133,14 @@ now follow `nondeterministic.*`. `{global.read.setting.timezone, nondet.time}` i
   attribute stratum is the "declaration". A retired spelling in a tag reads as unspecified
   (ADR-0082's 2026-08-12 reading) and `effect.interop-unknown-label` carries the retirement
   sentence.
-- **The encoding cell splits** (S4): `mb_*` readers carry `reads-global.mbstring`, `iconv_*` and
-  the HTML functions keep `reads-global.encoding`, an mbstring-only writer carries
-  `writes-global.mbstring`, and a write of `default_charset` carries both writes.
+- **The encoding cell splits** (S4, in force): `mb_*` readers and the mb-regex functions carry
+  `reads-global.mbstring`, `iconv_*` and the HTML functions keep `reads-global.encoding`, the
+  mbstring accessors, `mb_convert_encoding` and `mb_scrub` read and write `mbstring`,
+  `iconv_set_encoding` writes `encoding`, and a write of `default_charset`, `internal_encoding`,
+  `input_encoding` or `output_encoding` (`ini_set`, `ini_alter`, `ini_restore`) carries both
+  writes. An `mbstring.*` name writes `writes-global.mbstring` alone and an `iconv.*` name
+  `writes-global.encoding` alone; `ini_get` follows the name, `default_charset` reading
+  `encoding`. The call-decided reading of ADR-0101 §3.13 is unchanged, per function family.
 - **Discardable** is `reads-global`, `nondeterministic.time`, `io.files.read` (ADR-0096's set,
   respelled; `nondeterministic.random` stays out).
 - **The effect baseline file is version 3.** The entry shape did not move, but a version-2 file
@@ -150,11 +155,13 @@ now follow `nondeterministic.*`. `{global.read.setting.timezone, nondet.time}` i
   unnamed impure point there; `failure.*` is value provenance, outside the interop vocabulary).
 - `io.input` and the `io.output.{buffer,stdout,stderr}` children; `io.files.read`/`.write`,
   `io.network.http`: finer than upstream, children of its names.
-- The six cells (`locale`, `precision`, `timezone`, `env`, `encoding`, `ini`): upstream has
-  `mbstring`, `stat-cache` and `session` only.
-- `encoding` is wider than `mbstring`: PHP 8.6 shows `ini_set('default_charset', ...)` changes
-  what `mb_internal_encoding()`, `mb_strlen`, `iconv_strlen` and `htmlspecialchars` answer, and
-  `mb_internal_encoding('SJIS')` changes none of `default_charset` or iconv.
+- The cells `locale`, `precision`, `timezone`, `env`, `encoding` and `ini`: upstream has
+  `mbstring`, `stat-cache` and `session` only. `mbstring` is registered (S4) and is upstream's.
+- `encoding` is wider than `mbstring` and stays a Steins child: PHP 8.6 shows
+  `ini_set('default_charset', ...)` changes what `mb_internal_encoding()`, `mb_strlen`,
+  `iconv_strlen` and `htmlspecialchars` answer, and `mb_internal_encoding('SJIS')` changes none of
+  `default_charset` or iconv. So `default_charset` is the root: its write is both writes, and an
+  mbstring-only write (`mb_internal_encoding('SJIS')`) is `writes-global.mbstring` alone.
 - `nondeterministic.random` is not discardable while a seedable draw carries no write label
   (ADR-0096's amendment of 2026-12-09); `writes-global.random` is not adopted here.
 - `io` rows carry no `nondeterministic`: Steins treats every `io.*` row as world-dependent for

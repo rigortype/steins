@@ -2,7 +2,10 @@
 
 > Amended 2026-12-10 by ADR-0107: the labels are `reads-global.<cell>` and `writes-global.<cell>`,
 > the `setting` parent is retired, `ini_get_all` is `reads-global`, and §5.4 is respelled
-> (ADR-0107); from slice S4, the encoding cell splits.
+> (ADR-0107). Slice S4 (#1260) split the encoding cell: the `mb_*` readers and the mb-regex
+> functions read `reads-global.mbstring`, `iconv_*` and the HTML functions keep
+> `reads-global.encoding`, and a write of `default_charset` or its three aliases writes both (§3.13
+> below names the cell as it was before the split; ADR-0107 §4 has the table).
 
 **Status: proposed (2026-10-03), PENDING ratification.** Designed by the
 architect under the owner's standing delegation. Three owner rulings of
