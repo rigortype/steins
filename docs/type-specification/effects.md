@@ -50,11 +50,11 @@ reads-global   writes-global
                            reads-global.env reads-global.ini
      writes-global  writes-global.locale  writes-global.precision
                            writes-global.timezone  writes-global.encoding
-                           writes-global.env writes-global.ini
+                           writes-global.env writes-global.headers writes-global.ini
+sleep
 io   io.db   io.files   io.files.read   io.files.write   io.input
      io.network  io.network.http   io.process   io.process.ipc   io.process.signal
-     io.output   io.output.buffer   io.output.header
-                 io.output.stderr   io.output.stdout
+     io.output   io.output.buffer   io.output.stderr   io.output.stdout
 mutate   mutate.local
 nondeterministic   nondeterministic.random   nondeterministic.time
 failure   failure.environment   failure.input   failure.resource
@@ -63,7 +63,7 @@ failure   failure.environment   failure.input   failure.resource
 A declared label outside this set — and not an ancestor of an entry — earns
 `effect.unknown-label`, with a Levenshtein-based suggestion (`io.netwrok` → did you
 mean `io.network`) or, where the spelling is one Steins **retired**, the replacement
-to write instead (`output` → `io.output.buffer` / `io.output.header` /
+to write instead (`output` → `io.output.buffer` / `writes-global.headers` /
 `io.output`, ADR-0083; `nondet.time` → `nondeterministic.time`, `io.fs.read` →
 `io.files.read`, ADR-0107 — renames no edit-distance metric can reach). Typo safety
 is Steins' own job, not the user's. This is the **checked** stratum's rule
@@ -89,7 +89,6 @@ the one a future effect masking has to answer: can `ob_start()` capture this?
 | `io.output.buffer` | OB-layer output, **capturable by `ob_start()`** | `echo`, `print`, `<?=`, inline HTML, `printf`, `print_r`, `var_dump`, `php://output`, `flush`, `ob_flush`, `readfile`, `fpassthru` |
 | `io.output.stdout` | a process-fd write, outside OB's reach | `php://stdout`, `fwrite(STDOUT, …)` — no builtin row narrows to it yet |
 | `io.output.stderr` | the same | `php://stderr`, `STDERR` — likewise no row yet |
-| `io.output.header` | response metadata, not OB-subject | `header()`, `header_remove()`, `setcookie()`, `setrawcookie()`, `http_response_code()`, `session_start()` |
 
 The `.buffer` leaf earns its existence from that split: once masking exists
 (an `ob_start()` region analysis, or a masking annotation on a higher-order
@@ -97,6 +96,19 @@ call), the rule for what may be deducted from a callee's effect set is one
 prefix test — **only labels subsumed by `io.output.buffer`**. Where the
 evidence for capturability is divided, a row takes the parent `io.output`, so
 over-approximation lands on the side masking cannot deduct.
+
+Response headers are **not** in this family. `header()`, `header_remove()`, `setcookie()`,
+`setrawcookie()` and `http_response_code()` write the response-header list and the response
+code, which `headers_list()` and `http_response_code()` read back, and no byte reaches the
+output channel at the call (`ob_start()` captures none of it; PHP 8.6, cli and cgi). They are
+`writes-global.headers`, as PHPStan 2.4 spells it (ADR-0107; they were `io.output.header` in
+ADR-0083). So a declared or tolerated `io` or `io.output` does **not** admit them, and
+`writes-global` does. `session_start()` is `io.files.write` and `writes-global`; the bare
+parent subsumes its `Set-Cookie` header.
+
+`sleep` is a root of its own (ADR-0107): `sleep()` and `usleep()` pass time and write nothing
+(PHP 8.6: no output byte, no header, no shared state), so no `io` envelope admits them and a
+declared `sleep` admits exactly them. They were `io` before v0.2.0.
 
 Because output is under `io`, a bare `io` envelope **admits** output. That is
 the deliberate consequence of the move (ADR-0083), not an oversight: bare `io`
@@ -117,7 +129,7 @@ v0.2.0, with no aliases: `global.read` and `global.write` are `reads-global` and
 `reads-global.<cell>` and `writes-global.<cell>`, the `setting` parent gone (so
 `ini_get_all` is `reads-global`); `io.fs*` is `io.files*`; `io.net*` is
 `io.network*`; `io.ipc` and `io.signal` are `io.process.ipc` and `io.process.signal`;
-`nondet*` is `nondeterministic*`. A declared `global` has no successor, because no
+`nondet*` is `nondeterministic*`; `io.output.header` is `writes-global.headers`. A declared `global` has no successor, because no
 string is a prefix of both verb roots: write `reads-global` and `writes-global`. The
 roots `global`, `nondet` and `output` stay reserved, so a plugin neither refines one nor
 claims it as a vendor root. A retired spelling in a `#[\Steins\Effect]` declaration is
