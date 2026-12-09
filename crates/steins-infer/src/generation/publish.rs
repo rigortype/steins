@@ -6,14 +6,17 @@
 //! table — published over `CURRENT`. A failure here is a note and never the
 //! run's verdict: the findings are computed, and persistence is a cache.
 
+use std::io;
 use std::sync::Arc;
 
 use steins_db::persist::{
-    build_sections, contract_payload, facts_section, payload_section_bytes, trace_payload,
+    PayloadSectionWriter, contract_payload, contracts_section, facts_section, symbols_bytes,
+    symbols_section, trace_payload, trace_section,
 };
 use steins_db::PackageShard;
 use steins_gen::{
-    ArtifactBuilder, Fingerprint, Generation, GenerationId, ShareKind, SourceInventory, Store,
+    ArtifactBuilder, ArtifactWriter, Fingerprint, Generation, GenerationId, SectionName,
+    ShareKind, SourceInventory, Store,
 };
 
 use super::identity::analyzer_version;
@@ -180,9 +183,10 @@ fn publish(
         match adopted {
             Some(kind) => shared.count(kind),
             None => {
-                let builder = build_artifact(plan, shard, package, &payloads);
                 candidate
-                    .write_artifact(&plan.name, &builder)
+                    .write_artifact_streaming(&plan.name, &artifact_sections(), |writer| {
+                        write_artifact(writer, plan, shard, package, &payloads)
+                    })
                     .map_err(|e| format!("write {}: {e}", plan.name))?;
             }
         }
@@ -284,6 +288,12 @@ struct Payloads<'a> {
     diag: &'a [String],
 }
 
+/// The sections of one package's artifact, in the order [`write_artifact`]
+/// writes them.
+fn artifact_sections() -> [SectionName; 5] {
+    [symbols_section(), contracts_section(), trace_section(), facts_section(), sources_section()]
+}
+
 /// One package's artifact: the #503 sections, the `facts` section of issue
 /// #516, and the provenance record the warm path's reuse decision reads.
 ///
@@ -293,53 +303,51 @@ struct Payloads<'a> {
 /// them would need their trees — the very decode this slice exists to avoid.
 /// So each of the three per-file sections takes the published payload verbatim
 /// for a file that did not move, and encodes only what did.
-fn build_artifact(
+///
+/// **Streamed, one payload at a time** (issue #1208). Each payload goes to its
+/// section's scratch file the moment it is produced and is dropped, so what
+/// this holds is the package's directory entries, its shard's bytes and one
+/// payload — not every payload of the package twice over, which on a big
+/// package was the persist phase's peak. The sections are then framed into the
+/// artifact in the order of [`artifact_sections`], byte for byte what the
+/// in-memory builder wrote.
+fn write_artifact(
+    writer: &mut ArtifactWriter,
     plan: &Plan,
     shard: &PackageShard,
     package: usize,
     p: &Payloads<'_>,
-) -> ArtifactBuilder {
+) -> io::Result<()> {
     let old = p.artifacts[package].as_ref();
-    let mut contracts = Vec::with_capacity(plan.slots.len());
-    let mut trace = Vec::with_capacity(plan.slots.len());
-    let mut facts = Vec::with_capacity(plan.slots.len());
+    let mut contracts = PayloadSectionWriter::new(writer.spill()?);
+    let mut trace = PayloadSectionWriter::new(writer.spill()?);
+    let mut facts = PayloadSectionWriter::new(writer.spill()?);
     for &slot in &plan.slots {
         let path = &p.diag[slot];
         let published = old.filter(|_| p.copyable[slot]);
-        contracts.push((
-            path.clone(),
-            slot,
-            published
-                .and_then(|open| open.copy(open.contracts.as_ref(), path))
-                .unwrap_or_else(|| contract_payload(&p.lazy[slot])),
-        ));
-        trace.push((
-            path.clone(),
-            slot,
-            published
-                .and_then(|open| {
-                    let mut reader =
-                        open.reader.lock().expect("the artifact lock is never poisoned");
-                    open.trace.payload(&mut reader, path).ok()
-                })
-                .unwrap_or_else(|| trace_payload(&p.lazy[slot])),
-        ));
-        facts.push((
-            path.clone(),
-            slot,
-            published
-                .and_then(|open| open.copy(open.facts.as_ref(), path))
-                .unwrap_or_else(|| facts_payload(&p.facts[slot])),
-        ));
+        let payload = published
+            .and_then(|open| open.copy(open.contracts.as_ref(), path))
+            .unwrap_or_else(|| contract_payload(&p.lazy[slot]));
+        contracts.push(path, slot, &payload)?;
+        drop(payload);
+        let payload = published
+            .and_then(|open| {
+                let mut reader = open.reader.lock().expect("the artifact lock is never poisoned");
+                open.trace.payload(&mut reader, path).ok()
+            })
+            .unwrap_or_else(|| trace_payload(&p.lazy[slot]));
+        trace.push(path, slot, &payload)?;
+        drop(payload);
+        let payload = published
+            .and_then(|open| open.copy(open.facts.as_ref(), path))
+            .unwrap_or_else(|| facts_payload(&p.facts[slot]));
+        facts.push(path, slot, &payload)?;
     }
-    let mut builder = build_sections(shard, &contracts, &trace);
-    builder
-        .section(facts_section(), payload_section_bytes(&facts))
-        .expect("distinct section names");
-    builder
-        .section(sources_section(), sources_payload(&plan.fingerprint))
-        .expect("distinct section names");
-    builder
+    writer.write_section(|out| out.write_all(&symbols_bytes(shard)))?;
+    writer.write_section(|out| contracts.write_to(out))?;
+    writer.write_section(|out| trace.write_to(out))?;
+    writer.write_section(|out| facts.write_to(out))?;
+    writer.write_section(|out| out.write_all(&sources_payload(&plan.fingerprint)))
 }
 
 /// This run's walk blocks on their way to disk: the two stamps that license
@@ -372,5 +380,169 @@ impl Summaries<'_> {
             })
             .collect();
         write_summaries(builder, &self.stamp, &self.universe, &rows);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use steins_db::persist::{build_sections, payload_section_bytes};
+    use steins_gen::{ArtifactReader, DecodeBudget, PackageKind, PackageName};
+    use steins_syntax::SourceTree;
+
+    use super::*;
+    use steins_db::{EffectsPolicy, PluginFacts};
+
+    use crate::facts::{FileFacts, fill_rows};
+    use crate::project::{FileUnit, Index};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "steins-publish-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The in-memory assembly the streamed one replaced, kept as the oracle:
+    /// every payload of the package held, then framed whole (issue #1208).
+    fn built_in_memory(
+        plan: &Plan,
+        shard: &PackageShard,
+        package: usize,
+        p: &Payloads<'_>,
+    ) -> ArtifactBuilder {
+        let old = p.artifacts[package].as_ref();
+        let (mut contracts, mut trace, mut facts) = (Vec::new(), Vec::new(), Vec::new());
+        for &slot in &plan.slots {
+            let path = &p.diag[slot];
+            let published = old.filter(|_| p.copyable[slot]);
+            contracts.push((
+                path.clone(),
+                slot,
+                published
+                    .and_then(|open| open.copy(open.contracts.as_ref(), path))
+                    .unwrap_or_else(|| contract_payload(&p.lazy[slot])),
+            ));
+            trace.push((
+                path.clone(),
+                slot,
+                published
+                    .and_then(|open| {
+                        let mut reader = open.reader.lock().unwrap();
+                        open.trace.payload(&mut reader, path).ok()
+                    })
+                    .unwrap_or_else(|| trace_payload(&p.lazy[slot])),
+            ));
+            facts.push((
+                path.clone(),
+                slot,
+                published
+                    .and_then(|open| open.copy(open.facts.as_ref(), path))
+                    .unwrap_or_else(|| facts_payload(&p.facts[slot])),
+            ));
+        }
+        let mut builder = build_sections(shard, &contracts, &trace);
+        builder.section(facts_section(), payload_section_bytes(&facts)).unwrap();
+        builder.section(sources_section(), sources_payload(&plan.fingerprint)).unwrap();
+        builder
+    }
+
+    fn open_artifact(path: &std::path::Path) -> Arc<OpenArtifact> {
+        let mut reader = ArtifactReader::open(path, DecodeBudget::default()).unwrap();
+        let trace = steins_db::persist::TraceIndex::open(&mut reader).unwrap();
+        let contracts =
+            steins_db::persist::PayloadIndex::open(&mut reader, contracts_section()).ok();
+        let facts = steins_db::persist::PayloadIndex::open(&mut reader, facts_section()).ok();
+        Arc::new(OpenArtifact { reader: Mutex::new(reader), trace, contracts, facts })
+    }
+
+    /// The streamed artifact is the in-memory one, byte for byte — cold, and
+    /// republished with some payloads copied from the artifact the first write
+    /// left (the copied ones deliberately disagree with their trees, so a
+    /// re-encode would show).
+    #[test]
+    fn the_streamed_artifact_is_byte_identical_to_the_in_memory_one() {
+        let tmp = TempDir::new("identical");
+        let sources = [
+            "<?php\nclass A { public function m(): int { return 1; } }\n",
+            "<?php\nfunction f(array $a) { $a[] = 1; return $a; }\n",
+            "<?php\nnamespace N;\ninterface I {}\n",
+            "<?php\n",
+        ];
+        let diag: Vec<String> = (0..sources.len()).map(|i| format!("src/{i}.php")).collect();
+        let lazy: Vec<LazyTree<'static>> =
+            sources.iter().map(|s| LazyTree::ready(SourceTree::parse(s))).collect();
+        let units: Vec<FileUnit<'_>> =
+            diag.iter().zip(&lazy).map(|(path, tree)| FileUnit { path, tree }).collect();
+        let mut facts: Vec<FileFacts> = diag
+            .iter()
+            .zip(&lazy)
+            .map(|(path, tree)| FileFacts::from_tree(path, tree))
+            .collect();
+        let index = Index::from_units(&units);
+        fill_rows(&mut facts, &units, &index, &PluginFacts::none(), &EffectsPolicy::none(), None);
+        let plan = Plan {
+            name: PackageName::new("pkg").unwrap(),
+            kind: PackageKind::Root,
+            // A plan need not take the universe in order, nor all of it.
+            slots: vec![3, 0, 2, 1],
+            fingerprint: Fingerprint::of_bytes("test", b"sources"),
+        };
+        let shard = PackageShard::default();
+        let payloads = |copyable: &'static [bool], artifacts| Payloads {
+            lazy: &lazy,
+            facts: &facts,
+            copyable,
+            artifacts,
+            diag: &diag,
+        };
+
+        let none = [None];
+        let cold = payloads(&[false; 4], &none);
+        let first = tmp.0.join("first.pkg");
+        let mut writer = ArtifactWriter::create(&first, &artifact_sections()).unwrap();
+        write_artifact(&mut writer, &plan, &shard, 0, &cold).unwrap();
+        writer.finish().unwrap();
+        let oracle = tmp.0.join("oracle-first.pkg");
+        built_in_memory(&plan, &shard, 0, &cold).write_to(&oracle).unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), std::fs::read(&oracle).unwrap());
+
+        // Republish over the first artifact with different trees under the
+        // same paths: copied slots keep the old payloads, the rest re-encode.
+        let other: Vec<LazyTree<'static>> = (0..4)
+            .map(|i| LazyTree::ready(SourceTree::parse(&format!("<?php // {i}\n"))))
+            .collect();
+        let open = [Some(open_artifact(&first))];
+        let warm = Payloads { lazy: &other, ..payloads(&[true, false, true, false], &open) };
+        let second = tmp.0.join("second.pkg");
+        let mut writer = ArtifactWriter::create(&second, &artifact_sections()).unwrap();
+        write_artifact(&mut writer, &plan, &shard, 0, &warm).unwrap();
+        writer.finish().unwrap();
+        let oracle = tmp.0.join("oracle-second.pkg");
+        built_in_memory(&plan, &shard, 0, &warm).write_to(&oracle).unwrap();
+        let streamed = std::fs::read(&second).unwrap();
+        assert_eq!(streamed, std::fs::read(&oracle).unwrap());
+        assert_ne!(streamed, std::fs::read(&first).unwrap(), "the re-encoded slots moved");
+        // No scratch file outlives the write.
+        let left = std::fs::read_dir(&tmp.0).unwrap().count();
+        assert_eq!(left, 4, "first, second and their two oracles");
     }
 }
