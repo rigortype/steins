@@ -4,6 +4,7 @@
 
 use steins_phpdoc::{TagKind, scan_docblock};
 
+use super::GapKind;
 use super::engine::by_ref_label;
 
 /// A function's declared **conditional-purity** contracts (ADR-0063 §2 decision 2),
@@ -75,6 +76,9 @@ pub(super) struct UserCallEffects {
     /// leg, resolved against the argument's lvalue root exactly as a catalog
     /// out-param row would be.
     pub(super) labels: Vec<&'static str>,
+    /// The gap of a passed argument whose root the scan could not place
+    /// ([`GapKind::UnplacedWrite`]).
+    pub(super) gap: Option<GapKind>,
 }
 
 /// Evaluate a user callee's conditional-purity contracts against one call site.
@@ -90,11 +94,11 @@ pub(super) fn eval_conditional_purity(
     mut on_callback: impl FnMut(&steins_syntax::CallbackRef),
 ) -> UserCallEffects {
     let Some(targets) = arg_targets else {
-        return UserCallEffects { discharge_taint: false, labels: Vec::new() };
+        return UserCallEffects { discharge_taint: false, labels: Vec::new(), gap: None };
     };
     let arity = targets.len();
     let mut discharge = true;
-    let mut labels: Vec<&'static str> = Vec::new();
+    let (mut labels, mut gap): (Vec<&'static str>, _) = (Vec::new(), None);
     for &p in &cp.callables {
         // Not supplied → the condition is vacuous and the function is pure.
         if p >= arity {
@@ -111,11 +115,12 @@ pub(super) fn eval_conditional_purity(
     }
     for &p in &cp.passed {
         let Some(&target) = targets.get(p) else { continue };
-        let label = by_ref_label(target);
-        if !labels.contains(&label) {
-            labels.push(label);
+        match by_ref_label(target) {
+            Ok(Some(label)) if !labels.contains(&label) => labels.push(label),
+            Ok(_) => {}
+            Err(kind) => gap = Some(kind),
         }
     }
-    UserCallEffects { discharge_taint: discharge, labels }
+    UserCallEffects { discharge_taint: discharge, labels, gap }
 }
 

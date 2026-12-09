@@ -768,7 +768,7 @@ pub enum StreamTarget<'a> {
 /// | `php://output` | `io.output.buffer` |
 /// | `php://stdout` / `php://stderr` | `io.output.stdout` / `io.output.stderr` |
 /// | `php://input` / `php://stdin` | `io.input` |
-/// | `php://memory`, `data://` | `mutate.local` |
+/// | `php://memory`, `data://` | the empty row: the stream is the process's own memory |
 /// | `php://filter/…/resource=<target>` | the trailing target, resolved **one** step |
 /// | `STDIN` / `STDOUT` / `STDERR` (a resource row) | `io.input` / `io.output.stdout` / `io.output.stderr` |
 /// | anything else (`php://fd/3`, an unknown or userland scheme) | `None` — the `io` default stands |
@@ -956,7 +956,7 @@ fn path_labels(
         "unix" | "udg" => Some(vec!["io.process.ipc"]),
         "expect" => Some(vec!["io.process"]),
         // A `data:` URI is its own content — nothing read from anywhere.
-        "data" => Some(vec!["mutate.local"]),
+        "data" => Some(Vec::new()),
         "file" | "zlib" | "phar" | "glob" => Some(fs_labels(direction, mode)),
         "php" => php_labels(target, row, direction, mode, allow_filter),
         _ if scheme.starts_with("ssh2.") => Some(vec!["io.network"]),
@@ -986,7 +986,8 @@ fn php_labels(
         "stderr" => return Some(vec!["io.output.stderr"]),
         // Two spellings of the script's inbound stream (ADR-0083).
         "input" | "stdin" => return Some(vec!["io.input"]),
-        "memory" => return Some(vec!["mutate.local"]),
+        // A buffer in the process's own memory, gone with the handle: nothing to name.
+        "memory" => return Some(Vec::new()),
         _ => {}
     }
     // `php://temp` spills to a temporary file past its memory threshold.
@@ -1077,9 +1078,8 @@ fn scheme_of(target: &str) -> Option<&str> {
 /// attribute can be a statement sent to the server (`ATTR_AUTOCOMMIT` on a
 /// driver that implements it that way), so it takes the upper bound as
 /// `prepare` does. `PDOStatement::setFetchMode` stores a mode, a class name
-/// or an object on the statement, which the next fetch observes: a self-mutation
-/// (ADR-0055), with the coarse label `mutate` that a by-reference write to
-/// escaping state takes (`by_ref_label`). Both are held to a reach row
+/// or an object on the statement, which the next fetch observes: a write to the
+/// receiver's own state, `writes-this` (ADR-0107 S3). Both are held to a reach row
 /// ([`method_arg_reach`](crate::method_arg_reach)) that charges the class or
 /// object they register, because the later `fetch` and `fetchAll` are attributed
 /// to the registration (ADR-0099 §4.5) and carry no reach of their own for it.
@@ -1112,12 +1112,12 @@ pub fn method_effect_labels(class: &str, method: &str) -> Option<&'static [&'sta
     const EMPTY: &[&str] = &[];
     const IO_DB: &[&str] = &["io.db"];
     const TIMEZONE_READ_CLOCK: &[&str] = &["reads-global.timezone", "nondeterministic.time"];
-    const MUTATE: &[&str] = &["mutate"];
+    const WRITES_THIS: &[&str] = &["writes-this"];
 
     match (class.to_ascii_lowercase().as_str(), method.to_ascii_lowercase().as_str()) {
         ("pdo", "query" | "exec" | "prepare" | "__construct" | "setattribute") => Some(IO_DB),
         ("pdostatement", "execute" | "fetch" | "fetchall") => Some(IO_DB),
-        ("pdostatement", "setfetchmode") => Some(MUTATE),
+        ("pdostatement", "setfetchmode") => Some(WRITES_THIS),
         ("datetime" | "datetimeimmutable", "__construct" | "createfromformat") => {
             Some(TIMEZONE_READ_CLOCK)
         }
@@ -1496,9 +1496,10 @@ impl CallbackCarriers {
 /// Call-dependent, unlike unconditional [`effect_labels`]: `preg_match($p,
 /// $s)` writes nothing, `preg_match($p, $s, $m)` writes `$m`. A position
 /// contributes only if the call supplies it (arity leg); what it contributes
-/// depends on argument `p`'s *lvalue root* (target leg: a calling-frame
-/// binding earns `mutate.local`, a superglobal earns `writes-global`, anything
-/// else earns the conservative parent `mutate`). A builtin may carry both an
+/// depends on argument `p`'s *lvalue root* (target leg, ADR-0107 S3: a
+/// calling-frame binding earns nothing, `$this->p` earns `writes-this`, a by-ref
+/// parameter `writes-args`, a superglobal or a static property `writes-global`,
+/// and a root the scan cannot place a gap). A builtin may carry both an
 /// unconditional color and an out-param row (`shuffle` is `nondeterministic.random`
 /// *and* writes argument 0).
 ///
@@ -2481,12 +2482,13 @@ mod tests {
     }
 
     /// `setFetchMode` stores a mode, a class name or an object on the statement and
-    /// runs nothing itself, but the next fetch observes the store: `mutate`, with
-    /// the class it registers charged by its reach row.
+    /// runs nothing itself, but the next fetch observes the store: `writes-this`,
+    /// with the class it registers charged by its reach row.
     #[test]
-    fn registering_a_fetch_mode_mutates_and_registering_an_attribute_is_io_db() {
-        assert_eq!(method_effect_labels("PDOStatement", "setFetchMode"), Some(&["mutate"][..]));
-        assert_eq!(method_effect_labels("pdostatement", "SETFETCHMODE"), Some(&["mutate"][..]));
+    fn registering_a_fetch_mode_writes_this_and_registering_an_attribute_is_io_db() {
+        let this = Some(&["writes-this"][..]);
+        assert_eq!(method_effect_labels("PDOStatement", "setFetchMode"), this);
+        assert_eq!(method_effect_labels("pdostatement", "SETFETCHMODE"), this);
         assert_eq!(method_effect_labels("PDO", "setFetchMode"), None, "a PDOStatement method");
         assert_eq!(method_effect_labels("PDOStatement", "setAttribute"), None, "a PDO method");
         // A subclass can override either, so neither is final.
@@ -3502,8 +3504,8 @@ mod tests {
         assert_eq!(narrowed("file_put_contents", Some(Literal("php://stderr")), None), Some(vec!["io.output.stderr"]));
         assert_eq!(narrowed("file_get_contents", Some(Literal("php://input")), None), Some(vec!["io.input"]));
         assert_eq!(narrowed("file_get_contents", Some(Literal("php://stdin")), None), Some(vec!["io.input"]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("php://memory")), None), Some(vec!["mutate.local"]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("data://text/plain,hi")), None), Some(vec!["mutate.local"]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("php://memory")), None), Some(vec![]));
+        assert_eq!(narrowed("file_get_contents", Some(Literal("data://text/plain,hi")), None), Some(vec![]));
         // `php://temp` spills to a real file past its threshold.
         assert_eq!(narrowed("fopen", Some(Literal("php://temp")), Some(Literal("w"))), Some(vec!["io.files.write"]));
         assert_eq!(narrowed("fopen", Some(Literal("php://temp/maxmemory:1024")), Some(Literal("w"))), Some(vec!["io.files.write"]));

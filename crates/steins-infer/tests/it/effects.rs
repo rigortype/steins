@@ -309,9 +309,9 @@ fn the_php_pseudo_streams_are_read_at_the_call_site() {
         one(filtered).message,
         "file_get_contents() has effect io.network.http, but fetch() is declared #[\\Steins\\Effect('io.files.read')] — io.network.http exceeds the envelope"
     );
-    // data:// reaches no channel; mutate.local is tolerated by every envelope (ADR-0063).
+    // data:// reaches no channel: the empty row (ADR-0107 S3), so even Pure admits it.
     let data = "<?php\n#[\\Steins\\Pure]\nfunction inline(): string { return file_get_contents('data://text/plain,hi'); }\n";
-    assert_eq!(effects(data).len(), 0, "a data URI is mutate.local → tolerated even by Pure");
+    assert_eq!(effects(data).len(), 0, "a data URI carries no label");
     // Unknown scheme keeps `io` (ruling D-W1: userland wrappers are approximated).
     let unknown = "<?php\n#[\\Steins\\Effect('io.files.read')]\nfunction fetch(): string { return file_get_contents('acme://bucket/key'); }\n";
     assert_eq!(
@@ -677,7 +677,8 @@ fn registry_roots_produce_no_unknown_label() {
         "io.output", "io.output.buffer", "writes-global.headers", "sleep", "io.output.stdout",
         "io.output.stderr", "io.input", "io", "io.files", "io.files.read", "io.files.write",
         "io.network", "io.network.http", "io.db", "io.process", "reads-global", "writes-global",
-        "nondeterministic", "nondeterministic.random", "nondeterministic.time", "exit", "mutate",
+        "nondeterministic", "nondeterministic.random", "nondeterministic.time", "exit",
+        "writes-this", "writes-args",
     ] {
         let src = format!("<?php\n#[\\Steins\\Effect('{label}')]\nfunction f(): void {{}}\n");
         assert_eq!(unknown_labels(&src).len(), 0, "{label} is a known registry root");

@@ -32,7 +32,6 @@ use crate::cx::Cx;
 use crate::facts::FileFacts;
 use crate::project::{Diagnostic, FileUnit, Index, LazyTree};
 use self::floor::Floor;
-use crate::site::engine::MUTATE_LOCAL;
 use crate::site::method::declared_receiver_fqn;
 use crate::site::reach::Frame;
 use crate::site::{
@@ -529,9 +528,6 @@ pub struct EffectSummary {
     /// for it. [`Self::labels`] is unaffected — the tolerance is a fact about the
     /// judgment, not about the proven lane, so a consumer reading only `labels`
     /// reads what it always did.
-    ///
-    /// The built-in `mutate.local` tolerance is never listed: the marker reports
-    /// the *configured* policy at work, and no project configured that one.
     pub tolerated: Vec<String>,
     pub exhaustive: bool,
     /// The inferred escaping throw classes (ADR-0040), sorted; empty when none.
@@ -605,10 +601,6 @@ pub(crate) fn summarize_unit(fixpoints: &Fixpoints, target: usize) -> Vec<Effect
     // subset is read off the same [`finding_groups`] the judgment sites read, with
     // the same empty edge the purity oracle and the Liskov check pass, so the
     // margin and the verdict cannot disagree about one unit.
-    //
-    // `mutate.local` is excluded unless the project named it: the built-in
-    // tolerance predates the policy and has never worn a marker, and the tilde
-    // reports a *configured* judgment call.
     let tolerated_labels = |sym: &Sym| -> Vec<String> {
         let Some(e) = effects.get(sym) else { return Vec::new() };
         let mut discharged: BTreeSet<&str> = BTreeSet::new();
@@ -622,9 +614,7 @@ pub(crate) fn summarize_unit(fixpoints: &Fixpoints, target: usize) -> Vec<Effect
         }
         discharged
             .into_iter()
-            .filter(|l| {
-                !surviving.contains(l) && (!tolerated_by_every_envelope(l) || policy.tolerates(l))
-            })
+            .filter(|l| !surviving.contains(l))
             .map(str::to_owned)
             .collect()
     };
@@ -954,8 +944,8 @@ fn region_purity_in(
 /// Purity is read against the same relation the envelope check uses, so the two
 /// consumers cannot disagree: a label is disqualifying here exactly when
 /// [`exceeds`] would report it against an empty envelope. In particular a closure
-/// that `preg_match`es into one of its own locals satisfies `pure-callable` —
-/// ADR-0063 §2.3's `mutate.local` tolerance — while the same closure writing
+/// that `preg_match`es into one of its own locals satisfies `pure-callable` — that
+/// write carries no label (ADR-0107 S3) — while the same closure writing
 /// `$this->matches` does not.
 pub(crate) struct PurityOracle<'a> {
     /// The run's shared effect fixpoint result, borrowed from the
@@ -996,10 +986,9 @@ impl<'a> PurityOracle<'a> {
     /// regardless of it.
     ///
     /// Discharged findings ([`finding_groups`]) do not count: they are proven, but
-    /// they are not impurity — for the built-in `mutate.local` tolerance and for
-    /// the project's own policy alike. Reading the same rule the envelope check
-    /// reads is the point (ADR-0084 §3): otherwise a purity query and an envelope
-    /// judgment would disagree about one function.
+    /// they are not impurity under the project's own policy. Reading the same rule
+    /// the envelope check reads is the point (ADR-0084 §3): otherwise a purity query
+    /// and an envelope judgment would disagree about one function.
     ///
     /// The symbol's own attribution is deliberately not folded in. This asks what
     /// `sym` *is*, exactly as `report_unit` judges a unit against its own bound;
@@ -1537,32 +1526,12 @@ fn emit_transitive(
     }
 }
 
-/// Whether an effect label is tolerated by **every** envelope, `#[\Steins\Pure]`
-/// included (ADR-0063 §2.3).
-///
-/// `mutate.local` is the only member and, by construction, the only one there can
-/// be: it names a write whose target lives inside the calling frame, so no
-/// observer outside that frame can distinguish a run where it happened from one
-/// where it did not — an envelope constrains what a *caller* may observe, and a
-/// label no caller can observe cannot exceed one.
-///
-/// The ADR states the tolerance for `Pure` specifically, but it is implemented
-/// for every envelope: `Pure` is the *tightest* envelope in the lattice, and
-/// tolerating a label there while rejecting it under a wider declaration would
-/// make the check non-monotone.
-fn tolerated_by_every_envelope(effect_label: &str) -> bool {
-    effect_label == MUTATE_LOCAL
-}
-
 /// **Leg 1** of the ADR-0084 discharge rule: the label itself is tolerated, so
-/// every finding carrying it is discharged wherever it arrived from.
-///
-/// The built-in `mutate.local` case is the degenerate member and stays here
-/// rather than in config: it is a fact about the language (nothing outside the
-/// frame can observe the write), not a judgment call any project gets to make.
-/// The policy's own labels are the project's call, and only they are configurable.
+/// every finding carrying it is discharged wherever it arrived from. Only the
+/// project's policy tolerates a label: a write no caller can observe carries no
+/// label at all (ADR-0107 S3), so the language has no tolerance of its own to add.
 fn tolerated_label(policy: &EffectsPolicy, effect_label: &str) -> bool {
-    tolerated_by_every_envelope(effect_label) || policy.tolerates(effect_label)
+    policy.tolerates(effect_label)
 }
 
 /// Whether an inferred `effect_label` **exceeds** the declared `labels` under

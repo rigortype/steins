@@ -149,11 +149,24 @@ fn pure_unless_parameter_passed_is_a_userland_out_param_row() {
 
     let local =
         format!("<?php\n{MATCHER}function f(string $s): bool {{ return matches('/a/', $s, $m); }}\n");
-    assert_eq!(
-        summary(&local, "f").labels,
-        vec!["mutate.local".to_owned()],
-        "passed into a frame local → the tolerated color"
+    assert!(
+        summary(&local, "f").labels.is_empty(),
+        "passed into a frame local → no label (ADR-0107 S3)"
     );
+
+    let this = format!(
+        "<?php\n{MATCHER}final class C {{ private $m; \
+         public function f(string $s): bool {{ return matches('/a/', $s, $this->m); }} }}\n"
+    );
+    assert_eq!(summary(&this, "C::f").labels, vec!["writes-this".to_owned()], "named by target");
+
+    // Passed into a root the scan cannot place: no label, and the gap says why.
+    let unplaced = format!(
+        "<?php\n{MATCHER}function f(object $o, string $s): bool \
+         {{ return matches('/a/', $s, $o->m); }}\n"
+    );
+    let s = summary(&unplaced, "f");
+    assert!(s.labels.is_empty() && s.gaps.contains(&"unplaced-write"), "{s:?}");
 }
 
 #[test]
@@ -176,16 +189,16 @@ fn the_sister_tag_respects_the_target_leg_too() {
 #[test]
 fn a_visible_by_ref_write_inside_the_helper_is_proven_and_wins() {
     // ADR-0037 boundary: when the helper's body passes its own by-ref parameter to
-    // a catalog out-param builtin, P2 proves the write escapes the frame (`mutate`,
-    // not `mutate.local`) — the declaration refines the unknown, not the known.
+    // a catalog out-param builtin, P2 proves the write reaches its caller
+    // (`writes-args`) — the declaration refines the unknown, not the known. That the
+    // caller passed its own local is judged at the call edge only in #1261.
     let src = "<?php\n\
         /** @pure-unless-parameter-passed $out */\n\
         function matches(string $re, string $s, &$out = null): bool { return (bool) preg_match($re, $s, $out); }\n\
         #[\\Steins\\Pure]\n\
         function f(string $s): bool { return matches('/a/', $s, $m); }\n";
     let d = one(src);
-    assert!(d.message.contains("mutate"), "{}", d.message);
-    assert!(!d.message.contains("mutate.local"), "the escape is proven, not local: {}", d.message);
+    assert!(d.message.contains("has effect writes-args"), "the write is proven: {}", d.message);
 }
 
 // Spelling fidelity

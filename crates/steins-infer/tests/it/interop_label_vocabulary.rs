@@ -478,12 +478,17 @@ fn a_malformed_hyphen_is_still_no_tag() {
 
 #[test]
 fn a_parameter_list_is_a_trailing_comment_and_never_a_list() {
-    // `writes-args($a)` is the label `writes-args` plus a comment: a tag, unknown, silent.
+    // `writes-args($a)` is the label `writes-args` plus a comment: a tag, and since
+    // ADR-0107 S3 a known one, so the echo exceeds the method's own bound.
     let src = hyphen_class("@phpstan-impure writes-args($a)");
-    assert_eq!(exceeded_count(&src), 0);
+    let ds = of_id(&src, EFFECT_ID);
+    assert_eq!(ds.len(), 1, "{ds:#?}");
+    assert!(ds[0].message.contains("@phpstan-impure writes-args"), "{}", ds[0].message);
     // With a following label the remainder is no list at all: bare, no tag, class tag reports.
     let bare = hyphen_class("@phpstan-impure writes-args($a), io.db");
-    assert_eq!(exceeded_count(&bare), 1);
+    let ds = of_id(&bare, EFFECT_ID);
+    assert_eq!(ds.len(), 1, "{ds:#?}");
+    assert!(!ds[0].message.contains("writes-args"), "{}", ds[0].message);
 }
 
 // The predicate behind the finding is `label_intent`: a retired spelling, a near miss of a

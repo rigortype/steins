@@ -123,7 +123,7 @@ fn a_statement_position_method_call_is_out_of_scope() {
 fn an_effect_outside_the_discardable_set_is_silence() {
     for (call, why) in [
         ("fgets($h)", "io.input: consuming a stream advances its position"),
-        ("sort($rows)", "mutate.local: the caller-visible mutation is the point"),
+        ("sort($rows)", "an out-parameter row: the write is the point, labelled or not"),
         ("print_r([1])", "io.output.buffer: it writes"),
         ("file_put_contents('/tmp/x', 'y')", "io: a write"),
         ("header('X: 1')", "writes-global.headers"),

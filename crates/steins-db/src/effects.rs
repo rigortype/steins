@@ -112,10 +112,6 @@ impl EffectsPolicy {
 
     /// Whether `label` is covered by the tolerance under ADR-0018 prefix
     /// subsumption — tolerating `io.files` covers a proven `io.files.write`.
-    ///
-    /// Policy half only: the built-in, unconditional `mutate.local` tolerance
-    /// is not spelled here (ADR-0084 §2) — it's a property of the language, not
-    /// a project's judgment call, and lives with the envelope check.
     #[must_use]
     pub fn tolerates(&self, label: &str) -> bool {
         self.tolerated.iter().any(|t| steins_catalog::subsumes(t, label))

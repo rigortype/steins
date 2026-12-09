@@ -33,16 +33,16 @@ pub fn known_labels() -> &'static [&'static str] {
 /// vendor-root rule checks against this list.
 ///
 /// The roots are PHPStan 2.4's own (`io`, `nondeterministic`, `reads-global`,
-/// `writes-global`, `exit`), `mutate` until its placement lands, and the Steins
+/// `writes-global`, `writes-this`, `writes-args`, `sleep`, `exit`) and the Steins
 /// extensions upstream has no name for (`eval`, `ffi`, `failure`; ADR-0107).
-/// The roots this project retired (`global`, `nondet`, `output`) are **not**
+/// The roots this project retired (`global`, `mutate`, `nondet`, `output`) are **not**
 /// listed, and stay reserved by their [`retired_label_under`] rows: a plugin may
 /// neither refine one nor claim one as a vendor root (ADR-0068 §2).
 #[must_use]
 pub fn core_roots() -> &'static [&'static str] {
     &[
-        "eval", "exit", "failure", "ffi", "io", "mutate", "nondeterministic", "reads-global",
-        "sleep", "writes-global",
+        "eval", "exit", "failure", "ffi", "io", "nondeterministic", "reads-global", "sleep",
+        "writes-args", "writes-global", "writes-this",
     ]
 }
 
@@ -90,10 +90,6 @@ const BUILTIN_LABELS: &[&str] = {
         "io.process",
         "io.process.ipc", // System-V / shared-memory IPC (effects_gaps.md §4).
         "io.process.signal", // Signal delivery/handling (pcntl/posix; effects_gaps.md §1).
-        "mutate",
-        // By-ref out-parameter write into the calling frame's own binding
-        // (ADR-0063 §2.3); non-local targets stop at parent `mutate` (ADR-0055 §1).
-        "mutate.local",
         "nondeterministic",
         "nondeterministic.random",
         "nondeterministic.time",
@@ -124,6 +120,12 @@ const BUILTIN_LABELS: &[&str] = {
         "writes-global.locale",
         "writes-global.precision", // `ini_set('precision', …)` (S6-core).
         "writes-global.timezone",
+        // A by-reference write through a by-ref parameter of the enclosing function: the
+        // caller's binding (ADR-0063 §2.3, ADR-0107 S3; upstream's name).
+        "writes-args",
+        // A by-reference write into a property of `$this`, and `PDOStatement::setFetchMode`
+        // (ADR-0107 S3; upstream's name).
+        "writes-this",
     ]
 };
 
@@ -252,6 +254,17 @@ const RETIRED_LABELS: &[RetiredLabel] = &[
     // ADR-0107 S2: the header family crossed roots, into `writes-global`.
     RetiredLabel { spelling: "io.output.header", guidance: "writes-global.headers" },
     RetiredLabel { spelling: "io.signal", guidance: "io.process.signal" },
+    // ADR-0107 S3: a by-reference write is named by its target, and one into the
+    // frame's own local is no effect at all.
+    RetiredLabel {
+        spelling: "mutate",
+        guidance: "writes-this for the object's own state, writes-args for a by-reference \
+                   argument, writes-global for static or global state",
+    },
+    RetiredLabel {
+        spelling: "mutate.local",
+        guidance: "nothing: a write into the function's own local is no longer an effect",
+    },
     RetiredLabel { spelling: "nondet", guidance: "nondeterministic" },
     RetiredLabel { spelling: "nondet.random", guidance: "nondeterministic.random" },
     RetiredLabel { spelling: "nondet.time", guidance: "nondeterministic.time" },
@@ -434,7 +447,7 @@ mod tests {
             "io.output", "io", "io.files", "io.files.read", "io.files.write", "io.network",
             "io.network.http", "io.db", "io.process", "reads-global", "writes-global",
             "nondeterministic", "nondeterministic.random", "nondeterministic.time", "exit",
-            "mutate", "eval", "reads-global.locale", "writes-global.locale",
+            "writes-this", "writes-args", "eval", "reads-global.locale", "writes-global.locale",
         ] {
             assert!(is_known_label(label), "{label} should be a known registry label");
         }
@@ -525,7 +538,7 @@ mod tests {
     fn the_builtin_registry_answers_exactly_as_the_free_functions_do() {
         let r = super::LabelRegistry::builtin();
         assert!(r.is_builtin_only());
-        for label in ["io", "io.db", "nondeterministic.time", "exit", "mutate.local"] {
+        for label in ["io", "io.db", "nondeterministic.time", "exit", "writes-this"] {
             assert_eq!(r.is_known(label), is_known_label(label), "{label}");
         }
         for label in ["io.netwrok", "email.send", "acme.cache"] {
@@ -633,10 +646,14 @@ mod tests {
     }
 
     #[test]
-    fn mutate_local_is_registered_under_mutate() {
-        assert!(is_known_label("mutate.local"));
-        assert!(subsumes("mutate", "mutate.local"), "a coarse `mutate` admits it");
-        assert!(!subsumes("mutate.local", "mutate"), "and not the other way round");
+    fn a_by_reference_write_is_named_by_its_target() {
+        for root in ["writes-this", "writes-args", "writes-global"] {
+            assert!(is_known_label(root) && is_core_label(root), "{root}");
+        }
+        assert!(!subsumes("writes-args", "writes-this"), "the split means something");
+        assert!(!subsumes("writes-global", "writes-this"));
+        assert!(!is_known_label("mutate") && !is_known_label("mutate.local"));
+        assert!(!is_core_label("mutate"), "a retired root is reserved, not refinable");
     }
 
     #[test]
@@ -703,7 +720,11 @@ mod tests {
             }
             let row = retired_label(old).unwrap_or_else(|| panic!("{old} lost without a row"));
             let named = named_labels(row.guidance);
-            assert!(!named.is_empty(), "{old}: the row names nothing to write");
+            // One row retires a label to no label at all, and says so first.
+            assert!(
+                !named.is_empty() || row.guidance.starts_with("nothing:"),
+                "{old}: the row names nothing to write"
+            );
             for label in named {
                 assert!(is_known_label(label), "{old} is retired to unknown `{label}`");
             }
@@ -730,6 +751,14 @@ mod tests {
             Some("reads-global and writes-global (there is no single label for both)")
         );
         assert!(g("global.read.setting").is_some_and(|s| s.starts_with("reads-global, or")));
+        assert_eq!(
+            g("mutate"),
+            Some(
+                "writes-this for the object's own state, writes-args for a by-reference \
+                 argument, writes-global for static or global state"
+            )
+        );
+        assert!(g("mutate.local").is_some_and(|s| s.starts_with("nothing:")));
     }
 
     #[test]
@@ -746,7 +775,7 @@ mod tests {
 
     #[test]
     fn the_retired_roots_are_reserved_and_no_core_root() {
-        for root in ["global", "nondet", "output"] {
+        for root in ["global", "mutate", "nondet", "output"] {
             assert!(!is_core_label(root), "{root} may not be refined by a plugin");
             assert!(retired_label_under(&format!("{root}.acme")).is_some(), "{root} is reserved");
             assert!(!is_known_label(root), "{root} is unknown, so a declaration earns a row");

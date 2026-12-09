@@ -362,12 +362,12 @@ pub(crate) fn runs_with_same_this(
 ///
 /// **Why the effects machinery cannot answer this.** The natural oracle would be
 /// "this callee does not mutate that argument", and it does not exist today:
-/// ADR-0055's mutation family (`mutate.arg`/`.self`/`.instance`/`.static`) is
-/// **taxonomy only** — its inference is unbuilt ([`by_ref_label`]), and no
+/// ADR-0055's mutation family is **taxonomy only** beyond by-reference writes:
+/// a builtin's by-ref out-parameter is named by its target (`writes-this`,
+/// `writes-args`, `writes-global`; ADR-0107 S3, [`by_ref_label`]), and no
 /// property write contributes any effect label ([`steins_syntax::EffectOrigin`]
 /// has arms for calls, output, exit, method calls and opaque constructs, none
-/// for a property assignment; the only `mutate*` carriers are `mutate.local` and
-/// a coarse `mutate`, both from builtin by-ref out-parameters, ADR-0063 §2.3).
+/// for a property assignment).
 /// [`PurityOracle`] cannot stand in for it either — actively unsound here, not
 /// merely weak: its `provably_impure` returning `false` means "not proven
 /// impure", and since property writes color nothing, `function mutate(Box $b) {
@@ -399,7 +399,7 @@ pub(crate) fn runs_with_same_this(
 /// the parameter — the conformance fixture's `takesIntBox(MutableBox $box):
 /// void {}` — and little else. The wider gate needs a real per-parameter
 /// non-mutation judgment, whose precondition is ADR-0055 Part II's inference:
-/// once a property write colors `mutate.self`/`mutate.instance`, "this callee
+/// once a property write colors `writes-this` or a write through an argument, "this callee
 /// mutates nothing an argument can reach" becomes a fixpoint question.
 ///
 /// [`PurityOracle`]: crate::purity::PurityOracle

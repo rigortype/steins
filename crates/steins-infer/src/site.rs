@@ -176,11 +176,19 @@ pub(crate) enum GapKind {
     /// a value is this gap until the site rules it in or out. Effect lane only. Appended
     /// last, so no earlier kind's codec number moved.
     ValueDependentRead,
+    /// A by-reference write whose target the scan cannot place (ADR-0107 S3): the
+    /// written argument's root is a variable of a frame that holds an aliasing
+    /// construct, a property of an object other than `$this`, `$$v` or a call
+    /// result. It may land in the frame or in state a caller sees, so it carries no
+    /// label. Source: the target leg of a builtin's out-parameter row, and of a
+    /// project function's `@pure-unless-parameter-passed` contract. Effect lane only;
+    /// appended last.
+    UnplacedWrite,
 }
 
 impl GapKind {
     /// Every kind, in the order the facts payload's codec numbers them.
-    pub(crate) const ALL: [Self; 24] = [
+    pub(crate) const ALL: [Self; 25] = [
         Self::DynamicCallee,
         Self::UnknownClass,
         Self::UnknownFunction,
@@ -205,6 +213,7 @@ impl GapKind {
         Self::OperatorClone,
         Self::Destructor,
         Self::ValueDependentRead,
+        Self::UnplacedWrite,
     ];
 
     /// The kind's spelling on the surfaces that name it (`annotate --format
@@ -236,6 +245,7 @@ impl GapKind {
             Self::OperatorClone => "operator-clone",
             Self::Destructor => "destructor",
             Self::ValueDependentRead => "value-dependent-read",
+            Self::UnplacedWrite => "unplaced-write",
         }
     }
 
@@ -280,6 +290,10 @@ impl GapKind {
             Self::ValueDependentRead => {
                 "a setting read depends on a value the site cannot see (a value not shown to be a \
                  float or free of floats, or a format, flag or type that is not literal)"
+            }
+            Self::UnplacedWrite => {
+                "a by-reference write lands somewhere the scan cannot place: in the frame, or in \
+                 state a caller sees"
             }
         }
     }
@@ -591,6 +605,13 @@ mod tests {
         use GapKind::*;
         vec![
             ("a covered body", "<?php function f() { return 1; }", func("f"), &[], &[]),
+            (
+                "a by-reference write the scan cannot place",
+                "<?php function f(string $s) { $q = &$s; return preg_match('/a/', 'a', $m); }",
+                func("f"),
+                &[UnplacedWrite],
+                &[],
+            ),
             (
                 "a computed callee",
                 "<?php function f($g) { $g(); }",
