@@ -270,7 +270,7 @@ forget anything.
 
 **Discardability keys.** The same decomposition sorts the no-effect
 statement rules and the must-use question. Read-shaped effects —
-`global.read`, `nondet.random`, `nondet.time`, `io.fs.read` (a policy choice
+`global.read`, `nondet.time`, `io.fs.read` (a policy choice
 that declines to count atime) — change nothing a caller can observe, so a
 call whose proven effects stay inside that set, and whose throw set is
 empty, is a **dead statement** when its result is discarded: derivable, no
@@ -285,8 +285,10 @@ stream position advances, observably), and `mutate.local` is not discardable
 *at the call site* (`sort($rows);` is called precisely for the caller-visible
 mutation) even though a callee's own pure envelope tolerates it — two
 predicates a single boolean is forced to conflate. A boolean also cannot say
-"`rand()` may not be collapsed into one call, yet a bare `rand();` statement
-is dead" — the label vocabulary says both at once.
+"`time()` may not be collapsed into one call, yet a bare `time();` statement
+is dead" — the label vocabulary says both at once. `nondet.random` is not in
+the discardable set: a discarded draw advances the seedable generator state a
+later draw reads (ADR-0096 §2, amended 2026-12-09).
 
 ### Vocabulary evolution
 

@@ -1,6 +1,8 @@
 # Discardable effects: a dead statement read off the label lattice, not off a curated boolean
 
-**Status: proposed (2026-09-12), PENDING ratification.** Drafted under the
+**Status: proposed (2026-09-12), PENDING ratification. Amended 2026-12-09
+(see the end of the document): `nondet.random` leaves the discardable set,
+PENDING ratification.** Drafted under the
 owner's standing delegation alongside the slice that implements it (issue
 #320). The load-bearing choices — the membership of the discardable set, the
 layer, and the floor — are recorded here so a later reading knows which lines
@@ -14,10 +16,11 @@ report a statement-position call whose result is unused, gated on a curated
 maintained by hand, it is one bit wide, and it cannot express the two things
 the corpus actually contains:
 
-- **A call that is impure and still dead.** `rand();` has an effect — it
-  advances the RNG state — so the boolean says "side effects" and the rule
-  stays silent, though discarding the result is exactly the mistake the rule
-  exists to catch.
+- **A call that is impure and still dead.** `time();` has an effect — it reads
+  the clock — so the boolean says "side effects" and the rule stays silent,
+  though discarding the result is exactly the mistake the rule exists to catch.
+  (The first draft named `rand();` here; the amendment below shows that
+  example was wrong.)
 - **A call whose deadness depends on its arguments.** `file_get_contents('/c');`
   reads a file; `file_get_contents($url, false, $ctx);` may reach the network.
   One name, one bit, two programs
@@ -38,15 +41,20 @@ A proven effect label is **discardable** when one of these four roots subsumes
 it:
 
 ```
-Discardable = { global.read, nondet.random, nondet.time, io.fs.read }
+Discardable = { global.read, nondet.time, io.fs.read }
 ```
+
+(Amended 2026-12-09: the original set also held `nondet.random`; see
+"Amendment" below.)
 
 This is a judgment call, not a derivation, and each member and each exclusion
 is one:
 
-- `global.read`, `nondet.random`, `nondet.time` — the call reads ambient state
-  and hands it back. Throwing the answer away leaves the world as it was. This
-  is where `rand();` lands, the case the boolean structurally could not reach.
+- `global.read`, `nondet.time` — the call reads ambient state and hands it
+  back. Throwing the answer away leaves the world as it was. This is where
+  `time();` lands, the case the boolean structurally could not reach.
+- `nondet.random` is **excluded** (amendment, 2026-12-09): a draw from the
+  seedable generator is not a read. It advances the state a later draw reads.
 - `io.fs.read` — **declines to count atime.** A filesystem read does update the
   access timestamp, and a program written to update it is a program nobody has
   shipped. The label is reached only through a call site that proved a
@@ -97,10 +105,10 @@ or an array literal of scalars, never a variable, a call, a constant fetch, a
 concatenation or an object — spelled positionally with no name and no
 unproven spread; the count lies inside the arity the engine's own arginfo
 reports (`param_facts`), and inside the rule's own set where the engine's
-interval is wider than the call's (`rand()` takes exactly zero or exactly two
-arguments, `rand(1);` is an `ArgumentCountError` raised from inside the call,
-and reflection can only spell that as "0 required of 2"; the arity checker is
-silent on it too, so the co-fire rule below does not catch it); no position
+interval is wider than the call's (the first draft carried a per-name set for
+`rand()`, which takes exactly zero or exactly two arguments; the amendment
+removed the name and so the set, and a name with the same shape would need it
+back); no position
 passed is one the engine declares `callable`; and each literal is **exactly**
 of a type its parameter declares, under strict-mode acceptance with the one
 widening strict mode itself performs (`int` into `float`), `null` only into a
@@ -193,7 +201,7 @@ the finding in the per-file block a warm run replays, at no tree cost.
 The first slice answers **catalogued builtins**: the rows it reads
 (`effect_labels`, `out_params`, `builtin_throws`, `param_facts`) are a property
 of the binary and already covered by the artifact's analyzer-version field.
-`strlen('x');`, `time();` and `rand();` report; a project callee is silent.
+`strlen('x');` and `time();` report; a project callee is silent.
 
 **The project half is not blocked by the affected set.** An earlier draft of
 this section argued that a project callee's summary — a whole-project fixpoint
@@ -345,3 +353,71 @@ declaration as carrying no attribute, and its calls are not judged.
 
 **The message** names the target as PHP does, with its namespace: `function N\f()`,
 `method N\D::s()`.
+
+## Amendment (2026-12-09): `nondet.random` is not discardable
+
+**Status: PENDING ratification.** Raised as a v0.2.0 blocker: a false positive
+on the default profile.
+
+**The defect.** §2 admitted `nondet.random` on the premise that "throwing the
+answer away leaves the world as it was". For a consumer of the seedable PRNG
+that is false. Witnessed on PHP 8.6:
+
+```php
+mt_srand(42); $a = mt_rand();
+mt_srand(42); rand(); $b = mt_rand();
+var_dump($a === $b); // false
+```
+
+`rand();` is called to skip a draw, and a test, a fixture or a reproducible
+simulation can depend on it. `statement.no-effect` ("has no effect anything can
+observe") was a false claim, and the example that justified the label was this
+very statement.
+
+**The decision.** A call that consumes the seedable PRNG state is not
+discardable. The narrowest correct mechanism was the simplest one: remove
+`nondet.random` from the discardable set. Discardable is now
+`{ global.read, nondet.time, io.fs.read }`.
+
+The alternative — keep the CSPRNG-only callees (`random_int`, `random_bytes`)
+through an explicit list — was declined because it changes nothing. Both carry
+a throw row (`ValueError` on a bad range or length), so they are silent under
+§3's name leg whatever the set holds, and a list would add a second spelling of
+a fact the throw row already states. `random_int(1, 10);` therefore stays
+silent, as it was.
+
+**What the catalog labels, and why `mt_rand();` was already silent.** The
+catalog colours six names `nondet.random`: `rand`, `mt_rand`, `random_int`,
+`random_bytes`, `uniqid`, `shuffle`. Before the amendment only `rand` reached
+the end of the predicate:
+
+| Call | Before | Why |
+|---|---|---|
+| `rand();`, `rand(1, 10);` | reported | no throw row, no out-parameter, discardable colour |
+| `mt_rand();` | silent | a mined `ValueError` throw row (`mt_rand(2, 1)`), per name |
+| `random_int();`, `random_bytes();` | silent | throw row |
+| `shuffle($a);` | silent | by-ref out-parameter row |
+| `uniqid();` | reported | no throw row, no out-parameter; it does not touch the MT state (it polls the clock, and `$more_entropy` draws from the CSPRNG since PHP 8.1), but it carries the same label |
+| `lcg_value();`, `str_shuffle();`, `array_rand();` | silent | no colour row at all, so the builtin world's `…?` |
+| `Random\Randomizer` methods | silent | §5: never methods |
+
+`mt_rand();` stayed silent by accident of an unrelated row, not by a decision;
+the asymmetry with `rand();` was the tell. After the amendment every row is
+silent by decision, and the bare `rand();` and `uniqid();` join them.
+
+**Consequences.**
+
+- Findings disappear: `rand();` and `uniqid();` no longer report
+  `statement.no-effect`. A future catalog row for `lcg_value`, `str_shuffle` or
+  `array_rand` needs nothing here — it carries `nondet.random`, which no longer
+  qualifies.
+- `ARITY_SETS` — the per-name count set that existed for `rand()` alone — is
+  deleted with its test. A new name whose arity is not an interval would need
+  the mechanism back, with a row.
+- A discarded call to a seeded generator the catalog does not label stays
+  silent, which is the direction an unaudited name always errs in.
+- `nondet.time` stays: a clock read changes no state a later read depends on.
+  `uniqid()` leaves the set through its label, not through its clock; it does
+  not draw from the Mersenne Twister (witnessed: `uniqid(); lcg_value();`
+  between two seeded draws leaves them equal), so its silence rests on the
+  conservative reading that the name is a draw, not on a witnessed change.

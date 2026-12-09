@@ -82,11 +82,10 @@ fn the_fold_allowlist_calibration_holds_under_exactly_typed_literals() {
 
 #[test]
 fn an_impure_but_discardable_builtin_is_a_dead_statement() {
-    // The case the curated `hasSideEffects` boolean structurally could not
-    // reach: `rand` is impure and never foldable, and discarding its result is
-    // still dead code. These carry an explicit colour of their own, so the bar
-    // is met by the row and by the (empty or literal) argument list together.
-    for call in ["time()", "rand()", "rand(1, 10)", "microtime(true)", "uniqid()", "getenv('HOME')"] {
+    // A read of ambient state that hands the value back and leaves the world as it was: the
+    // clock, the environment. A draw from the seedable PRNG is **not** one (ADR-0096 §2,
+    // amended 2026-12-09, below).
+    for call in ["time()", "microtime(true)", "getenv('HOME')"] {
         reports("", call, "reads ambient state and hands it back");
     }
     // The locale readers of ADR-0101 §3.9: discarding a locale read leaves the world as it was,
@@ -130,6 +129,25 @@ fn an_effect_outside_the_discardable_set_is_silence() {
         ("header('X: 1')", "io.output.header"),
     ] {
         silent("$h, array $rows", call, why);
+    }
+}
+
+#[test]
+fn a_draw_from_the_seedable_prng_is_not_a_dead_statement() {
+    // `mt_srand(42); $a = mt_rand(); mt_srand(42); rand(); $b = mt_rand();` leaves
+    // `$a !== $b` (PHP 8.6): a discarded draw advances the generator state a later draw reads,
+    // so `nondet.random` is not discardable (ADR-0096 §2, amended 2026-12-09). `mt_rand`,
+    // `random_int` and `random_bytes` are silent on their throw rows already, `shuffle` on its
+    // out-parameter row, and `lcg_value`, `str_shuffle` and `array_rand` carry no colour; the
+    // rows below pin that every spelling stays silent whichever leg is later edited.
+    for call in ["rand()", "rand(1, 10)", "mt_rand()", "mt_rand(1, 2)", "uniqid()", "lcg_value()", "str_shuffle('ab')", "random_int(1, 10)", "random_bytes(4)"] {
+        silent("", call, "a discarded draw advances the generator");
+    }
+    silent("array $a", "shuffle($a)", "a draw and a write through the argument");
+    silent("array $a", "array_rand($a)", "a draw");
+    // The rest of the family stays reported beside them.
+    for call in ["strlen('x')", "time()", "microtime()"] {
+        reports("", call, "the premise holds: nothing observable changes");
     }
 }
 
@@ -261,18 +279,6 @@ fn an_arity_the_engine_refuses_is_silence() {
 }
 
 #[test]
-fn an_arity_inside_the_interval_but_outside_the_set_is_silence() {
-    // `rand()` takes exactly zero or exactly two arguments, and reflection can
-    // only spell that as "0 required of 2" — so `rand(1)` is inside the
-    // engine's interval, an `ArgumentCountError` raised from inside the call,
-    // and silent on the arity checker too. The explicit set in the rule is
-    // what answers it (second review, 2026-09-12).
-    silent("", "rand(1)", "ArgumentCountError from inside the call");
-    reports("", "rand()", "zero is in the set");
-    reports("", "rand(1, 10)", "and so is two");
-}
-
-#[test]
 fn an_array_literal_is_admitted_only_at_an_array_typed_slot() {
     // `strval([1])` is an "Array to string conversion" warning: `mixed` is a
     // slot the engine does not check, so what the builtin does with an array
@@ -290,9 +296,9 @@ fn an_array_literal_is_admitted_only_at_an_array_typed_slot() {
 #[test]
 fn a_named_spread_or_first_class_argument_is_silence() {
     // Each shape leaves a positional prefix the arity leg would ACCEPT on its
-    // own (`rand` and `time` need nothing, `implode` needs one), so it is the
+    // own (`strlen` needs one, `time` nothing, `implode` one), so it is the
     // shape rule that answers, not the count.
-    for call in ["rand(1, max: 10)", "implode(',', ...$a)", "time(...)"] {
+    for call in ["strlen(string: 'x')", "implode(',', ...$a)", "time(...)"] {
         silent("array $a", call, "not a positional literal list");
     }
     // A spread of an array LITERAL is flattened into a proven positional list
