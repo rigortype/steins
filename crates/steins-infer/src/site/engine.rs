@@ -38,7 +38,11 @@ pub(crate) fn by_ref_label(target: RefTarget) -> &'static str {
     match target {
         RefTarget::Local => MUTATE_LOCAL,
         RefTarget::Superglobal => "writes-global",
-        RefTarget::Escaping => "mutate",
+        RefTarget::This
+        | RefTarget::ByRefParam
+        | RefTarget::Static
+        | RefTarget::Global
+        | RefTarget::Unplaced => "mutate",
     }
 }
 

@@ -18,8 +18,8 @@ use mago_syntax::cst::{
 };
 
 use crate::ast::{
-    ArgLiteral, ArgValue, CallExpr, CallTarget, CallbackRef, ConstArgs, ConstInt, NameRef, RefKind,
-    RefTarget, SUPERGLOBALS, StaticClass,
+    ArgLiteral, ArgValue, CallExpr, CallTarget, CallbackRef, ConstArgs, ConstInt, NameRef,
+    OpaqueConstruct, RefKind, RefTarget, SUPERGLOBALS, Span, StaticClass,
 };
 use crate::lower_arg_shape::{Captures, FrameBindings};
 use crate::lower_expr::{
@@ -29,7 +29,7 @@ use crate::lower_expr::{
 use crate::lower_globals::push_lvalue_globals;
 use crate::lower_scope::{arrow_def_offset, closure_def_offset};
 use crate::lower_stmt::{
-    collect_assign_writes, collect_call_vars, collect_direct_vars, node_poisons,
+    collect_assign_writes, collect_call_vars, collect_direct_vars, node_poisons, scan_opaque,
 };
 use crate::names::name_ref;
 use crate::utf8_loss;
@@ -278,32 +278,85 @@ fn const_arg_of(expr: &Expression<'_>) -> Option<CallTarget> {
 
 /// Classify one argument expression's **lvalue root** ([`RefTarget`]): offsets are
 /// transparent (`sort($rows[3])` writes into `$rows`), so an `ArrayAccess` chain's root
-/// decides; anything but a plain variable root is [`RefTarget::Escaping`].
+/// decides (an append, `$m[]`, too). A root the scan cannot place is
+/// [`RefTarget::Unplaced`].
 fn ref_target_of_arg(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarget {
     let mut cur = expr.unparenthesized();
     // Peel offsets down to the base being written through.
-    while let Expression::ArrayAccess(aa) = cur {
-        cur = aa.array.unparenthesized();
+    loop {
+        match cur {
+            Expression::ArrayAccess(aa) => cur = aa.array.unparenthesized(),
+            Expression::ArrayAppend(aa) => cur = aa.array.unparenthesized(),
+            _ => break,
+        }
     }
-    let Expression::Variable(Variable::Direct(dv)) = cur else {
-        // Property/static-property/class-constant roots, `$$v`, calls — none frame-private.
-        return RefTarget::Escaping;
-    };
-    let name = strip_dollar(bytes_to_string(dv.name));
-    if SUPERGLOBALS.contains(&name.as_str()) {
+    match cur {
+        Expression::Variable(Variable::Direct(dv)) => {
+            variable_target(&strip_dollar(bytes_to_string(dv.name)), cx)
+        }
+        // `$this` cannot be rebound, so no aliasing construct of the frame reaches it.
+        Expression::Access(Access::Property(pa)) if is_this_expr(pa.object) => RefTarget::This,
+        // Whatever the class expression, a static property is state every later call shares.
+        Expression::Access(Access::StaticProperty(_)) => RefTarget::Static,
+        expr if is_temporary(expr) => RefTarget::Local,
+        // A property of another object, `$$v`, a call result (a function may return by
+        // reference): where it came from is a question for the call edge (#1261), not
+        // for this scan.
+        _ => RefTarget::Unplaced,
+    }
+}
+
+/// Whether a by-reference argument with this root is a **temporary**: a value no
+/// binding holds, so a write into it is gone with the call. PHP refuses most of
+/// these outright (`sort([3, 1])` is an `Error`) and writes the rest into a
+/// temporary slot with a notice (`sort($a = [3, 1])`); no caller can observe either.
+/// A call is not one, since a function may return a reference.
+fn is_temporary(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr,
+        Expression::Binary(_)
+            | Expression::UnaryPrefix(_)
+            | Expression::UnaryPostfix(_)
+            | Expression::Literal(_)
+            | Expression::CompositeString(_)
+            | Expression::Assignment(_)
+            | Expression::Conditional(_)
+            | Expression::Array(_)
+            | Expression::LegacyArray(_)
+            | Expression::AnonymousClass(_)
+            | Expression::Closure(_)
+            | Expression::ArrowFunction(_)
+            | Expression::ConstantAccess(_)
+            | Expression::Match(_)
+            | Expression::Clone(_)
+            | Expression::Instantiation(_)
+            | Expression::MagicConstant(_)
+            | Expression::Access(Access::ClassConstant(_))
+    )
+}
+
+/// The [`RefTarget`] of a plain `$name` root.
+fn variable_target(name: &str, cx: &EffectScanCx) -> RefTarget {
+    if SUPERGLOBALS.contains(&name) {
         return RefTarget::Superglobal;
     }
+    let imported = cx.global_imports.as_ref().map(|names| names.contains(name));
     // A by-ref parameter aliases the *caller's* binding: writing it is caller-observable.
-    if cx.byref_params.contains(&name) {
-        return RefTarget::Escaping;
+    // One the frame also imports with `global` is the one or the other by statement
+    // order, which this scan does not read.
+    if cx.byref_params.contains(name) {
+        return if imported == Some(true) { RefTarget::Unplaced } else { RefTarget::ByRefParam };
+    }
+    if !cx.frame_aliased {
+        return RefTarget::Local;
     }
     // In an aliased frame no name is provably frame-private (`global`, `$a = &$b`,
     // `extract()`/`$$v` can rebind anything); proving *which* names survive is a
     // dataflow question this structural scan doesn't ask (ADR-0001 give-up discipline).
-    if cx.frame_aliased {
-        return RefTarget::Escaping;
-    }
-    RefTarget::Local
+    // The one exception: a frame whose only such constructs are `global $name;`
+    // imports writes the global through an imported name, or the local it was before
+    // the import, so `writes-global` covers it.
+    if imported == Some(true) { RefTarget::Global } else { RefTarget::Unplaced }
 }
 
 /// The per-frame context the site scan consults: the ADR-0033
@@ -314,6 +367,9 @@ pub(crate) struct EffectScanCx {
     pub(crate) locals: HashMap<String, CallbackRef>,
     /// Names bound by a by-ref parameter: writes through them are caller-observable.
     byref_params: HashSet<String>,
+    /// The names the frame imports with `global`, when such imports of plain names are
+    /// the frame's only give-up constructs ([`global_imports`]); `None` otherwise.
+    global_imports: Option<HashSet<String>>,
     /// Whether the frame carries any construct defeating "this name is frame-private"
     /// — `global`, `static`, `$$v`, `extract`/`compact`, `eval`, `include`, a reference
     /// assignment, or by-ref `use (&$x)`. Exactly the ADR-0001 give-up list ([`scan_opaque`]).
@@ -357,6 +413,7 @@ impl EffectScanCx {
         Self {
             locals,
             byref_params,
+            global_imports: None,
             frame_aliased,
             writes,
             constructor: false,
@@ -379,6 +436,18 @@ impl EffectScanCx {
     pub(crate) fn implicit_to_string(mut self, method: &[u8]) -> Self {
         if self.returns.is_none() && method.eq_ignore_ascii_case(b"__tostring") {
             self.returns = Some("string".to_owned());
+        }
+        self
+    }
+
+    /// Record the names an aliased frame imports with `global` ([`global_imports`]).
+    /// A frame that is not aliased has nothing to place this way.
+    pub(crate) fn importing<'a, 'arena: 'a>(
+        mut self,
+        statements: impl Iterator<Item = &'a Statement<'arena>>,
+    ) -> Self {
+        if self.frame_aliased {
+            self.global_imports = global_imports(statements);
         }
         self
     }
@@ -609,6 +678,58 @@ where
     'arena: 'a,
 {
     statements.into_iter().any(|s| node_poisons(&Node::Statement(s)))
+}
+
+/// The names a frame's `global` statements import, when those statements are the
+/// frame's **only** ADR-0001 give-up constructs and each imports plain names
+/// (`global $a, $b;`). `None` when any other construct is there, a `global $$v`, or no
+/// construct at all. Under that condition no name but an imported one can be rebound,
+/// and an imported one is bound to the global or, before its import runs, to the frame.
+pub(crate) fn global_imports<'a, 'arena>(
+    statements: impl Iterator<Item = &'a Statement<'arena>>,
+) -> Option<HashSet<String>>
+where
+    'arena: 'a,
+{
+    let mut names = HashSet::new();
+    let mut any = false;
+    for s in statements {
+        let node = Node::Statement(s);
+        let mut sites = Vec::new();
+        scan_opaque(&node, &mut sites, false);
+        if sites.iter().any(|site| site.construct != OpaqueConstruct::Global) {
+            return None;
+        }
+        if sites.is_empty() {
+            continue;
+        }
+        any = true;
+        let spans: HashSet<_> = sites.iter().map(|site| site.span).collect();
+        if !collect_global_names(&node, &spans, &mut names) {
+            return None;
+        }
+    }
+    any.then_some(names)
+}
+
+/// Collect the plain names of every `global` statement under `node` whose span is one
+/// of `spans` (the frame's own, as [`scan_opaque`] found them). `false` when one of
+/// them imports a name written at run time (`global $$v`).
+fn collect_global_names(
+    node: &Node<'_, '_>,
+    spans: &HashSet<Span>,
+    out: &mut HashSet<String>,
+) -> bool {
+    if let Node::Global(g) = node
+        && spans.contains(&to_span(g.span()))
+    {
+        for v in g.variables.iter() {
+            let Variable::Direct(dv) = v else { return false };
+            out.insert(strip_dollar(bytes_to_string(dv.name)));
+        }
+        return true;
+    }
+    children(node).iter().all(|child| collect_global_names(child, spans, out))
 }
 
 /// The bare callee variable name of a `$fn(...)` dynamic function call, if the

@@ -749,6 +749,9 @@ fn build_closure_scope_from_closure(
         !opaque.is_empty() || body_aliased(cl.body.statements.iter()),
         ReceiverWrites::poisoned(),
     )
+    // A by-ref capture is an aliasing construct `global_imports` does not see, so a
+    // closure with one places no imported name: no statement is offered.
+    .importing(cl.body.statements.iter().filter(|_| opaque.is_empty()))
     .returning(cl.return_type_hint.as_ref().map(|r| &r.hint))
     .generator(cl.body.statements.iter().any(|s| node_is_generator(&Node::Statement(s))))
     .with_body(
