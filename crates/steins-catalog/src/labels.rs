@@ -97,14 +97,18 @@ const BUILTIN_LABELS: &[&str] = {
         // Ambient settings (ADR-0101): process-owned cells a builtin reads
         // implicitly and only the script's own calls rewrite. A cell's label is
         // registered in the slice that colours its first row, never ahead of one.
-        // The default charset and the mbstring and iconv entries: the first row is `ini_get` of
-        // one of those names (S6-core); the `$encoding` readers colour it from S6d.
+        // The default charset and the iconv entries, which the HTML and `iconv_*` readers fall
+        // back to: the first row is `ini_get` of one of those names (S6-core); the `$encoding`
+        // readers colour it from S6d. The `mb_*` readers moved to `mbstring` in S4.
         "reads-global.encoding",
         // The process environment block: `getenv` reads it (S6c: the first row of the cell; no
         // ini entry feeds it).
         "reads-global.env",
         "reads-global.ini", // `ini_get('include_path')`, `bcmath.scale`, `error_reporting`.
         "reads-global.locale", // LC_* as `setlocale` leaves it.
+        // The mbstring extension's own state, upstream's part of the same name (ADR-0107 S4): the
+        // `mb_*` readers and the mb-regex functions; the first row is `mb_strlen`.
+        "reads-global.mbstring",
         // `precision`, as a `%s` of a float reads it (S3: the first row to colour it).
         "reads-global.precision",
         "reads-global.timezone", // `ini_get('date.timezone')` (S6-core).
@@ -118,6 +122,7 @@ const BUILTIN_LABELS: &[&str] = {
         "writes-global.headers",
         "writes-global.ini",
         "writes-global.locale",
+        "writes-global.mbstring", // `mb_internal_encoding('SJIS')`, `ini_set('mbstring.language')`.
         "writes-global.precision", // `ini_set('precision', …)` (S6-core).
         "writes-global.timezone",
         // A by-reference write through a by-ref parameter of the enclosing function: the
@@ -216,7 +221,7 @@ const RETIRED_LABELS: &[RetiredLabel] = &[
     RetiredLabel {
         spelling: "global.read.setting",
         guidance: "reads-global, or the cells you mean: reads-global.locale, .precision, \
-                   .timezone, .encoding, .env, .ini",
+                   .timezone, .encoding, .mbstring, .env, .ini",
     },
     RetiredLabel { spelling: "global.read.setting.encoding", guidance: "reads-global.encoding" },
     RetiredLabel { spelling: "global.read.setting.env", guidance: "reads-global.env" },
@@ -231,7 +236,7 @@ const RETIRED_LABELS: &[RetiredLabel] = &[
     RetiredLabel {
         spelling: "global.write.setting",
         guidance: "writes-global, or the cells you mean: writes-global.locale, .precision, \
-                   .timezone, .encoding, .env, .ini",
+                   .timezone, .encoding, .mbstring, .env, .ini",
     },
     RetiredLabel { spelling: "global.write.setting.encoding", guidance: "writes-global.encoding" },
     RetiredLabel { spelling: "global.write.setting.env", guidance: "writes-global.env" },
@@ -584,9 +589,10 @@ mod tests {
         for label in [
             "reads-global", "reads-global.locale",
             "reads-global.precision", "reads-global.timezone",
-            "reads-global.encoding", "reads-global.env", "reads-global.ini",
+            "reads-global.encoding", "reads-global.mbstring", "reads-global.env",
+            "reads-global.ini",
             "writes-global", "writes-global.locale", "writes-global.precision",
-            "writes-global.timezone", "writes-global.encoding",
+            "writes-global.timezone", "writes-global.encoding", "writes-global.mbstring",
             "writes-global.env", "writes-global.ini",
         ] {
             assert!(is_known_label(label), "{label}");

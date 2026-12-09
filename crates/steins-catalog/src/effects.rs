@@ -25,6 +25,11 @@ const PRECISION_READ: &[&str] = &["reads-global.precision"];
 const OUTPUT_BUFFER_PRECISION_READ: &[&str] =
     &["io.output.buffer", "reads-global.precision"];
 
+// ADR-0107 S4: the `mb_*` functions read upstream's `mbstring` part, which `default_charset`
+// feeds; the HTML and `iconv_*` readers keep the encoding cell.
+const MBSTRING_READ: &[&str] = &["reads-global.mbstring"];
+const MBSTRING_READ_WRITE: &[&str] = &["reads-global.mbstring", "writes-global.mbstring"];
+
 /// The effect labels (ADR-0018 hierarchical dot-paths) a builtin carries, or
 /// `None` when **uncatalogued** (unknown effects, ADR-0005): `Some(&[])` is
 /// catalogued-pure ([`foldable`] builtins and the `CERTIFIED_PURE` families),
@@ -75,15 +80,18 @@ const OUTPUT_BUFFER_PRECISION_READ: &[&str] =
 ///   `reads-global.locale` as an upper bound, and the literal pattern decides it at the
 ///   call ([`pattern_reads_locale`](crate::preg::pattern_reads_locale)). `preg_quote` and the
 ///   two `preg_last_error*` readers compile nothing.
-/// * The encoding readers (ADR-0101 §3.13, S6d): the 42 `mb_*`, `iconv_*` and HTML functions that
-///   take an `$encoding` carry `reads-global.encoding` as an upper bound, which the call
-///   site proves for an omitted or `null` encoding, drops for a literal name, and leaves to the
+/// * The encoding readers (ADR-0101 §3.13, S6d; the cell split of ADR-0107 S4): the 42 `mb_*`,
+///   `iconv_*` and HTML functions that take an `$encoding` carry `reads-global.mbstring` (the
+///   `mb_*` ones, upstream's name) or `reads-global.encoding` (`iconv_*` and the HTML functions,
+///   which read `default_charset` alone) as an upper bound, which the call site proves for an
+///   omitted or `null` encoding, drops for a literal name, and leaves to the
 ///   `value-dependent-read` gap otherwise ([`setting_read_gate`](crate::setting_read_gate)).
 ///   `mb_internal_encoding`, `mb_regex_encoding`, `mb_http_output`, `mb_detect_order`,
-///   `mb_language` and `mb_substitute_character` read the cell with no argument and write it with
-///   one, `mb_regex_set_options` reads on every call, and `mb_ereg`, `mb_eregi`,
-///   `mb_ereg_replace`, `mb_eregi_replace`, `mb_ereg_match` and `mb_split` read the mb-regex
-///   state the cell holds.
+///   `mb_language` and `mb_substitute_character` read the mbstring cell with no argument and
+///   write it with one, `mb_convert_encoding` and `mb_scrub` read and write it,
+///   `mb_regex_set_options` reads on every call, and `mb_ereg`, `mb_eregi`, `mb_ereg_replace`,
+///   `mb_eregi_replace`, `mb_ereg_match` and `mb_split` read the mb-regex state the cell holds.
+///   `iconv_set_encoding` writes the encoding cell.
 /// * The time family (ADR-0101 §3.14, S6b-1): `date`, `idate`, `mktime`, `strtotime`, `getdate`,
 ///   `localtime` and `strftime` read the **timezone cell** on every call, and the clock only
 ///   where the timestamp is left out, so their row is `reads-global.timezone` beside
@@ -151,8 +159,6 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
     // the read as an upper bound and the call site decides it (`setting_read_gate`); an accessor
     // carries the read and the write, and the call site drops the one its arity rules out.
     const ENCODING_READ: &[&str] = &["reads-global.encoding"];
-    const ENCODING_READ_WRITE: &[&str] =
-        &["reads-global.encoding", "writes-global.encoding"];
     const ENCODING_WRITE: &[&str] = &["writes-global.encoding"];
     // `printf`/`vprintf` write their rendering to the output channel AND read
     // the locale while rendering.
@@ -357,21 +363,23 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
         | "mb_decode_numericentity" | "mb_encode_numericentity" | "mb_lcfirst" | "mb_ltrim"
         | "mb_rtrim" | "mb_str_pad" | "mb_str_split" | "mb_strimwidth"
         | "mb_stristr" | "mb_strrchr" | "mb_strrichr" | "mb_strstr" | "mb_strtolower"
-        | "mb_strtoupper" | "mb_substr" | "mb_trim" | "mb_ucfirst" | "htmlspecialchars"
-        | "htmlentities" | "html_entity_decode" | "get_html_translation_table"
-        | "iconv_strlen" | "iconv_strpos" | "iconv_strrpos" | "iconv_substr"
-        | "iconv_mime_decode" | "iconv_mime_decode_headers" | "iconv_get_encoding"
+        | "mb_strtoupper" | "mb_substr" | "mb_trim" | "mb_ucfirst"
         | "mb_ereg" | "mb_eregi" | "mb_ereg_replace" | "mb_eregi_replace" | "mb_ereg_match"
-        | "mb_split" => Some(ENCODING_READ),
+        | "mb_split" => Some(MBSTRING_READ),
+        "htmlspecialchars" | "htmlentities" | "html_entity_decode" | "get_html_translation_table"
+        | "iconv_strlen" | "iconv_strpos" | "iconv_strrpos" | "iconv_substr"
+        | "iconv_mime_decode" | "iconv_mime_decode_headers" | "iconv_get_encoding" => {
+            Some(ENCODING_READ)
+        }
         // `php_mb_convert_encoding_ex` adds to `MBSTRG(illegalchars)`, the counter
         // `mb_get_info('illegal_chars')` and the zero-argument `mb_check_encoding()` read.
         // `mb_chr` restores it and the other readers never reach the function.
-        "mb_convert_encoding" | "mb_scrub" => Some(ENCODING_READ_WRITE),
+        "mb_convert_encoding" | "mb_scrub" => Some(MBSTRING_READ_WRITE),
         // The accessors return the current value with no argument and set it with one, and
         // `mb_regex_set_options` returns the previous options whatever it is given.
         "mb_internal_encoding" | "mb_regex_encoding" | "mb_http_output" | "mb_detect_order"
         | "mb_language" | "mb_substitute_character" | "mb_regex_set_options" => {
-            Some(ENCODING_READ_WRITE)
+            Some(MBSTRING_READ_WRITE)
         }
         // Rewrites an `iconv.*_encoding` ini entry.
         "iconv_set_encoding" => Some(ENCODING_WRITE),

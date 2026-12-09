@@ -11,8 +11,12 @@
 use steins_infer::{Diagnostic, EFFECT_ID, EffectSummary, check, effect_summary};
 use steins_syntax::SourceTree;
 
-const READ: &str = "reads-global.encoding";
-const WRITE: &str = "writes-global.encoding";
+// ADR-0107 S4: the `mb_*` functions read and write upstream's `mbstring` part; the HTML and
+// `iconv_*` functions read the encoding cell, whose root is `default_charset`.
+const READ: &str = "reads-global.mbstring";
+const WRITE: &str = "writes-global.mbstring";
+const ENC_READ: &str = "reads-global.encoding";
+const ENC_WRITE: &str = "writes-global.encoding";
 const DEPENDS: &str = "value-dependent-read";
 
 fn summary(params: &str, body: &str) -> EffectSummary {
@@ -48,7 +52,7 @@ fn depends(call: &str) {
     let s = summary("string $e, array $a", &format!("return {call};"));
     // The converters that count illegal characters keep their write whatever the read is.
     assert!(s.labels.iter().all(|l| l == WRITE), "{call}: {s:?}");
-    assert!(!s.labels.iter().any(|l| l == READ), "{call}: {s:?}");
+    assert!(!s.labels.iter().any(|l| l == READ || l == ENC_READ), "{call}: {s:?}");
     assert!(s.gaps.contains(&DEPENDS), "{call}: {s:?}");
     assert!(!s.exhaustive, "{call}: {s:?}");
 }
@@ -135,7 +139,7 @@ fn an_omitted_or_null_encoding_is_the_proven_read() {
         "iconv_get_encoding()",
         "iconv_get_encoding('internal_encoding')",
     ] {
-        proves(call, &[READ]);
+        proves(call, &[ENC_READ]);
     }
 }
 
@@ -304,7 +308,7 @@ fn the_accessors_read_with_no_argument_and_write_with_one() {
     assert!(has(&s, READ) && has(&s, WRITE), "{s:?}");
     assert!(!s.gaps.contains(&DEPENDS), "{s:?}");
     // `iconv_set_encoding` writes an ini entry, whatever it is given.
-    proves("iconv_set_encoding('internal_encoding', 'UTF-8')", &[WRITE]);
+    proves("iconv_set_encoding('internal_encoding', 'UTF-8')", &[ENC_WRITE]);
 }
 
 /// The mb-regex functions compile under the cell's encoding and options on every call.
@@ -335,20 +339,26 @@ fn the_regex_functions_read_the_cell_on_every_call() {
     }
 }
 
-/// The five ini names that reset the mb-regex encoding are the cell's, and `ini_get` of them is
-/// its read.
+/// The four roots of the encoding state are the encoding cell's, read through `ini_get`, and their
+/// write is a write of the mbstring cell too (`default_charset` feeds the mbstring internal
+/// encoding, A1-A4); an mbstring-only name is the mbstring cell's alone (A7).
 #[test]
 fn the_ini_names_that_reset_the_regex_encoding_are_the_cells() {
-    for name in [
-        "default_charset",
-        "internal_encoding",
-        "input_encoding",
-        "output_encoding",
-        "mbstring.internal_encoding",
-    ] {
+    for name in ["default_charset", "internal_encoding", "input_encoding", "output_encoding"] {
+        proves(&format!("ini_get('{name}')"), &[ENC_READ]);
+        proves(&format!("ini_set('{name}', 'ISO-8859-1')"), &[ENC_READ, ENC_WRITE, WRITE]);
+        proves(&format!("ini_alter('{name}', 'ISO-8859-1')"), &[ENC_READ, ENC_WRITE, WRITE]);
+        proves(&format!("ini_restore('{name}')"), &[ENC_WRITE, WRITE]);
+    }
+    for name in ["mbstring.internal_encoding", "mbstring.language", "mbstring.regex_retry_limit"] {
         proves(&format!("ini_get('{name}')"), &[READ]);
-        proves(&format!("ini_set('{name}', 'ISO-8859-1')"), &[READ, WRITE]);
+        proves(&format!("ini_set('{name}', 'x')"), &[READ, WRITE]);
         proves(&format!("ini_restore('{name}')"), &[WRITE]);
+    }
+    for name in ["iconv.internal_encoding", "iconv.input_encoding", "iconv.output_encoding"] {
+        proves(&format!("ini_get('{name}')"), &[ENC_READ]);
+        proves(&format!("ini_set('{name}', 'x')"), &[ENC_READ, ENC_WRITE]);
+        proves(&format!("ini_restore('{name}')"), &[ENC_WRITE]);
     }
 }
 
@@ -357,7 +367,7 @@ fn the_ini_names_that_reset_the_regex_encoding_are_the_cells() {
 fn an_encoding_reader_handed_over_as_a_callback_is_the_gap() {
     for callee in ["mb_strtolower", "mb_strlen", "htmlspecialchars", "iconv_strlen"] {
         let s = summary("array $a", &format!("return array_map('{callee}', $a);"));
-        assert!(!s.labels.iter().any(|l| l == READ), "{callee}: {s:?}");
+        assert!(!s.labels.iter().any(|l| l == READ || l == ENC_READ), "{callee}: {s:?}");
         assert!(s.gaps.contains(&DEPENDS), "{callee}: {s:?}");
     }
     // A function with no gate and no row of its own is still the `no-effect-row` gap.
@@ -417,4 +427,73 @@ fn a_pure_envelope_over_an_encoding_read_is_exceeded() {
     let d = findings(write);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert!(d[0].message.contains(WRITE), "{}", d[0].message);
+}
+
+/// The witness table of #1260 (ADR-0107 S4): every shape of the split, before and after.
+#[test]
+fn the_mbstring_split_witness_table() {
+    let src = |attr: &str, body: &str| {
+        format!("<?php\n{attr}\nfunction f(string $s): mixed {{ {body} }}\n")
+    };
+    let exceeded_by = |attr: &str, body: &str, label: &str| {
+        let d = findings(&src(attr, body));
+        assert_eq!(d.len(), 1, "{attr} {body}: {d:#?}");
+        assert!(d[0].message.contains(label), "{attr} {body}: {}", d[0].message);
+    };
+    let clean = |attr: &str, body: &str| {
+        let d = findings(&src(attr, body));
+        assert!(d.is_empty(), "{attr} {body}: {d:#?}");
+    };
+    let mb = "return mb_strlen($s);";
+    // Must change: the mb reader is `reads-global.mbstring` now, and the old spelling is exceeded.
+    clean("#[\\Steins\\Effect('reads-global.mbstring')]", mb);
+    exceeded_by("#[\\Steins\\Effect('reads-global.encoding')]", mb, "reads-global.mbstring");
+    // iconv keeps the encoding cell (A5), so an mbstring envelope does not admit it.
+    exceeded_by(
+        "#[\\Steins\\Effect('reads-global.mbstring')]",
+        "return iconv_strlen($s);",
+        "reads-global.encoding",
+    );
+    clean("#[\\Steins\\Effect('reads-global.encoding')]", "return iconv_strlen($s);");
+    // Kept: a pure envelope still refuses the default-reading calls, and a named one is clean.
+    exceeded_by("#[\\Steins\\Pure]", mb, "reads-global.mbstring");
+    clean("#[\\Steins\\Pure]", "return mb_strlen($s, 'UTF-8');");
+    // A literal subject: an unknown one may be empty, which returns before the charset (the gap).
+    exceeded_by("#[\\Steins\\Pure]", "return htmlspecialchars('<');", "reads-global.encoding");
+    // The parents admit both cells.
+    clean("#[\\Steins\\Effect('reads-global')]", mb);
+    clean("#[\\Steins\\Effect('reads-global')]", "return htmlspecialchars('<');");
+}
+
+/// `default_charset` feeds mbstring's internal encoding (A1-A4), so its write exceeds an
+/// envelope of the mbstring write alone, and an mbstring-only write leaves the encoding cell
+/// outside the call's labels (A7). Steins remembers no `mb_*` result (none is foldable), so no
+/// remembered read has to be forgotten across the write.
+#[test]
+fn a_default_charset_write_reaches_the_mbstring_readers() {
+    let src = |attr: &str, body: &str| format!("<?php\n{attr}\nfunction f(): mixed {{ {body} }}\n");
+    let d = findings(&src(
+        "#[\\Steins\\Effect('writes-global.mbstring')]",
+        "return ini_set('default_charset', 'ISO-8859-1');",
+    ));
+    assert!(d.iter().any(|d| d.message.contains("writes-global.encoding")), "{d:#?}");
+    let d = findings(&src(
+        "#[\\Steins\\Effect('reads-global.encoding', 'writes-global.encoding', \
+         'writes-global.mbstring')]",
+        "return ini_set('default_charset', 'ISO-8859-1');",
+    ));
+    assert!(d.is_empty(), "{d:#?}");
+    // An mbstring-only writer is admitted by `writes-global.mbstring` and `reads-global.mbstring`.
+    let d = findings(&src(
+        "#[\\Steins\\Effect('reads-global.mbstring', 'writes-global.mbstring')]",
+        "return mb_internal_encoding('SJIS');",
+    ));
+    assert!(d.is_empty(), "{d:#?}");
+    // A body that rewrites `default_charset` and then reads through `mb_strlen` carries both.
+    let s = summary("", "ini_set('default_charset', 'ISO-8859-1'); return mb_strlen('a');");
+    for label in [ENC_READ, ENC_WRITE, WRITE, READ] {
+        assert!(has(&s, label), "{label}: {s:?}");
+    }
+    assert!(!steins_catalog::foldable("mb_strlen"));
+    assert!(!steins_catalog::foldable("mb_internal_encoding"));
 }

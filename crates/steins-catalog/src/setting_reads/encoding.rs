@@ -1,10 +1,14 @@
 //! The encoding cell's gated readers (ADR-0101 §3.13, issue #1000, S6d).
 //!
-//! The encoding cell is the default character set the `mb_*`, `iconv_*` and HTML functions fall
-//! back to: `default_charset` and the `internal_encoding` family of ini entries, what
-//! `mb_internal_encoding()` and `mb_regex_encoding()` set, and the other mbstring state a call
-//! reads without being handed it (the substitution character, the detect order, the language,
-//! the regex options). A function that takes an `$encoding` reads the cell where the argument is
+//! The encoding state has two cells (ADR-0107 S4). The **mbstring** cell is what the `mb_*`
+//! functions read, upstream's `reads-global.mbstring`; the **encoding** cell is the default
+//! character set the `iconv_*` and HTML functions fall back to, and a write of it (of
+//! `default_charset`) reaches the mbstring cell too, because `mb_strlen` reads it through the
+//! internal encoding (A1-A4 of #1260). Both are read the same way. The mbstring cell holds
+//! what `mb_internal_encoding()` and `mb_regex_encoding()` set and the other mbstring state a
+//! call reads without being handed it (the substitution character, the detect order, the
+//! language, the regex options); the encoding cell holds `default_charset` and the
+//! `iconv.*` entries. A function that takes an `$encoding` reads the cell where the argument is
 //! omitted or `null`; the HTML functions also where it is the empty string
 //! (`determine_charset`, `ext/standard/html.c`). php-src (`php-8.5.11`) decides the rest:
 //!
@@ -304,6 +308,8 @@ mod tests {
 
     const READ: &str = "reads-global.encoding";
     const WRITE: &str = "writes-global.encoding";
+    const MB_READ: &str = "reads-global.mbstring";
+    const MB_WRITE: &str = "writes-global.mbstring";
 
     /// Every function whose generated parameter list names an `encoding` or `from_encoding` is
     /// gated, an accessor, or excluded with a reason; no name is two of those.
@@ -364,8 +370,9 @@ mod tests {
         }
     }
 
-    /// Every gated name carries the cell's read on its row; the accessors and
-    /// `mb_regex_set_options` carry the write beside it.
+    /// Every gated name carries its cell's read on its row (the `mb_*` readers `mbstring`, the HTML
+    /// and `iconv_*` readers `encoding`, ADR-0107 S4); the accessors and `mb_regex_set_options`
+    /// carry the mbstring write beside it, and `iconv_set_encoding` the encoding write.
     #[test]
     fn the_rows_carry_the_cell_labels() {
         let names = PLAIN.iter().chain(SUBSTITUTING).chain(ICONV).copied().chain([
@@ -375,15 +382,19 @@ mod tests {
         ]);
         for name in names {
             let counts = matches!(name, "mb_convert_encoding" | "mb_scrub");
-            let row: &[&str] = if counts { &[READ, WRITE] } else { &[READ] };
+            let (cell, row): (_, &[&str]) = match (name.starts_with("mb_"), counts) {
+                (true, true) => (SettingCell::Mbstring, &[MB_READ, MB_WRITE]),
+                (true, false) => (SettingCell::Mbstring, &[MB_READ]),
+                (false, _) => (SettingCell::Encoding, &[READ]),
+            };
             assert_eq!(effect_labels(name), Some(row), "{name}");
             if let Some(gate) = setting_read_gate(name) {
-                assert_eq!(gate.cell(), SettingCell::Encoding, "{name}");
+                assert_eq!(gate.cell(), cell, "{name}");
             }
         }
         for name in ACCESSORS.iter().chain(&["mb_regex_set_options"]) {
-            assert_eq!(effect_labels(name), Some(&[READ, WRITE][..]), "{name}");
-            assert_eq!(setting_read_gate(name).expect(name).cell(), SettingCell::Encoding);
+            assert_eq!(effect_labels(name), Some(&[MB_READ, MB_WRITE][..]), "{name}");
+            assert_eq!(setting_read_gate(name).expect(name).cell(), SettingCell::Mbstring);
         }
         assert_eq!(effect_labels("iconv_set_encoding"), Some(&[WRITE][..]));
         assert!(setting_read_gate("iconv_set_encoding").is_none());
@@ -505,14 +516,14 @@ mod tests {
     fn the_converters_that_count_illegal_characters_write_the_cell() {
         use GateArg::{Omitted, Str};
         for name in ["mb_convert_encoding", "mb_scrub"] {
-            assert_eq!(effect_labels(name), Some(&[READ, WRITE][..]), "{name}");
+            assert_eq!(effect_labels(name), Some(&[MB_READ, MB_WRITE][..]), "{name}");
             for arg in [Omitted, Str("UTF-8")] {
                 assert!(writes(name, &[Some(arg)]), "{name}");
             }
         }
         // `mb_chr` restores the counter, and the other substituting readers do not touch it.
         for name in ["mb_chr", "mb_substr", "mb_strtoupper", "mb_convert_kana", "mb_strlen"] {
-            assert_eq!(effect_labels(name), Some(&[READ][..]), "{name}");
+            assert_eq!(effect_labels(name), Some(&[MB_READ][..]), "{name}");
         }
         assert_eq!(reads("mb_check_encoding", &[Some(Omitted)]), Some(true));
     }
