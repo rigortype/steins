@@ -140,6 +140,7 @@ mod namespaced_engine_classes;
 mod narrowing_n4;
 mod nested_call_depth;
 mod nested_call_positions;
+mod partial_creation;
 mod never_callee_prunes;
 mod never_sentinel;
 mod no_effect;
