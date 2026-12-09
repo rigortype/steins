@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A fresh, unique working directory under the system temp dir.
-fn workdir(tag: &str) -> PathBuf {
+pub(super) fn workdir(tag: &str) -> PathBuf {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("steins-policy-{}-{tag}-{n}", std::process::id()));
@@ -16,15 +16,15 @@ fn workdir(tag: &str) -> PathBuf {
     dir
 }
 
-struct Run {
-    code: i32,
-    stdout: String,
-    stderr: String,
+pub(super) struct Run {
+    pub(super) code: i32,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
 }
 
 /// Run `steins <args>` in `dir`, with `GITHUB_ACTIONS` scrubbed so the format
 /// auto-detection (ADR-0054 §6) cannot change the spelling.
-fn run_in(dir: &Path, args: &[&str]) -> Run {
+pub(super) fn run_in(dir: &Path, args: &[&str]) -> Run {
     let out = Command::new(env!("CARGO_BIN_EXE_steins"))
         .env_remove("GITHUB_ACTIONS")
         .args(args)
@@ -38,7 +38,7 @@ fn run_in(dir: &Path, args: &[&str]) -> Run {
     }
 }
 
-fn write(dir: &Path, name: &str, contents: &str) {
+pub(super) fn write(dir: &Path, name: &str, contents: &str) {
     let p = dir.join(name);
     std::fs::create_dir_all(p.parent().expect("fixture has a parent")).expect("mkdir");
     std::fs::write(&p, contents).expect("write fixture");
@@ -72,7 +72,7 @@ in      = "@tests"
 reason  = "tests pass wrong types on purpose"
 "#;
 
-fn finding_lines(out: &str) -> Vec<&str> {
+pub(super) fn finding_lines(out: &str) -> Vec<&str> {
     out.lines().filter(|l| l.contains("error[") || l.contains("warning[")).collect()
 }
 
@@ -278,9 +278,9 @@ fn a_project_without_these_tables_is_byte_identical() {
 fn config_errors_stop_the_run_and_say_why() {
     let cases: &[(&str, &str, &str)] = &[
         (
-            "where",
-            "[[policy]]\ndisable = [\"type.*\"]\nin = \"**\"\nwhere = { method = [\"test_*\"] }\n",
-            "`where` is not implemented",
+            "where-extends",
+            "[[policy]]\ndisable = [\"type.*\"]\nin = \"**\"\nwhere = { extends = \"X\" }\n",
+            "`extends` is not implemented yet",
         ),
         (
             "enable",

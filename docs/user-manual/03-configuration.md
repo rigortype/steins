@@ -282,6 +282,7 @@ reason  = "tests pass wrong types on purpose"
 | --- | --- | --- | --- |
 | `disable` | array of string | yes | ADR-0022 prefix id-patterns (`"type.*"`, or a full id). |
 | `in` | string or array of string | yes | A glob, `"@name"`, or a list of either. |
+| `where` | table | no | Narrows the entry to findings written inside a named class or method: keys `class` and `method` (see below). |
 | `reason` | string | no | Why; printed beside the entry. |
 
 **Every entry reports its reach** — the number of findings it removed in this
@@ -319,10 +320,62 @@ inline ignores → baseline):
 
 Mistakes are loud. A config error (exit `2`; `doctor` reports a contradiction):
 an unknown `@name`, an unknown diagnostic id, a malformed glob, a missing or
-empty `disable` or `in`, `where` and `enable` (designed, not implemented — an
-entry is never applied without the narrowing you wrote), and `message` or
-`regex` (matching on wording is not supported: select by id and path). Any
-other unrecognized key warns and leaves the whole entry unapplied.
+empty `disable` or `in`, an empty or malformed `where` or pattern, `where.extends`
+and `enable` (designed, not implemented — an entry is never applied without the
+narrowing you wrote), and `message` or `regex`, at the top of an entry or inside
+`where` (matching on wording is not supported: select by id, path and
+declaration). Any other unrecognized key, inside `where` too, warns and leaves
+the whole entry unapplied.
+
+#### `where`: narrowing an entry to a class or a method
+
+```toml
+[paths.sets]
+tests = ["tests/**"]
+
+[[policy]]
+disable = ["untyped.return", "untyped.iterable-value"]
+in      = "@tests"
+where   = { method = ["test_*", "dataProvider_*"] }
+reason  = "PHPUnit constrains these signatures"
+```
+
+`where` is a table of `class` and `method` (`extends` is not built yet). Each key
+takes a pattern or a non-empty list of them: any pattern of a key may match, and
+every key given must. `[policy.where]` under the entry spells the same table.
+The ids of this example are contracts-layer, so under the default profile it
+reaches nothing and says so; run it with `--profile contracts`.
+
+- **`method`**: one method name, `*` matching any run of characters. Nothing
+  else is special, and `\`, `:`, `/`, `**`, `?`, `[`, `]`, `{`, `}`, `!`, `@` and
+  whitespace are refused. It never matches a free function.
+- **`class`**: the fully qualified name of the class, interface, trait or enum
+  the finding is written in, with `\` as the separator and anchored at the global
+  namespace. `*` stays inside one segment and `**` is a whole segment spanning
+  namespaces: `App\Tests\**` is every class below `App\Tests`, `**\*Test` every
+  class ending in `Test`, and `*Test` only one in the global namespace. A leading
+  `\` is optional. It names the declaring class, not its ancestors.
+- Names compare ASCII case-insensitively, as PHP resolves them. Path globs in
+  `in` stay case-sensitive.
+
+A finding belongs to the innermost class-like and method whose text contains it:
+a method's signature, attributes and docblock count, and a closure, arrow
+function or nested function inside it is part of it. A property, constant or case
+has a class but no method. Inside `new class { … }` the class is the anonymous
+one, which no `class` pattern matches and which has no matchable method.
+
+There is no negation. A finding `where` cannot place (its file did not parse,
+or has no readable tree in this run) is left in place, and the entry says so:
+
+```
+[[policy]] #1 suppressed 4 finding(s): disable untyped.return, untyped.iterable-value in @tests where method test_*, dataProvider_* (reason: PHPUnit constrains these signatures)
+[[policy]] #2 suppressed 0 finding(s): disable type in ** where class App\Tests\*Test — matched nothing in this run — 3 more left in place: `where` could not be decided
+```
+
+JSON, SARIF, MCP and `triage` rows gain `where` (the declared keys, as arrays)
+and `undecided`, only on an entry that declares `where`. A baseline entry or an
+`@steins-ignore` on a finding `where` removes goes stale, as with `in`; adding
+`where` to an entry brings back the findings it no longer covers.
 
 ### `[effects]`
 
@@ -469,9 +522,9 @@ the whole project is one region and transform behavior is unchanged.
 ## Designed, not yet shipped
 
 ADR-0023 and ADR-0050 §6 also give `[[policy]]` two things this build does not
-have: `where` matchers (`method`, `class`, `extends` globs) that narrow an entry
-to certain declarations, and `enable`, which adds ids inside a path set. Both are
-config errors today.
+have: the `where.extends` matcher, which narrows an entry to classes with a
+given supertype, and `enable`, which adds ids inside a path set. Both are config
+errors today.
 
 ## Precedence: CLI flag versus config key
 

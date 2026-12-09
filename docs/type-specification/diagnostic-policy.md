@@ -1,9 +1,9 @@
 # Diagnostic Policy
 
 **Status: partial** — the registry, layers, facets, profiles, inline ignores,
-the vendor filter, scoped policy (`disable` over path sets) and the baseline are
-implemented; the scoped policy's `where` matchers and `enable` are designed and
-absent. ADR-0022, ADR-0023, ADR-0050.
+the vendor filter, scoped policy (`disable` over path sets, narrowed by `where`
+`method` and `class`) and the baseline are implemented; the scoped policy's
+`where.extends` and `enable` are designed and absent. ADR-0022, ADR-0023, ADR-0050.
 
 ## The id registry
 
@@ -142,8 +142,10 @@ vendor filter → profile surface → [[policy]] → inline ignores → baseline
   never vendor. Vendor trees are still *analyzed* as source (ADR-0015) — they
   are just not reported on.
 - **`[[policy]]`** — removes the ids an entry's `disable` names inside its `in`
-  paths. Each entry reports its reach, zero included. Mechanics and debug ids
-  are out of its reach. `where` and `enable` are config errors until built.
+  paths, and inside the class or method `where` names. Each entry reports its
+  reach, zero included, and the findings its `where` could not place and left in
+  place. Mechanics and debug ids are out of its reach. `where.extends` and
+  `enable` are config errors until built.
 - **Inline ignores** and **baseline** below.
 
 ## The three suppression channels
