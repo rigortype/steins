@@ -38,9 +38,9 @@ HTTPリクエストを送るのか、何かを出力するのかは分からな�
 
 ```text
 io.db
-io.net.http
+io.network.http
 io.output.buffer
-nondet.time
+nondeterministic.time
 ```
 
 Steinsはラベルを呼び出しグラフ上で伝播させる。コントローラがリポジトリを呼び、
@@ -87,8 +87,8 @@ Steinsは外付けの静的解析器である。言語構文と、カタログ�
 
 ```text
 io
-└── io.net
-    └── io.net.http
+└── io.network
+    └── io.network.http
 ```
 
 関数には、**エフェクトエンベロープ**と呼ぶ上限を宣言できる。
@@ -167,21 +167,21 @@ must-useは独立した要望として届いた
 ([phpstan#12738](https://github.com/phpstan/phpstan/issues/12738))——
 そもそもエフェクトの問いではなかったからである。
 
-ラベルはこのbitを分解する。読みの形をしたエフェクト——`global.read`、
-`nondet.time`、`io.fs.read`——は呼び出し元から観測できる何も変えないので、
+ラベルはこのbitを分解する。読みの形をしたエフェクト——`reads-global`、
+`nondeterministic.time`、`io.files.read`——は呼び出し元から観測できる何も変えないので、
 証明済みエフェクトがその集合に収まり、throw集合が空である呼び出しは、
 結果が未使用なら死んだ文である。導出可能で、注釈は要らない。Steinsはこれを
 `statement.no-effect`として指摘する——カタログに載ったビルトインを、カタログが
 校正されたリテラル引数で呼んだ場合に限り、プロジェクト側の呼び出し先は沈黙する。
-`nondet.random`は二つの呼び出しを一つに畳むことを禁じ、裸の`rand();`も
+`nondeterministic.random`は二つの呼び出しを一つに畳むことを禁じ、裸の`rand();`も
 意味のある文である——捨てた抽選もシード済みの乱数生成器の状態を進めるので、
-捨てうるエフェクトの集合には入らない。`clearstatcache()`は`global.write`
+捨てうるエフェクトの集合には入らない。`clearstatcache()`は`writes-global`
 であり、それはstat由来の記憶が依存しているものそのものである。そして
 `#[\NoDiscard]`は、宣言が本当に必要なただ一つの象限——エフェクトを持ち、
 かつ結果こそが本体である呼び出し(`fopen()`)——へと縮む。エンジン側の
 半分は[相互運用仕様](../type-specification/phpdoc-effects-interop.md)の
 informative節に記録されており、`file_get_contents`の件を解決する
-引数依存の狭化は実装済みである: リテラルの`'/config'`は`io.fs.read`、
+引数依存の狭化は実装済みである: リテラルの`'/config'`は`io.files.read`、
 証明できないターゲットは`io`に留まる。同じ狭化は戻り値モードのダンパにも
 走る: `print_r($x, true)`と`var_export($x, true)`はどの出力チャンネルにも
 書かないので、純粋性のエンベロープをもはや破らない。
@@ -191,19 +191,19 @@ informative節に記録されており、`file_get_contents`の件を解決す�
 低水準の解析は、HTTPリクエストという通信上の作用を特定できる。
 
 ```text
-io.net.http
+io.network.http
 ```
 
 そのリクエストが何を意味するかについては、対象パッケージやプロジェクトがさらに多くの
 知識を持つ。プラグインは、SendGridの呼び出しに意味上のラベルを追加できる。
 
 ```text
-io.net.http
+io.network.http
 sendgrid.mail.send
 email.send
 ```
 
-これらのラベルは同時に存在する。`io.net.http`は通信手段を、
+これらのラベルは同時に存在する。`io.network.http`は通信手段を、
 `sendgrid.mail.send`はプロバイダ上の操作を、`email.send`はアプリケーション上の
 意味を記録する。複数の次元を一つの分類体系へ押し込めなくても、ポリシーごとに
 異なる問いを立てられる。

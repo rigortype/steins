@@ -1040,7 +1040,7 @@ because a docblock is not Steins' own syntax. The reading rule is the one
 [the interop
 spec](../type-specification/phpdoc-effects-interop.md#unknown-labels)
 describes: a label Steins does not recognize makes the **whole tag**
-unspecified, so `/** @phpstan-impure io.netw */` quietly bounds nothing. This
+unspecified, so `/** @phpstan-impure io.netwrok */` quietly bounds nothing. This
 id is what stops that from being silent.
 
 It fires only where something says the token was *meant* as a label: it is
@@ -1068,7 +1068,7 @@ final class Renderer
         echo $line;
     }
 
-    /** @phpstan-impure io.netw */
+    /** @phpstan-impure io.netwrok */
     public function fetch(string $url): string
     {
         return file_get_contents($url);
@@ -1079,7 +1079,7 @@ final class Renderer
 ```
 $ steins check --profile contracts src/Renderer.php
 src/Renderer.php:8:21: error[effect.interop-unknown-label]: unknown effect label 'output' in @phpstan-impure on Renderer::render() — the whole tag reads as unspecified and bounds nothing; 'output' was retired, so write io.output.buffer for echo-shaped code, io.output.header for header()/setcookie(), or the umbrella io.output
-src/Renderer.php:14:21: error[effect.interop-unknown-label]: unknown effect label 'io.netw' in @phpstan-impure on Renderer::fetch() — the whole tag reads as unspecified and bounds nothing; did you mean 'io.net'?
+src/Renderer.php:14:21: error[effect.interop-unknown-label]: unknown effect label 'io.netwrok' in @phpstan-impure on Renderer::fetch() — the whole tag reads as unspecified and bounds nothing; did you mean 'io.network'?
 ```
 
 A bare `steins check` prints neither: enabling envelope enforcement is what
@@ -1098,7 +1098,7 @@ of "side-effect-free functions" anywhere in Steins — and the things that must
 hold are spelled out in
 [ADR-0096](../adr/0096-discardable-effects-and-dead-statements.md): the callee
 is one of PHP's own functions with an effect summary the catalog has, every
-effect it proves is a discardable read (`global.read`, `nondet.time`), it has no throw row, and every argument is a literal of exactly
+effect it proves is a discardable read (`reads-global`, `nondeterministic.time`), it has no throw row, and every argument is a literal of exactly
 the type the parameter declares.
 
 ```php
@@ -1138,7 +1138,7 @@ Shapes that are silent, each for a reason you can check:
 - **A draw from the random number generator.** `rand();`, `mt_rand();`,
   `shuffle($a);` and `uniqid();` are silent. A discarded draw is not dead: it
   advances the seeded generator, so `mt_srand(42); rand(); mt_rand();`
-  and `mt_srand(42); mt_rand();` return different numbers. `nondet.random` is
+  and `mt_srand(42); mt_rand();` return different numbers. `nondeterministic.random` is
   therefore not a discardable effect (ADR-0096 §2). `random_int(1, 10);` and
   `random_bytes(4);` were already silent on their throw rows.
 - **A throwing callee.** `random_int(1, 10);` can raise a `ValueError`, and a

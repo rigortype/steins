@@ -407,20 +407,20 @@ and unactionable at once.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `tolerated` | array of string | `[]` | Labels the envelope judgment **discharges** before comparing proven effects against a bound. Subsumption applies: tolerating `nondet` tolerates `nondet.time`. |
+| `tolerated` | array of string | `[]` | Labels the envelope judgment **discharges** before comparing proven effects against a bound. Subsumption applies: tolerating `nondeterministic` tolerates `nondeterministic.time`. |
 | `attribution` | table of string → array of string (as `[effects.attribution]`) | `{}` | Symbol → labels marking what that symbol's effects are *for*. Keys name a class (every method), a `Class::method`, or a global function. A label introduced here counts as project-declared for validation. |
 
 **`tolerated` is the policy; `[effects.attribution]` is fact.** Attribution
 alone changes no verdict — it marks a logging facade as being *for*
 telemetry and stops there. Tolerance alone is blunt — `tolerated =
-["nondet.time"]` silences the log timestamp and the business logic that
+["nondeterministic.time"]` silences the log timestamp and the business logic that
 branches on today's date in the same stroke. Written together they compose
 into the precision you want: the effects that arrived through the
 attributed facade discharge, and the same `time()` call reached any other
 way keeps its finding.
 
 Three things the table deliberately does not do. **It never edits the
-catalog:** `time()` stays `nondet.time`, propagation is untouched, and
+catalog:** `time()` stays `nondeterministic.time`, propagation is untouched, and
 `annotate` still shows every label. **It never travels:** the discharge
 applies at judgment — `effect.envelope-exceeded` on both the attribute and
 the interop-envelope stratum, and the purity oracle behind `pure-callable`
@@ -443,7 +443,7 @@ findings exactly where they were.
 tolerance set. That is the audit switch: every discharged finding comes
 back, so "what is my policy currently hiding" is a flag away rather than a
 config edit. `annotate` marks a label wholly discharged at a unit with a
-tilde — `effects: {~nondet.time, io.db}` — and `--format json` grows a
+tilde — `effects: {~nondeterministic.time, io.db}` — and `--format json` grows a
 `tolerated` array beside `labels`; `labels` itself is unchanged, and a
 label only some of whose arrivals discharge stays unmarked.
 
@@ -454,7 +454,7 @@ to hand it:
 
 - **Tolerate semantic labels, not transport labels.** `telemetry` is a
   statement about purpose and can only reach what you attributed;
-  `io.fs.write` is a statement about machinery and reaches everything.
+  `io.files.write` is a statement about machinery and reaches everything.
 - **Never attribute a PSR-14 `dispatch()`.** An event dispatcher looks
   like a logger and is not one: real frameworks routinely consume the
   returned event object, so the call is observable to the program and a
@@ -500,7 +500,7 @@ final class Steam
 }
 ```
 
-`floatalize()` reaches `nondet.time` and `io` only through the log line,
+`floatalize()` reaches `nondeterministic.time` and `io` only through the log line,
 every arrival attributed `telemetry`, so the class-level pure declaration
 is no longer violated there. `isStale()` reads the clock as logic,
 nothing attributed it, and its `effect.envelope-exceeded` is reported
