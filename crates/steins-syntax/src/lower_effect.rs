@@ -21,7 +21,7 @@ use crate::ast::{
     ArgLiteral, ArgValue, CallExpr, CallTarget, CallbackRef, ConstArgs, ConstInt, NameRef,
     OpaqueConstruct, RefKind, RefTarget, SUPERGLOBALS, Span, StaticClass,
 };
-use crate::lower_arg_shape::{Captures, FrameBindings};
+use crate::lower_arg_shape::{Captures, FrameBindings, object_free};
 use crate::lower_expr::{
     first_class_method_ref, first_class_static_ref, lower_int_literal, lower_method_call,
     lower_static_call, prop_fetch_of,
@@ -276,32 +276,63 @@ fn const_arg_of(expr: &Expression<'_>) -> Option<CallTarget> {
     }
 }
 
-/// Classify one argument expression's **lvalue root** ([`RefTarget`]): offsets are
-/// transparent (`sort($rows[3])` writes into `$rows`), so an `ArrayAccess` chain's root
-/// decides (an append, `$m[]`, too). A root the scan cannot place is
-/// [`RefTarget::Unplaced`].
+/// Classify one argument expression's **lvalue root** ([`RefTarget`]). The path is
+/// peeled first: offsets and appends (`$v['k']`, `$v[]`) lead to the root they are
+/// written through, and the target is the root's, with one rule for a peeled path.
+/// An offset or append on an object runs its `ArrayAccess` methods, and an
+/// `&offsetGet` lands the write wherever its reference points; an offset on an array
+/// lands in an element, which may be a reference the caller handed in. So a peeled
+/// path is [`RefTarget::Local`] only where the root is a temporary shown to hold no
+/// object at any depth; elsewhere a root the frame cannot vouch for is unplaced.
+///
+/// | root | written whole | through `['k']`, `[]` or a chain of them |
+/// |---|---|---|
+/// | `$v`, a frame local, no aliasing construct | Local: its own slot | Unplaced: an object or a reference element |
+/// | `$p`, a by-value parameter | Local: the frame's copy | Unplaced: the caller's object, or a reference element |
+/// | `$p`, a by-reference parameter | ByRefParam: the caller's binding | ByRefParam: reached from the caller's binding |
+/// | `$this` | This (PHP refuses to rebind it) | This: its `ArrayAccess` methods |
+/// | `$this->p` | This | This (an object `p` holds, too: the residue below) |
+/// | `$o->p`, another object's property | Unplaced: the object is shared (#1261) | Unplaced |
+/// | `$this->p->q` | Unplaced: the object `p` holds is shared | Unplaced |
+/// | `Foo::$p`, `self::$p`, `static::$p` | Static: shared by every call | Static |
+/// | a superglobal, `$GLOBALS['k']` | Superglobal | Superglobal |
+/// | a `global` or `static` name, the sole aliasing kind | Global: the shared cell | Global |
+/// | a name, frame with another aliasing construct | Unplaced: any name may be rebound | Unplaced |
+/// | a by-ref param the frame also binds that way | Unplaced: statement order decides | Unplaced |
+/// | `$$v`, `${expr}` | Unplaced (the frame is aliasing, too) | Unplaced |
+/// | a call or method-call result | Unplaced: it may return a reference | Unplaced |
+/// | a temporary ([`is_temporary`]) | Local: no binding holds it | Local if [`object_free`], else Unplaced |
+///
+/// A `global` or `static` statement *after* the write leaves it in the local the name
+/// still was; `writes-global` over-approximates that, soundly. The residue under
+/// `$this->p[…]` and `Foo::$p[…]`: an `ArrayAccess` object the property holds is
+/// written, which other holders may share; the label names the state the path starts
+/// from, and the offset itself is the `operator-array-access` gap.
 fn ref_target_of_arg(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarget {
     let mut cur = expr.unparenthesized();
-    // Peel offsets down to the base being written through.
+    let mut peeled = false;
     loop {
         match cur {
             Expression::ArrayAccess(aa) => cur = aa.array.unparenthesized(),
             Expression::ArrayAppend(aa) => cur = aa.array.unparenthesized(),
             _ => break,
         }
+        peeled = true;
     }
     match cur {
         Expression::Variable(Variable::Direct(dv)) => {
-            variable_target(&strip_dollar(bytes_to_string(dv.name)), cx)
+            let name = strip_dollar(bytes_to_string(dv.name));
+            if name == "this" {
+                return RefTarget::This;
+            }
+            match variable_target(&name, cx) {
+                RefTarget::Local if peeled => RefTarget::Unplaced,
+                target => target,
+            }
         }
-        // `$this` cannot be rebound, so no aliasing construct of the frame reaches it.
         Expression::Access(Access::Property(pa)) if is_this_expr(pa.object) => RefTarget::This,
-        // Whatever the class expression, a static property is state every later call shares.
         Expression::Access(Access::StaticProperty(_)) => RefTarget::Static,
-        expr if is_temporary(expr) => RefTarget::Local,
-        // A property of another object, `$$v`, a call result (a function may return by
-        // reference): where it came from is a question for the call edge (#1261), not
-        // for this scan.
+        expr if is_temporary(expr) && (!peeled || object_free(expr)) => RefTarget::Local,
         _ => RefTarget::Unplaced,
     }
 }
@@ -335,28 +366,28 @@ fn is_temporary(expr: &Expression<'_>) -> bool {
     )
 }
 
-/// The [`RefTarget`] of a plain `$name` root.
+/// The [`RefTarget`] of a plain `$name` root ([`ref_target_of_arg`]).
 fn variable_target(name: &str, cx: &EffectScanCx) -> RefTarget {
     if SUPERGLOBALS.contains(&name) {
         return RefTarget::Superglobal;
     }
-    let imported = cx.global_imports.as_ref().map(|names| names.contains(name));
+    let shared = cx.shared_names.as_ref().map(|names| names.contains(name));
     // A by-ref parameter aliases the *caller's* binding: writing it is caller-observable.
-    // One the frame also imports with `global` is the one or the other by statement
-    // order, which this scan does not read.
+    // One the frame also binds with `global` or `static` is the one or the other by
+    // statement order, which this scan does not read.
     if cx.byref_params.contains(name) {
-        return if imported == Some(true) { RefTarget::Unplaced } else { RefTarget::ByRefParam };
+        return if shared == Some(true) { RefTarget::Unplaced } else { RefTarget::ByRefParam };
     }
     if !cx.frame_aliased {
         return RefTarget::Local;
     }
-    // In an aliased frame no name is provably frame-private (`global`, `$a = &$b`,
-    // `extract()`/`$$v` can rebind anything); proving *which* names survive is a
-    // dataflow question this structural scan doesn't ask (ADR-0001 give-up discipline).
-    // The one exception: a frame whose only such constructs are `global $name;`
-    // imports writes the global through an imported name, or the local it was before
-    // the import, so `writes-global` covers it.
-    if imported == Some(true) { RefTarget::Global } else { RefTarget::Unplaced }
+    // In an aliased frame no name is provably frame-private (`$a = &$b`, `extract()`,
+    // `$$v` can rebind anything); proving *which* names survive is a dataflow question
+    // this structural scan doesn't ask (ADR-0001 give-up discipline). The one exception:
+    // a frame whose only such constructs are `global $name;` and `static $name;` writes
+    // the shared cell through such a name, or the local it was before the statement
+    // ran, so `writes-global` covers it.
+    if shared == Some(true) { RefTarget::Global } else { RefTarget::Unplaced }
 }
 
 /// The per-frame context the site scan consults: the ADR-0033
@@ -367,9 +398,10 @@ pub(crate) struct EffectScanCx {
     pub(crate) locals: HashMap<String, CallbackRef>,
     /// Names bound by a by-ref parameter: writes through them are caller-observable.
     byref_params: HashSet<String>,
-    /// The names the frame imports with `global`, when such imports of plain names are
-    /// the frame's only give-up constructs ([`global_imports`]); `None` otherwise.
-    global_imports: Option<HashSet<String>>,
+    /// The names the frame binds to shared state with `global` or `static`, when such
+    /// statements of plain names are the frame's only give-up constructs
+    /// ([`shared_names`]); `None` otherwise.
+    shared_names: Option<HashSet<String>>,
     /// Whether the frame carries any construct defeating "this name is frame-private"
     /// — `global`, `static`, `$$v`, `extract`/`compact`, `eval`, `include`, a reference
     /// assignment, or by-ref `use (&$x)`. Exactly the ADR-0001 give-up list ([`scan_opaque`]).
@@ -413,7 +445,7 @@ impl EffectScanCx {
         Self {
             locals,
             byref_params,
-            global_imports: None,
+            shared_names: None,
             frame_aliased,
             writes,
             constructor: false,
@@ -440,14 +472,14 @@ impl EffectScanCx {
         self
     }
 
-    /// Record the names an aliased frame imports with `global` ([`global_imports`]).
-    /// A frame that is not aliased has nothing to place this way.
+    /// Record the names an aliased frame binds with `global` or `static`
+    /// ([`shared_names`]). A frame that is not aliased has nothing to place this way.
     pub(crate) fn importing<'a, 'arena: 'a>(
         mut self,
         statements: impl Iterator<Item = &'a Statement<'arena>>,
     ) -> Self {
         if self.frame_aliased {
-            self.global_imports = global_imports(statements);
+            self.shared_names = shared_names(statements);
         }
         self
     }
@@ -680,12 +712,13 @@ where
     statements.into_iter().any(|s| node_poisons(&Node::Statement(s)))
 }
 
-/// The names a frame's `global` statements import, when those statements are the
-/// frame's **only** ADR-0001 give-up constructs and each imports plain names
-/// (`global $a, $b;`). `None` when any other construct is there, a `global $$v`, or no
-/// construct at all. Under that condition no name but an imported one can be rebound,
-/// and an imported one is bound to the global or, before its import runs, to the frame.
-pub(crate) fn global_imports<'a, 'arena>(
+/// The names a frame's `global` and `static` statements bind to shared state, when those
+/// statements are the frame's **only** ADR-0001 give-up constructs and each names plain
+/// variables (`global $a, $b;`, `static $seen = [];`). `None` when any other construct is
+/// there, a `global $$v`, or no construct at all. Under that condition no name but such a
+/// one can be rebound, and such a one is bound to the shared cell or, before its statement
+/// runs, to the frame.
+pub(crate) fn shared_names<'a, 'arena>(
     statements: impl Iterator<Item = &'a Statement<'arena>>,
 ) -> Option<HashSet<String>>
 where
@@ -697,7 +730,8 @@ where
         let node = Node::Statement(s);
         let mut sites = Vec::new();
         scan_opaque(&node, &mut sites, false);
-        if sites.iter().any(|site| site.construct != OpaqueConstruct::Global) {
+        let shared = |c| matches!(c, OpaqueConstruct::Global | OpaqueConstruct::StaticVar);
+        if sites.iter().any(|site| !shared(site.construct)) {
             return None;
         }
         if sites.is_empty() {
@@ -705,31 +739,37 @@ where
         }
         any = true;
         let spans: HashSet<_> = sites.iter().map(|site| site.span).collect();
-        if !collect_global_names(&node, &spans, &mut names) {
+        if !collect_shared_names(&node, &spans, &mut names) {
             return None;
         }
     }
     any.then_some(names)
 }
 
-/// Collect the plain names of every `global` statement under `node` whose span is one
-/// of `spans` (the frame's own, as [`scan_opaque`] found them). `false` when one of
-/// them imports a name written at run time (`global $$v`).
-fn collect_global_names(
+/// Collect the plain names of every `global` or `static` statement under `node` whose
+/// span is one of `spans` (the frame's own, as [`scan_opaque`] found them). `false` when
+/// a `global` imports a name written at run time (`global $$v`).
+fn collect_shared_names(
     node: &Node<'_, '_>,
     spans: &HashSet<Span>,
     out: &mut HashSet<String>,
 ) -> bool {
-    if let Node::Global(g) = node
-        && spans.contains(&to_span(g.span()))
-    {
-        for v in g.variables.iter() {
-            let Variable::Direct(dv) = v else { return false };
-            out.insert(strip_dollar(bytes_to_string(dv.name)));
+    match node {
+        Node::Global(g) if spans.contains(&to_span(g.span())) => {
+            for v in g.variables.iter() {
+                let Variable::Direct(dv) = v else { return false };
+                out.insert(strip_dollar(bytes_to_string(dv.name)));
+            }
+            true
         }
-        return true;
+        Node::Static(st) if spans.contains(&to_span(st.span())) => {
+            for item in st.items.iter() {
+                out.insert(strip_dollar(bytes_to_string(item.variable().name)));
+            }
+            true
+        }
+        _ => children(node).iter().all(|child| collect_shared_names(child, spans, out)),
     }
-    children(node).iter().all(|child| collect_global_names(child, spans, out))
 }
 
 /// The bare callee variable name of a `$fn(...)` dynamic function call, if the

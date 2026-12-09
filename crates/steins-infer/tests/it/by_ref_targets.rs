@@ -2,10 +2,11 @@
 //!
 //! An out-parameter write is a property of the *call*, not the function: the
 //! arity leg asks whether the argument was supplied, the target leg where its
-//! lvalue root lives. A frame-private local is no effect; `$this->p` is
-//! `writes-this`; a by-ref parameter of the enclosing function `writes-args`; a
-//! superglobal, a static property or a `global`-imported name `writes-global`;
-//! anything else no label and the gap `unplaced-write`, which only the strict
+//! lvalue root lives. A frame-private variable written whole is no effect; `$this->p`
+//! and `$this[]` are `writes-this`; a by-ref parameter of the enclosing function
+//! `writes-args`; a superglobal, a static property, or a `global` or `static` name
+//! `writes-global`; anything else — an offset or append on a local or by-value
+//! parameter included — no label and the gap `unplaced-write`, which only the strict
 //! floor reports.
 //!
 //! The witness table of #1259 is the first section, one test per row, each
@@ -274,8 +275,10 @@ fn offsets_and_appends_are_peeled_to_their_root() {
         );
         summary(&src, "C::f")
     };
-    assert!(row("array $rows", "$rows['a']['b']").labels.is_empty());
-    assert!(row("", "$m[]").labels.is_empty(), "an append to a local");
+    for (param, arg) in [("array $rows", "$rows['a']['b']"), ("", "$m[]")] {
+        let s = row(param, arg);
+        assert!(s.labels.is_empty() && s.gaps.contains(&"unplaced-write"), "{arg}: {s:?}");
+    }
     assert_eq!(row("", "$this->m['k']").labels, ["writes-this"]);
     assert_eq!(row("", "$this->m[]").labels, ["writes-this"]);
     assert_eq!(row("array &$a", "$a['k']").labels, ["writes-args"]);
@@ -314,6 +317,206 @@ fn a_temporary_is_no_target_at_all() {
     }
 }
 
+// ---- the classification table (`ref_target_of_arg`), one row per branch ------------
+//
+// Each row is a `#[\Steins\Pure]` method writing `preg_match`'s `$matches` into the
+// argument, and asserts both columns: what `contracts` reports and what `strict` adds.
+
+/// A `#[\Steins\Pure]` method `C::f` with `param`, whose body runs `pre` and then writes
+/// `arg` by reference.
+fn pure_row(param: &str, pre: &str, arg: &str) -> String {
+    format!(
+        "<?php\nfunction g(): array {{ return []; }}\n\
+         final class C implements \\ArrayAccess {{\n    \
+         /** @var array<int|string, mixed> */ public array $d = [];\n    \
+         /** @var array<int|string, mixed> */ public static array $p = [];\n    \
+         public ?C $q = null;\n    \
+         public function offsetExists(mixed $k): bool {{ return true; }}\n    \
+         public function &offsetGet(mixed $k): mixed {{ return $this->d; }}\n    \
+         public function offsetSet(mixed $k, mixed $v): void {{}}\n    \
+         public function offsetUnset(mixed $k): void {{}}\n    \
+         #[\\Steins\\Pure]\n    \
+         public function f({param}): int {{ {pre} return preg_match('/a/', 'a', {arg}); }}\n}}\n"
+    )
+}
+
+#[test]
+fn table_a_frame_local_is_no_effect_written_whole_and_unplaced_through_a_path() {
+    clean(&pure_row("", "$m = [];", "$m"));
+    // PHP: a frame-born array's element is the frame's; the scan does not show the root
+    // holds no object or reference element, so the path is unplaced, never a label.
+    for arg in ["$m['k']", "$m[]", "$m['a'][]"] {
+        unplaced_only(&pure_row("", "$m = [];", arg));
+    }
+}
+
+#[test]
+fn table_a_by_value_parameter_is_its_copy_whole_and_unplaced_through_a_path() {
+    clean(&pure_row("array $rows", "", "$rows"));
+    clean(&pure_row("C $o", "", "$o"));
+    // R5/R1: `$o[]` on an `ArrayAccess` parameter lands in the caller's object
+    // (PHP prints `[["a"]]`); R6: a by-value array may hold the caller's references.
+    for (param, arg) in [
+        ("C $o", "$o[]"),
+        ("C $o", "$o['k']"),
+        ("array $rows", "$rows[0]"),
+        ("array $rows", "$rows[]"),
+    ] {
+        unplaced_only(&pure_row(param, "", arg));
+    }
+}
+
+#[test]
+fn table_a_by_ref_parameter_is_writes_args_by_any_path() {
+    for arg in ["$a", "$a['k']", "$a[]", "$a['k'][]"] {
+        exceeded_by(&pure_row("array &$a", "", arg), "writes-args");
+    }
+}
+
+#[test]
+fn table_this_under_any_path_is_writes_this() {
+    // R5: `$this[]` runs `offsetGet` on the receiver (PHP: `[["a"]]`).
+    let paths =
+        ["$this[]", "$this['k']", "$this['a']['b']", "$this->d", "$this->d['k']", "$this->d[]"];
+    for arg in paths {
+        exceeded_by(&pure_row("", "", arg), "writes-this");
+    }
+}
+
+#[test]
+fn table_another_object_s_property_is_unplaced() {
+    for (param, arg) in [("C $o", "$o->d"), ("C $o", "$o->d['k']"), ("", "$this->q->d")] {
+        unplaced_only(&pure_row(param, "", arg));
+    }
+    // R4: `$x = $this` is an alias the scan does not follow.
+    unplaced_only(&pure_row("", "$x = $this;", "$x->d"));
+}
+
+#[test]
+fn table_static_and_superglobal_roots_are_writes_global() {
+    for arg in ["self::$p", "self::$p[]", "C::$p['k']", "$_SESSION", "$GLOBALS['gg']"] {
+        exceeded_by(&pure_row("", "", arg), "writes-global");
+    }
+}
+
+#[test]
+fn table_a_global_or_static_name_is_writes_global_by_any_path() {
+    // R9 `memo`: a static local persists across calls (PHP prints `memo: 012`).
+    for (pre, arg) in [
+        ("global $g;", "$g"),
+        ("global $g;", "$g[]"),
+        ("static $s;", "$s"),
+        ("static $s = [];", "$s[]"),
+        ("static $s; global $g;", "$s['k']"),
+    ] {
+        exceeded_by(&pure_row("", pre, arg), "writes-global");
+    }
+}
+
+#[test]
+fn table_a_name_in_a_frame_with_another_aliasing_construct_is_unplaced() {
+    for (param, pre, arg) in [
+        ("string $s", "$q = &$s;", "$m"),
+        ("string $s", "static $c; $q = &$s;", "$c"),
+        ("array &$a", "static $a;", "$a"),
+        ("string $n", "", "$$n"),
+    ] {
+        unplaced_only(&pure_row(param, pre, arg));
+    }
+}
+
+#[test]
+fn table_a_call_result_is_unplaced() {
+    for arg in ["g()", "g()['k']", "$this->offsetGet(0)"] {
+        unplaced_only(&pure_row("", "", arg));
+    }
+}
+
+#[test]
+fn table_a_temporary_is_local_unless_a_path_runs_through_an_object() {
+    for arg in ["[1]", "[[1]][0]", "@$x"] {
+        clean(&pure_row("", "", arg));
+    }
+    // PHP refuses `(new C)[]` at compile time ("temporary expression in write context");
+    // the scan places neither shape, whatever runs.
+    for (param, arg) in [("", "(new C)[]"), ("C $o", "[$o][0][]")] {
+        unplaced_only(&pure_row(param, "", arg));
+    }
+}
+
+// ---- the reviewer's frame shapes (R4, R9), against PHP 8.6 ---------------------------
+
+#[test]
+fn r4_frame_shapes() {
+    let pure =
+        |sig: &str, body: &str| format!("<?php\n#[\\Steins\\Pure] function {sig} {{ {body} }}\n");
+    // PHP `static_cache: 01`: the static local outlives the call.
+    exceeded_by(
+        &pure(
+            "static_cache(string $s): int",
+            "static $cache; preg_match('/a/', $s, $cache); return 1;",
+        ),
+        "writes-global",
+    );
+    // PHP `global_cond: ["a"]`; a conditional import is still an import.
+    exceeded_by(
+        &pure(
+            "global_cond(bool $c): int",
+            "if ($c) { global $gc; } return preg_match('/a/', 'a', $gc);",
+        ),
+        "writes-global",
+    );
+    // PHP `global_after: "unset"`: the write lands in the local; `writes-global`
+    // over-approximates it, soundly.
+    exceeded_by(
+        &pure("global_after(): int", "$r = preg_match('/a/', 'a', $gm); global $gm; return $r;"),
+        "writes-global",
+    );
+    // PHP `global_nested: "unset"`: a nested function's `global` is its own frame's.
+    clean(&pure(
+        "global_nested(): int",
+        "function inner_g(): void { global $gn; } return preg_match('/a/', 'a', $gn);",
+    ));
+    // PHP `list_ref: [["a"]]`: demoted to strict-only until #1261.
+    unplaced_only(&pure(
+        "list_ref(array &$src): int",
+        "[&$a] = $src; return preg_match('/a/', 'a', $a);",
+    ));
+    // PHP shows nothing the caller holds changes; the aliasing frame is still unplaced.
+    unplaced_only(&pure(
+        "foreach_ref_branch(array $rows, bool $c): int",
+        "if ($c) { foreach ($rows as &$v) {} } return preg_match('/a/', 'a', $m);",
+    ));
+    // A by-ref capture: the closure's write is unplaced, inherited as a maybe.
+    let closure = pure(
+        "closure_byref(): array",
+        "$m = null; $f = function () use (&$m) { preg_match('/a/', 'a', $m); }; $f(); return [$m];",
+    );
+    assert!(exceeded(&closure).is_empty(), "{:#?}", exceeded(&closure));
+    assert!(!unplaced(&closure).is_empty());
+}
+
+#[test]
+fn r9_foreach_by_reference_is_unplaced_and_a_static_memo_is_writes_global() {
+    // PHP `sortEach: [[1,3],[0,2]]` and `sort_each: [[1,3],[0,2]]`: caller-visible
+    // writes, demoted to strict-only until #1261.
+    unplaced_only(
+        "<?php\nfinal class Rows {\n    /** @var list<list<int>> */ public array $items = [];\n    \
+         #[\\Steins\\Pure]\n    public function sortEach(): void \
+         { foreach ($this->items as &$v) { sort($v); } unset($v); }\n}\n",
+    );
+    unplaced_only(
+        "<?php\n/** @param list<list<int>> $rows */\n\
+         #[\\Steins\\Pure] function sort_each(array &$rows): void \
+         { foreach ($rows as &$r) { sort($r); } unset($r); }\n",
+    );
+    exceeded_by(
+        "<?php\n#[\\Steins\\Pure] function memo(string $s): int \
+         { static $seen = []; $n = count($seen); preg_match('/a/', $s, $seen[]); return $n; }\n",
+        "writes-global",
+    );
+}
+
 // ---- the `global` import (U1's placement) -----------------------------------------
 
 #[test]
@@ -332,7 +535,6 @@ fn a_global_import_places_only_the_names_it_imports() {
 fn a_global_import_beside_another_aliasing_construct_places_nothing() {
     for body in [
         "global $a; $r = &$a; sort($a);",
-        "global $a; static $s; sort($a);",
         "global $a; extract([]); sort($a);",
         "global $$n; sort($a);",
         "global $a; $f = function () use (&$a) {}; sort($a);",

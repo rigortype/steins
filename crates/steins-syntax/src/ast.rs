@@ -325,33 +325,38 @@ impl ParamTop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub enum RefTarget {
-    /// A binding **private to the calling frame**: a plain `$v` (or `$v['k']`),
-    /// not a by-ref param, no aliasing construct. No caller can observe the
-    /// write, so it carries no label.
+    /// A binding **private to the calling frame**: a plain `$v` that is not a by-ref
+    /// param, in a frame with no aliasing construct, written whole; or a temporary no
+    /// binding holds. The write rebinds the frame's own slot, so it carries no label.
+    /// An offset or append path (`$v['k']`, `$v[]`) is never this unless its root is a
+    /// temporary shown to hold no object: the root may be an `ArrayAccess` object or hold
+    /// reference elements, either of which carries the write out of the frame.
     Local,
-    /// A superglobal root (`$_SESSION`, `$GLOBALS`, …) — interpreter-global
+    /// A superglobal root (`$_SESSION`, `$GLOBALS['k']`, …) — interpreter-global
     /// surface (ADR-0055 amendment) → `writes-global`.
     Superglobal,
-    /// A property of `$this` (`$this->p`, `$this->p['k']`): the receiver's own
-    /// state → `writes-this`.
+    /// `$this`'s own state: a property of `$this` (`$this->p`, `$this->p['k']`), or
+    /// `$this` itself under an offset or append (`$this['k']`, `$this[]`, which run its
+    /// `ArrayAccess` methods) → `writes-this`.
     This,
-    /// A by-reference parameter of the enclosing function: the caller's binding
-    /// → `writes-args`.
+    /// A by-reference parameter of the enclosing function, written whole or through an
+    /// offset: the caller's binding → `writes-args`.
     ByRefParam,
     /// A static property (`self::$p`, `static::$p`, `Foo::$p`): state every later
     /// call shares → `writes-global`.
     Static,
-    /// A name the frame imports with `global $v;`, in a frame whose only aliasing
-    /// constructs are such imports of plain names → `writes-global`.
+    /// A name the frame binds to shared state with `global $v;` or `static $v;`, in a
+    /// frame whose only aliasing constructs are such statements of plain names →
+    /// `writes-global`. A write the statement follows lands in the local the name
+    /// still was, so the label over-approximates it.
     Global,
     /// Anything the scan cannot place: a variable of a frame with another aliasing
-    /// construct, a property of an object other than `$this`, `$$v`, a call
-    /// result. No label; the call site records the gap `unplaced-write`.
+    /// construct, an offset or append path on a by-value parameter or a frame local, a
+    /// property of an object other than `$this`, `$$v`, a call result. No label; the
+    /// call site records the gap `unplaced-write`.
     Unplaced,
 }
 
-/// The nine PHP superglobals. A by-ref write whose root is one of these is an
-/// interpreter-global write however local the syntax looks.
 pub const SUPERGLOBALS: &[&str] = &[
     "GLOBALS", "_SERVER", "_GET", "_POST", "_FILES", "_COOKIE", "_SESSION", "_REQUEST", "_ENV",
 ];
