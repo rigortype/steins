@@ -2305,6 +2305,119 @@ impl<'a> Cx<'a> {
     }
 }
 
+/// The class-like whose supertypes [`supertype_names`] enumerates.
+#[derive(Clone, Copy)]
+pub enum Subject<'a> {
+    /// A declaration, with the tree its references resolve in.
+    Declared(&'a steins_syntax::SourceTree, &'a steins_syntax::ClassDecl),
+    /// A `new class { … }`, with the tree it is written in.
+    Anonymous(&'a steins_syntax::SourceTree, &'a steins_syntax::AnonClassEdge),
+}
+
+/// The names a class-like is declared to be a subtype of, and whether that list is whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Supertypes {
+    /// Every proper supertype name reached, in discovery order, each name once: the parent,
+    /// its parents, every interface any of them implements and those interfaces' own
+    /// parents. A supertype appears under the name it is referred to by and, where that
+    /// reaches one project declaration, under the declaration's own name (a literal
+    /// `class_alias` makes two; every literal alias that points at a reached declaration is
+    /// listed too, lowercase). Spelled as written; compare ASCII case-insensitively.
+    pub names: Vec<String>,
+    /// `false` when the walk met a name it cannot read past: nothing declares it, several
+    /// declarations share it, the builtin catalog holds no row for it, or the file that
+    /// declares it did not parse cleanly (a recovered tree, or a name a replaced byte
+    /// spans). Its supertypes are then unknown, and `names` may lack some.
+    pub complete: bool,
+}
+
+/// The **proper** supertype closure of `subject`, over `classes` and the `units` it was
+/// built from: the enumeration the engine's own is-a walk (`Cx::supertype_walk`) makes (parent chain, `implements`
+/// lists, an interface's own parents, an enum's implicit `UnitEnum`/`BackedEnum`, the
+/// catalog's builtin hierarchy past the project), as names rather than as a verdict toward
+/// one target. A trait is not a supertype and has none; cycles end on a visited set.
+///
+/// A project declaration's tree is read only when the walk reaches it (a warm run decodes
+/// it then), so a caller that never asks decodes nothing.
+#[must_use]
+pub fn supertype_names(
+    classes: &crate::project::ClassIndex,
+    units: &[crate::FileUnit<'_>],
+    subject: Subject<'_>,
+) -> Supertypes {
+    let index = classes.index();
+    let mut queue: Vec<String> = match subject {
+        Subject::Declared(_, cd) if cd.is_trait => Vec::new(),
+        Subject::Declared(tree, cd) => {
+            project_supers(tree, cd).into_iter().map(|(n, _)| n).collect()
+        }
+        Subject::Anonymous(tree, edge) => edge
+            .parent
+            .iter()
+            .chain(&edge.implements)
+            .map(|r| tree.resolve_class_fqn(r))
+            .collect(),
+    };
+    // Queued in the order written, popped from the front.
+    queue.reverse();
+    let mut out = Supertypes { names: Vec::new(), complete: true };
+    let mut named: HashSet<String> = HashSet::new();
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut name = |out: &mut Supertypes, n: &str| {
+        if named.insert(n.to_ascii_lowercase()) {
+            out.names.push(n.to_owned());
+        }
+    };
+    while let Some(raw) = queue.pop() {
+        let raw = raw.trim_start_matches('\\').to_owned();
+        name(&mut out, &raw);
+        let mut edges: Vec<String> = match index.resolve_class(&raw) {
+            Res::Unique(site) => {
+                let unit = &units[site.file];
+                let cd = &unit.tree.classes()[site.index];
+                if !visited.insert(cd.fqn.clone()) {
+                    continue;
+                }
+                name(&mut out, cd.display.trim_start_matches('\\'));
+                for alias in classes.names_at(site) {
+                    name(&mut out, alias);
+                }
+                // A recovered tree may have lost or misplaced edges, and a name a replaced
+                // byte spans is not the name written: what it says is not the whole story.
+                out.complete &= unit.tree.parse_errors().is_empty() && !unit.tree.names_lossy();
+                if cd.is_trait {
+                    Vec::new()
+                } else {
+                    project_supers(unit.tree, cd).into_iter().map(|(n, _)| n).collect()
+                }
+            }
+            Res::Ambiguous => {
+                visited.insert(raw.to_ascii_lowercase());
+                out.complete = false;
+                Vec::new()
+            }
+            Res::Absent => {
+                if !visited.insert(raw.to_ascii_lowercase()) {
+                    continue;
+                }
+                if let Some(declared) = steins_catalog::builtin_class_alias(&raw) {
+                    name(&mut out, declared);
+                }
+                match steins_catalog::builtin_class_supers(&raw) {
+                    Some(supers) => supers.into_iter().map(str::to_owned).collect(),
+                    None => {
+                        out.complete = false;
+                        Vec::new()
+                    }
+                }
+            }
+        };
+        edges.reverse();
+        queue.extend(edges);
+    }
+    out
+}
+
 /// A project class-like's direct supertypes, resolved in its own file, each
 /// with whether it is provably an interface: everything but a class's `extends`
 /// parent is one (an `implements` entry, any supertype of an interface, an
