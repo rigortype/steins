@@ -470,7 +470,14 @@
 # `src/Type/ExponentiateHelper.php:103`, both FALSE positives: `if (!is_float($min) &&
 # !is_float($max))` now narrows the `int|float|null` union facts to `int|null` before
 # `IntegerRangeType::fromInterval()`. Measured by the local fp-gate on #1038's head.
-"phpstan/phpstan-src" = 907
+# 907 → 1090  2026-12-09 (#895, the v0.2.0 reseed). −7 engine change between master 40e1052b
+# and 7597d560 (the triage base measures 900 at f9a91596); +190 corpus drift, the local
+# checkout moving f9a91596 → 82f8ba7e (2.4.0 plus 15; 1,103 upstream commits): +187
+# `throw.maybe-undeclared`, +2 `effect.maybe-envelope-exceeded`, +1 `phpdoc.maybe-argument-
+# mismatch`, +1 `type.return-maybe-missing`, −1 `offset.maybe-missing`. The triage base and
+# master fda9715f measure 1090 alike at 82f8ba7e, finding for finding, so this wave's PRs move
+# nothing here. Measured with `PHP_INI_SCAN_DIR=/nonexistent`.
+"phpstan/phpstan-src" = 1090
 
 # New rows, 2026-10-02 (issues #915, #922): the strict-floor ids of the public packages that
 # had none. Measured under PHP 8.4.25 (CI's posture); the throw lane does not read the sidecar.
