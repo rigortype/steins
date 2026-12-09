@@ -276,8 +276,9 @@ mechanism, not ours)
 
 **Effect label**:
 The canonical identity of an effect: a hierarchical dot-path string
-(`io.net.http`, `nondet.time`, `email.send`), checked by prefix subsumption
-(a declared `io` admits an inferred `io.net.http`). Semantic labels
+(`io.network.http`, `nondeterministic.time`, `email.send`), checked by prefix
+subsumption (a declared `io` admits an inferred `io.network.http`). Spelled as
+PHPStan 2.4 spells them (ADR-0107). Semantic labels
 (`email.send`) layer above transport labels and may co-occur on one
 declaration. Class constants are completion sugar; the string is the canon.
 _Avoid_: effect kind, Kind (collides with type theory's kind), color
@@ -307,20 +308,20 @@ _Avoid_: function metadata (PHPStan's artifact)
 A cell of process-owned state the script is born holding, that only its own
 calls rewrite, and that a builtin reads implicitly rather than through an
 argument — the locale, the default timezone, the environment block, an ini
-value. Unlike `nondet.*`, a repeat read with no intervening write returns the
+value. Unlike `nondeterministic.*`, a repeat read with no intervening write returns the
 same value; unlike `io.*`, nothing outside the process writes it. The RNG
 state is not one (every draw writes it), nor is the stat cache (the world
 writes the file and any plain-stream operation evicts the entry): those stay
-`nondet.random` and `io`.
+`nondeterministic.random` and `io`.
 _Avoid_: ambient channel (ADR-0083's `io.output`/`io.input`, born-held but
 written by the world), pseudo-constant (ADR-0008's unbuilt opt-in that would
 pin a setting, not the setting itself), global state (too wide — superglobals
-and `global $x` are `global.*` and are variables, not settings)
+and `global $x` are `reads-global`/`writes-global` and are variables, not settings)
 
 **Setting read / setting write** (ADR-0101):
 The effect of reading or rewriting an ambient setting, labelled
-`global.read.setting.<cell>` / `global.write.setting.<cell>` — a child of
-`global.read`/`global.write`, so a coarse envelope admits it and ADR-0096's
+`reads-global.<cell>` / `writes-global.<cell>` — a child of
+`reads-global`/`writes-global`, so a coarse envelope admits it and ADR-0096's
 discardable set covers it by prefix. A read is an effect like any other: no
 envelope admits it by default, `Pure` included. A literal argument can decide
 it lexically — a printf format with no `f`/`g`/`G` conversion drops the
@@ -342,11 +343,11 @@ One member of the ambient settings' roster — `locale`, `precision` (the `preci
 and `serialize_precision` inis together), `timezone`, `env`, `encoding` (the default
 charset and the mbstring and iconv entries) and `ini` (the residue, one entry at a
 time) — and the unit a label pair, a gate and an ini name belong to: the cell names
-`global.read.setting.<cell>` and `global.write.setting.<cell>`, a call-decided gate
+`reads-global.<cell>` and `writes-global.<cell>`, a call-decided gate
 (`SettingReadGate`) names the cell whose read it decides, and `ini_get` or `ini_set`
 with a literal option name is the read or write of the cell that owns the name. A
 cell's labels are registered with the first row that colours it.
-_Avoid_: setting family (the whole `global.*.setting` subtree), locale gate (the
+_Avoid_: setting family (the whole set of cells under `reads-global`/`writes-global`), locale gate (the
 gate now names its cell)
 
 **Site** (ADR-0099):
