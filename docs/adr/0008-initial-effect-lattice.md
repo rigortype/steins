@@ -1,5 +1,9 @@
 # Initial effect labels
 
+> Amended 2026-12-10 by ADR-0107: the taxonomy and the core roots are ADR-0107's (labels spelled
+> as PHPStan 2.4 spells them: `nondeterministic*`, `reads-global*`, `writes-global*`, `io.files*`,
+> `io.network*`, `io.process.*`); the shape rules below stand.
+
 > Amended by ADR-0083: the `output` root below is retired — output is an
 > ambient channel under `io` (`io.output` and its ob-capturability split),
 > and `io.input` joins it.

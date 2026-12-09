@@ -174,7 +174,7 @@ argument is a `TypeError` on the narrow engine — a decline, which is sound.
 - anything affected by `setlocale`, the current timezone, or
   `mb_regex_encoding`-class settings — the value is not portable without
   ADR-0008's opt-in pseudo-constant configuration, which is not implemented.
-- `nondet` builtins (`time`, `rand`, `microtime`) — excluded by definition.
+- `nondeterministic` builtins (`time`, `rand`, `microtime`) — excluded by definition.
 
 One ini is **not** excluded and is worth knowing about: `precision` decides how
 a float renders, so `strval`, `implode` and `array_unique` all fold under it
@@ -269,8 +269,8 @@ below (S4) and are not certified pure; names that read an ini setting (the `mb_*
 `htmlspecialchars`) are coloured with the encoding cell's read (S6d, below) and are not certified pure.
 
 **The locale cell** (ADR-0101, issue #991) has four registry labels,
-`global.read.setting`, `global.read.setting.locale`, `global.write.setting` and
-`global.write.setting.locale`, and the `precision` cell has `global.read.setting.precision`,
+`reads-global`, `reads-global.locale`, `writes-global` and
+`writes-global.locale`, and the `precision` cell has `reads-global.precision`,
 registered with its first coloured row (a `%s` of a float, ADR-0101 D4); S6-core adds the cells the ini names reach (below). These are the coloured rows. The coloured row answers
 ahead of the fold allowlist's empty one, so `sprintf` is on the allowlist and
 carries a read; the allowlist is permission to ask the engine, not a promise
@@ -278,38 +278,38 @@ that a call is pure, and Decision 2's bar for an **empty** row is unchanged.
 
 | name | row |
 | --- | --- |
-| `sprintf`, `vsprintf` | `{global.read.setting.locale, global.read.setting.precision}` |
-| `printf`, `vprintf` | `{io.output.buffer, global.read.setting.locale, global.read.setting.precision}` |
-| `localeconv`, `nl_langinfo`, `strcoll` | `{global.read.setting.locale}` |
-| `basename` | `{global.read.setting.locale}` (S4: `php_basename` consults the locale-derived `CG(ascii_compatible_locale)` before it looks at a byte, so every call reads it) |
-| `ctype_alnum`, `ctype_alpha`, `ctype_cntrl`, `ctype_graph`, `ctype_lower`, `ctype_print`, `ctype_punct`, `ctype_space`, `ctype_upper`, `strnatcmp`, `strnatcasecmp`, `escapeshellarg`, `strip_tags`, `parse_url`, `sort`, `rsort`, `asort`, `arsort`, `ksort`, `krsort`, `substr_compare`, `pathinfo` | `{global.read.setting.locale}` as the upper bound the **call** decides (below) |
-| `strftime` | `{global.read.setting.locale, global.read.setting.timezone, nondet.time}` (the locale half is decided by the format, below; the clock is dropped by a literal timestamp, below) |
-| `gmstrftime` | `{global.read.setting.locale, nondet.time}` (it formats UTC and reads no zone) |
-| `date`, `idate`, `mktime`, `strtotime`, `getdate`, `localtime` | `{global.read.setting.timezone, nondet.time}` (S6b-1: every call reads the timezone cell; the clock only where the timestamp is left out, below) |
-| `gmdate`, `gmmktime` | `{nondet.time}` as the upper bound a supplied timestamp drops to `{}` (below) |
-| `date_default_timezone_get`, `date_default_timezone_set` | `{global.read.setting.timezone}`, `{global.write.setting.timezone}` |
-| `date_create`, `date_create_immutable`, `date_create_from_format`, `date_create_immutable_from_format` | `{global.read.setting.timezone, nondet.time}` as the upper bound the **string, format and zone object** decide (S6b-2, below); the constructors' per-method rows are the same |
-| `strval`, `settype`, `implode`, `join`, `json_encode`, `serialize` | `{global.read.setting.precision}` as the upper bound the **value rendered** decides (S6a, below) |
+| `sprintf`, `vsprintf` | `{reads-global.locale, reads-global.precision}` |
+| `printf`, `vprintf` | `{io.output.buffer, reads-global.locale, reads-global.precision}` |
+| `localeconv`, `nl_langinfo`, `strcoll` | `{reads-global.locale}` |
+| `basename` | `{reads-global.locale}` (S4: `php_basename` consults the locale-derived `CG(ascii_compatible_locale)` before it looks at a byte, so every call reads it) |
+| `ctype_alnum`, `ctype_alpha`, `ctype_cntrl`, `ctype_graph`, `ctype_lower`, `ctype_print`, `ctype_punct`, `ctype_space`, `ctype_upper`, `strnatcmp`, `strnatcasecmp`, `escapeshellarg`, `strip_tags`, `parse_url`, `sort`, `rsort`, `asort`, `arsort`, `ksort`, `krsort`, `substr_compare`, `pathinfo` | `{reads-global.locale}` as the upper bound the **call** decides (below) |
+| `strftime` | `{reads-global.locale, reads-global.timezone, nondeterministic.time}` (the locale half is decided by the format, below; the clock is dropped by a literal timestamp, below) |
+| `gmstrftime` | `{reads-global.locale, nondeterministic.time}` (it formats UTC and reads no zone) |
+| `date`, `idate`, `mktime`, `strtotime`, `getdate`, `localtime` | `{reads-global.timezone, nondeterministic.time}` (S6b-1: every call reads the timezone cell; the clock only where the timestamp is left out, below) |
+| `gmdate`, `gmmktime` | `{nondeterministic.time}` as the upper bound a supplied timestamp drops to `{}` (below) |
+| `date_default_timezone_get`, `date_default_timezone_set` | `{reads-global.timezone}`, `{writes-global.timezone}` |
+| `date_create`, `date_create_immutable`, `date_create_from_format`, `date_create_immutable_from_format` | `{reads-global.timezone, nondeterministic.time}` as the upper bound the **string, format and zone object** decide (S6b-2, below); the constructors' per-method rows are the same |
+| `strval`, `settype`, `implode`, `join`, `json_encode`, `serialize` | `{reads-global.precision}` as the upper bound the **value rendered** decides (S6a, below) |
 | `bcceil`, `bcfloor`, `bcround`; a built `DateTime`'s or `DateTimeImmutable`'s readers and setters (`format`, `getTimestamp`, `getTimezone`, `getOffset`, `setTimestamp`, `setTime`, `setDate`, `setISODate`, `setTimezone`; `modify` stays a gap below PHP 8.3, ADR-0101 §3.20); `DateTime::createFromTimestamp`; `DateTimeZone`'s constructor, `getName` and `getOffset` | `{}`, witnessed under two default zones and two clocks (ADR-0101 §3.20). A `string` argument on a `new` receiver stays blind in coercive code, and a throw is the throw table's, not this row's |
-| `print_r`, `var_export`, `var_dump`, `debug_zval_dump` | `{io.output.buffer, global.read.setting.precision}`; `print_r` and `var_export` in return mode narrow to `{global.read.setting.precision}` (S6a, below) |
-| `preg_match`, `preg_match_all`, `preg_replace`, `preg_replace_callback`, `preg_replace_callback_array`, `preg_filter`, `preg_split`, `preg_grep` | `{global.read.setting.locale}` as the upper bound the **literal pattern** decides (S5, below). `preg_quote` compiles nothing and keeps its empty row; `preg_last_error` and `preg_last_error_msg` have no row |
+| `print_r`, `var_export`, `var_dump`, `debug_zval_dump` | `{io.output.buffer, reads-global.precision}`; `print_r` and `var_export` in return mode narrow to `{reads-global.precision}` (S6a, below) |
+| `preg_match`, `preg_match_all`, `preg_replace`, `preg_replace_callback`, `preg_replace_callback_array`, `preg_filter`, `preg_split`, `preg_grep` | `{reads-global.locale}` as the upper bound the **literal pattern** decides (S5, below). `preg_quote` compiles nothing and keeps its empty row; `preg_last_error` and `preg_last_error_msg` have no row |
 | `ctype_digit`, `ctype_xdigit` | none: C fixes their sets in every locale and no byte moved, so they read no setting that changes an answer (left uncatalogued, not certified) |
-| `bcadd`, `bccomp`, `bcdiv`, `bcdivmod`, `bcmod`, `bcmul`, `bcpow`, `bcpowmod`, `bcsqrt`, `bcsub` | `{global.read.setting.ini}` as the upper bound the **`$scale`** decides (S6e, below) |
-| `bcscale`, `error_reporting` | `{global.read.setting.ini, global.write.setting.ini}`: the old value is read on every call, and the write happens when a non-`null` value is given (S6e) |
-| `get_include_path`, `set_include_path` | `{global.read.setting.ini}`, and `{global.read.setting.ini, global.write.setting.ini}` for `set_include_path`, which returns the old value |
-| `set_time_limit` | `{global.write.setting.ini}` (it writes `max_execution_time`, which `ini_get` then reports) |
-| `ini_get_all` | `{global.read.setting}`: its default lists every entry, `precision` and `date.timezone` among them (S6e) |
-| `setlocale` | `{global.write.setting.locale, global.read.setting.env}` (the argument-blind row: the write, and the environment block read for `''` and `null`, on the env cell since #1020; a call with exactly two arguments whose locale is a written non-empty string other than `'0'` narrows to `{global.write.setting.locale}`, and the exact string `'0'`, the query form, narrows to `{global.read.setting.locale}` with no write (ADR-0101 D6, `narrowed_setlocale_labels`; `"0\0x"` is not the query, php-src compares the whole string) |
+| `bcadd`, `bccomp`, `bcdiv`, `bcdivmod`, `bcmod`, `bcmul`, `bcpow`, `bcpowmod`, `bcsqrt`, `bcsub` | `{reads-global.ini}` as the upper bound the **`$scale`** decides (S6e, below) |
+| `bcscale`, `error_reporting` | `{reads-global.ini, writes-global.ini}`: the old value is read on every call, and the write happens when a non-`null` value is given (S6e) |
+| `get_include_path`, `set_include_path` | `{reads-global.ini}`, and `{reads-global.ini, writes-global.ini}` for `set_include_path`, which returns the old value |
+| `set_time_limit` | `{writes-global.ini}` (it writes `max_execution_time`, which `ini_get` then reports) |
+| `ini_get_all` | `{reads-global}`: its default lists every entry, `precision` and `date.timezone` among them (S6e) |
+| `setlocale` | `{writes-global.locale, reads-global.env}` (the argument-blind row: the write, and the environment block read for `''` and `null`, on the env cell since #1020; a call with exactly two arguments whose locale is a written non-empty string other than `'0'` narrows to `{writes-global.locale}`, and the exact string `'0'`, the query form, narrows to `{reads-global.locale}` with no write (ADR-0101 D6, `narrowed_setlocale_labels`; `"0\0x"` is not the query, php-src compares the whole string) |
 
 **The time family** (S6b-1, `setting_reads/clock.rs` in `steins-catalog`; ADR-0101 §3.14). The row was
-`nondet.time`, argument-blind. The two causes it joined are now apart. The zone is read on every call by `date`,
+`nondeterministic.time`, argument-blind. The two causes it joined are now apart. The zone is read on every call by `date`,
 `idate`, `mktime`, `strtotime`, `getdate`, `localtime` and `strftime` (`get_timezone_info()`; `strtotime('… UTC')`
 and `strtotime('@0')` read it though their value is stable), and the clock only where the timestamp is left out
-(`if (ts_is_null) ts = php_time()`), so the row is the upper bound `{global.read.setting.timezone, nondet.time}`
-and a **clock gate** (`ClockGate`, `clock_gate`) drops `nondet.time` where the call shows its timestamp as an
+(`if (ts_is_null) ts = php_time()`), so the row is the upper bound `{reads-global.timezone, nondeterministic.time}`
+and a **clock gate** (`ClockGate`, `clock_gate`) drops `nondeterministic.time` where the call shows its timestamp as an
 integer literal or constant, or by any argument shown **not `null`** at the call (an `int` parameter that the frame never writes, `time()` or another call whose declared return excludes `null`, arithmetic, a cast, a property declared so; `NullEvidence` in `ConstArgs::timestamps`, read by `Frame::non_null`): `date($f, 0)` is
-`{global.read.setting.timezone}`, `date($f)` and `date($f, null)` are both, `gmdate($f, 0)` is `{}` and `gmdate($f)`
-is `{nondet.time}`. The deciding argument is the timestamp (position 1 for `date`, `idate`, `gmdate`, `strftime`,
+`{reads-global.timezone}`, `date($f)` and `date($f, null)` are both, `gmdate($f, 0)` is `{}` and `gmdate($f)`
+is `{nondeterministic.time}`. The deciding argument is the timestamp (position 1 for `date`, `idate`, `gmdate`, `strftime`,
 `gmstrftime` and `strtotime`'s base; 0 for `getdate` and `localtime`); `gmmktime` reads the clock unless all six
 fields are shown supplied; `mktime` is **ungated** and keeps the clock at every arity, because the seed's DST
 flag, taken from the current time, still decides the repeated hour of a fall-back transition. A timestamp that
@@ -322,7 +322,7 @@ call that reads a setting is neither folded nor remembered.
 DateTime(...)`, `new DateTimeImmutable(...)`, the static `createFromFormat` factories and the four `date_create*`
 spellings run `php_date_initialize`, which reads the default zone unless a `DateTimeZone` is passed and the clock on
 every call, and copies from the clock and the zone only the fields the string leaves out. The row is the upper bound
-`{global.read.setting.timezone, nondet.time}` and a **date gate** (`DateGate`, `date_gate`, `date_method_gate`)
+`{reads-global.timezone, nondeterministic.time}` and a **date gate** (`DateGate`, `date_gate`, `date_method_gate`)
 drops each read the call rules out. The zone goes for a zone object shown not `null` (the parameter is
 `?DateTimeZone`, and any other value throws first), and for a literal whose every field and zone is its own: an `@`
 timestamp, an absolute `YYYY-MM-DD` date (optionally with a time) followed by ` UTC`, ` GMT`, `Z` or an offset, or a
@@ -341,7 +341,7 @@ utc'`, `'now +01:00'`) still copies the default zone's wall clock for the fields
 **The float renderers** (S6a, `setting_reads/precision.rs` in `steins-catalog`; ADR-0101 §3.15). A float becomes
 text through `precision` (`strval`, `settype` to a string, `implode`, `print_r`) or `serialize_precision`
 (`var_export`, `json_encode`, `serialize`, `var_dump`, `debug_zval_dump`); the catalog gives both the one
-`global.read.setting.precision` label. The read is **value-conditional**: a renderer reads the entry only if the
+`reads-global.precision` label. The read is **value-conditional**: a renderer reads the entry only if the
 value it renders is a float, so the row is the upper bound and a **precision gate** (`PrecisionGate`,
 `precision_gate`) names which positions are rendered and how deep the renderer reads each (`RenderDepth`): `Value`
 (`strval`, `settype`, `implode`'s separator: converted whole, an array is `"Array"`), `Elements` (`implode`'s array:
@@ -402,8 +402,8 @@ the function handed over as a callback are the `value-dependent-read` gap and no
 
 **The setting cells and the ini names** (S6-core, `SettingCell`, `ini_cell` and `narrowed_ini_labels` in
 `steins-catalog`'s `setting.rs`). `SettingCell` is the roster of ADR-0101 §2.3 (`Locale`, `Precision`,
-`Timezone`, `Env`, `Encoding`, `Ini`), each with the label pair `global.read.setting.<cell>` and
-`global.write.setting.<cell>`; a call-decided gate names its cell (`SettingReadGate::cell`), and the effects
+`Timezone`, `Env`, `Encoding`, `Ini`), each with the label pair `reads-global.<cell>` and
+`writes-global.<cell>`; a call-decided gate names its cell (`SettingReadGate::cell`), and the effects
 pass drops the label that cell spells. Seven labels join the registry with the first rows that colour them:
 the reads of `timezone`, `encoding` and `ini` and the writes of `precision`, `timezone`, `encoding` and `ini`
 (the precision read was S3's). The `env` pair joined the registry with its first rows, `getenv` and `putenv` (S6c). Registering a label is not inert: `effect.unknown-label` stops firing on it, did-you-mean suggestions can
@@ -412,11 +412,11 @@ functions with a **literal option name** (`ini_call`, `narrowed_ini_labels`): `i
 that owns the name, `ini_set` and `ini_alter` (an alias of `ini_set`; it had no row, as `ini_restore` had none) with two
 arguments read **and** write it (`zif_ini_set` returns the old value, via `zend_ini_get_value`, unconditionally), and
 `ini_restore` (one argument) writes it, so `ini_set('precision', '3')` is
-`{global.read.setting.precision, global.write.setting.precision}` where the argument-blind row is `{global.write}`.
+`{reads-global.precision, writes-global.precision}` where the argument-blind row is `{writes-global}`.
 The value an `ini_set` or `ini_alter` stores is converted to a string first, and a float goes through `precision`: on
 the narrowed path the value is held to the three-way rule over S3's float evidence (`ConstArgs::float_evidence` now
 also carries `ini_set` and `ini_alter`, `site/setting.rs`'s `ini_value_read`): a float adds the proven
-`global.read.setting.precision`, a value shown no float adds nothing, any other is `value-dependent-read`. The names are exact
+`reads-global.precision`, a value shown no float adds nothing, any other is `value-dependent-read`. The names are exact
 (the engine finds an entry by a case-sensitive lookup) and each is in php-src's table of entries that feed a
 reader: `precision` and `serialize_precision` (precision); `date.timezone` (timezone); `iconv.{internal,input,output}_encoding` and
 `mbstring.{language,detect_order,http_input,http_output,substitute_character,strict_detection}` (encoding);
@@ -425,14 +425,14 @@ reader: `precision` and `serialize_precision` (precision); `date.timezone` (time
 encoding; S6-core left them on the coarse row for that reason and S6d maps them to the encoding cell, which holds the
 mb-regex state. A name no cell owns, a name the call
 does not spell as a literal (a variable, a concatenation, a constant, a named or spread argument list), a count
-that is not the function's own and an ini function handed over as a callback keep the coarse `global.read` or
-`global.write`, which prefix subsumption already makes admissible wherever the cell is. `ini_get_all` and the
+that is not the function's own and an ini function handed over as a callback keep the coarse `reads-global` or
+`writes-global`, which prefix subsumption already makes admissible wherever the cell is. `ini_get_all` and the
 cells' builtin readers and writers are later slices'.
 
 **The encoding readers** (S6d, `setting_reads/encoding.rs` in `steins-catalog`; ADR-0101 §3.13). The cell is the
 default character set and the mbstring state a call reads without being handed it. The 42 functions whose generated
 parameter list names an `encoding` or `from_encoding` and take it as an optional string carry
-`global.read.setting.encoding` as an upper bound, and the gate (`SettingReadGate`, kind `Encoding`) reads the
+`reads-global.encoding` as an upper bound, and the gate (`SettingReadGate`, kind `Encoding`) reads the
 argument at the position the generated table gives: omitted or `null` is the proven read; a literal name drops it
 for the **plain** `mb_*` class (`mb_strlen`, `mb_strwidth`, `mb_strpos`, `mb_strrpos`, `mb_stripos`, `mb_strripos`,
 `mb_substr_count`, `mb_strcut`, `mb_check_encoding`, `mb_chr`, `mb_ord`), and leaves it undecided for the 21
@@ -454,19 +454,19 @@ the mb-regex encoding and options), with no gate; `mb_ereg` and `mb_eregi` also 
 
 **The residue cell** (S6e, `setting_reads/ini.rs` in `steins-catalog`; ADR-0101 §3.16). The cell is the ini entries no
 other cell owns: `bcmath.scale`, `include_path`, `error_reporting` and `max_execution_time`. The ten bcmath functions
-with a `$scale` carry `global.read.setting.ini` as an upper bound, and the gate reads the scale at the position the
+with a `$scale` carry `reads-global.ini` as an upper bound, and the gate reads the scale at the position the
 generated table names (`param_facts_generated.rs`; `bcsqrt` at 1, `bcpowmod` at 3, the rest at 2): omitted or `null`
 is the read, and a value shown not to be `null` (a literal, a typed parameter, arithmetic) drops it, through the same
 null evidence the time family uses (`ConstArgs::timestamps`, which a residue call now records too). A scale the scan
-cannot show keeps the label, as the clock gate keeps `nondet.time`: no `value-dependent-read` gap is raised, because
+cannot show keeps the label, as the clock gate keeps `nondeterministic.time`: no `value-dependent-read` gap is raised, because
 the label is the upper bound there. `bcscale` and `error_reporting` return the old value, so they read on every call,
 and they write only when the argument is given and is not `null`; both gate kinds are `Ini` in `SettingReadGate`.
 `bcceil`, `bcfloor` and `bcround` take no scale and read nothing (witnessed), so they carry the empty row (ADR-0101 §3.20, which supersedes §3.16's "no row"). `set_time_limit`
 writes `max_execution_time` and reads nothing, and `set_include_path` reads and writes its entry. `ini_get_all` lists
-every entry, so it reads the parent `global.read.setting` and no one cell. `ini_restore` and `ini_set` of a name the
+every entry, so it reads the parent `reads-global` and no one cell. `ini_restore` and `ini_set` of a name the
 call does not spell keep the coarse row (S6-core). The `@` operator sets `error_reporting` for the call it silences
 without touching the ini entry, so `@error_reporting()` is `4437` while `ini_get('error_reporting')` is unchanged; the
-operator is not coloured (D4), and the read of `error_reporting()` is the cell's either way. The other readers of `include_path` are not coloured either: `include`/`require` resolve through it, `fopen`, `file_get_contents` and the other stream openers read it with `$use_include_path`, and `stream_resolve_include_path` and `spl_autoload` read it; the openers keep `io.fs.read` alone and the last two still have no row.
+operator is not coloured (D4), and the read of `error_reporting()` is the cell's either way. The other readers of `include_path` are not coloured either: `include`/`require` resolve through it, `fopen`, `file_get_contents` and the other stream openers read it with `$use_include_path`, and `stream_resolve_include_path` and `spl_autoload` read it; the openers keep `io.files.read` alone and the last two still have no row.
 
 `fprintf` and `vfprintf` still have no row. Both reads of a printf row are **conditional on the
 call** (`'%d'` reads neither), so the row is an upper bound and not a claim about every call: the
@@ -510,10 +510,10 @@ the answer (ADR-0101 §3.2 and D4, ADR-0021's 2026-10-03 note on call-site refin
   vector is `Nested` only when some conversion is `%s`. A format the parser cannot read, or
   that is not a literal, leaves the row.
 - **The locale read.** A literal format with an `f`, `g` or `G` proves
-  `global.read.setting.locale`; one with none drops it; a format that is not a literal, or that the
+  `reads-global.locale`; one with none drops it; a format that is not a literal, or that the
   parser cannot read, is the `value-dependent-read` gap and no label.
 - **The `precision` read** is three-way at each `%s` of a literal format. A value **shown a float**
-  proves `global.read.setting.precision`; values all **shown no float** drop it; any other value is
+  proves `reads-global.precision`; values all **shown no float** drop it; any other value is
   the `value-dependent-read` gap, recorded beside any `user-code-reach` the value carries. A
   non-literal format, a callback use of a printf name and a vector's elements are the gap too. A
   position the call does not supply renders nothing (`ArgumentCountError`).
@@ -547,11 +547,11 @@ read-and-relay pair `readfile`/`fpassthru`, the output-relaying
 resource-taking `fread` / `fgets` / `fwrite` / `fputs`, and the stat-and-unlink
 family `unlink` / `mkdir` / `rmdir` / `touch` / `scandir` / `file_exists` /
 `is_file` / `is_dir` all reach whatever the stream layer resolves their argument
-to, so the argument-blind row can only be the `io` parent; a row of `io.fs.read`
-would hide a network read under an `io.fs.read` envelope, which is precisely the
+to, so the argument-blind row can only be the `io` parent; a row of `io.files.read`
+would hide a network read under an `io.files.read` envelope, which is precisely the
 upper-bound contract's failure mode. The stat-and-unlink family is no exception
 — `unlink('ssh2.sftp://…')` deletes over the network, `file_exists('ftp://…')`
-stats over it — so **no argument-blind row in this table produces an `io.fs.*`
+stats over it — so **no argument-blind row in this table produces an `io.files.*`
 label any more**; `session_start`'s composite is the one place that label
 survives arg-blind, and its default handler does write a real session file.
 `narrowed_stream_labels` below is what gives the precise labels back.
@@ -566,18 +566,18 @@ Recorded imprecisions, stated rather than hidden:
   `io.output.buffer`: whether an output buffer captures a relayed child's
   output is not settled, and ADR-0083 puts split evidence on the side a future
   masking cannot deduct. None of the three is wrapper-capable, so all three keep
-  their precise transport component (`io.process`, `io.net`).
+  their precise transport component (`io.process`, `io.network`).
 - The `ob_start` family is deliberately absent — widening to unknown effect is
   sound until masking exists (ADR-0083).
 - `sleep` / `usleep` are `io` — an observable timing side effect, closest to the
   `io` root among the initial labels.
-- `srand` / `mt_srand` / `clearstatcache` are `global.write`: all three replace
+- `srand` / `mt_srand` / `clearstatcache` are `writes-global`: all three replace
   process-global state (the RNG generator, the engine's stat cache). Drawing
-  from the RNG stays `nondet.random` — seeding writes the state a draw reads,
+  from the RNG stays `nondeterministic.random` — seeding writes the state a draw reads,
   and conflating the two would lose both.
 - `exit` / `die` are **language constructs**, not functions; they never reach
   this table and are detected structurally. So are `eval` (the `eval` label)
-  and the four inclusion constructs (`io.fs.read`), each of which also taints
+  and the four inclusion constructs (`io.files.read`), each of which also taints
   exhaustiveness (ADR-0046 amendment).
 
 ## `narrowed_stream_labels(name, first, second)` — call-site narrowing
@@ -593,17 +593,17 @@ all for the rest.
 
 Each target is read through **its own role's** direction. That is what makes a
 two-target row honest: `copy($from, $to)` reads one path and writes the other, so
-`copy('/a', '/b')` is `["io.fs.read", "io.fs.write"]` and
-`copy('https://…', '/b')` is `["io.net.http", "io.fs.write"]`. `rename` writes on
+`copy('/a', '/b')` is `["io.files.read", "io.files.write"]` and
+`copy('https://…', '/b')` is `["io.network.http", "io.files.write"]`. `rename` writes on
 both sides — it moves a directory entry and reads no contents — so its proven
-pair collapses to `io.fs.write`.
+pair collapses to `io.files.write`.
 
 | target | narrowed to |
 | --- | --- |
-| no scheme (a plain path), `file://`, `zlib://`, `phar://`, `glob://`, `compress.*://`, `php://temp` | that target's own direction — `io.fs.read` for `file_get_contents`/`readfile`/`fread`/`fgets`/`scandir`/`file_exists`/`is_file`/`is_dir` and for `copy`'s source, `io.fs.write` for `file_put_contents`/`fwrite`/`fputs`/`unlink`/`mkdir`/`rmdir`/`touch`, for `copy`'s destination and for both of `rename`'s, and for `fopen` the mode (`r` → read, `w`/`a`/`x`/`c` → write, a `+` or an unprovable mode → the parent `io.fs`) |
-| `http://`, `https://` | `io.net.http` |
-| `ftp://`, `ftps://`, `ssh2.*://`, `tcp://`, `udp://`, `ssl://`, `tls://` | `io.net` |
-| `unix://`, `udg://` | `io.ipc` — a domain socket is cross-process state, not network transport |
+| no scheme (a plain path), `file://`, `zlib://`, `phar://`, `glob://`, `compress.*://`, `php://temp` | that target's own direction — `io.files.read` for `file_get_contents`/`readfile`/`fread`/`fgets`/`scandir`/`file_exists`/`is_file`/`is_dir` and for `copy`'s source, `io.files.write` for `file_put_contents`/`fwrite`/`fputs`/`unlink`/`mkdir`/`rmdir`/`touch`, for `copy`'s destination and for both of `rename`'s, and for `fopen` the mode (`r` → read, `w`/`a`/`x`/`c` → write, a `+` or an unprovable mode → the parent `io.files`) |
+| `http://`, `https://` | `io.network.http` |
+| `ftp://`, `ftps://`, `ssh2.*://`, `tcp://`, `udp://`, `ssl://`, `tls://` | `io.network` |
+| `unix://`, `udg://` | `io.process.ipc` — a domain socket is cross-process state, not network transport |
 | `expect://` | `io.process` |
 | `php://output` | `io.output.buffer` |
 | `php://stdout`, `php://stderr` | `io.output.stdout`, `io.output.stderr` |
@@ -673,7 +673,7 @@ that route, and the body that registered the class holds the gap.
 
 Constructor rows (`__construct`, issue #804) are what `new C(...)` and a
 subclass's `parent::__construct(...)` run: `PDO` is `io.db`, `DateTime` and
-`DateTimeImmutable` are `{global.read.setting.timezone, nondet.time}` as the
+`DateTimeImmutable` are `{reads-global.timezone, nondeterministic.time}` as the
 upper bound their call decides (S6b-2, above), and every engine `Throwable`, the SPL
 containers, `ArrayObject`, `WeakMap`, `DateInterval` and `stdClass` are pure. The
 `Throwable` accessors (`getMessage`, `getCode`, `getFile`, `getLine`,

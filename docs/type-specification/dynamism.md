@@ -16,7 +16,7 @@ it identifies precisely which *claims* they invalidate and withholds those.
 
 The dam below is about names; the effect lane answers separately, per
 function-like (ADR-0046 amendment, owner ruling 2026-09-26). An `eval(...)` is
-a proven `eval` effect and an `include`/`require` a proven `io.fs.read`, each at
+a proven `eval` effect and an `include`/`require` a proven `io.files.read`, each at
 its own span, and each also marks the containing body non-exhaustive, since the
 code it runs is unseen: `effects: {eval, …?}`. A pure envelope over either is
 exceeded. The vendor presumption and the in-universe path proof below do not

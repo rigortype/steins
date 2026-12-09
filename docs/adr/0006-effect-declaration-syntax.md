@@ -1,5 +1,8 @@
 # Effect envelopes are spelled as native attributes; @throws stays Throwable-only
 
+> Amended 2026-12-10 by ADR-0107: the effect vocabulary of the labels named in this ADR's family
+> now lives in ADR-0107 (PHPStan 2.4's spelling); this ADR's body names no retiring label.
+
 **Amended by ADR-0082**: the refusal of a docblock spelling is narrowed —
 upstream's own purity tags, parameterized with effect labels at upstream's
 suggestion, are admitted as the *unchecked* interop spelling of an envelope

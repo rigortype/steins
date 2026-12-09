@@ -1,5 +1,9 @@
 # Output is an ambient channel under `io`, split by ob_start-capturability
 
+> Amended 2026-12-10 by ADR-0107: `io.output.header` leaves the family (to
+> `writes-global.headers`, ADR-0107 slice S2) and the two retirement rows are re-pointed; "bare
+> `io` admits output" stands and no longer covers headers.
+
 Issue #316. Status: **accepted 2026-08-12, owner-decided.** **Amends ADR-0008
 and ADR-0018** — the `output` root of the initial lattice is retired and its
 meaning re-hung under `io`; the taxonomy's shape rules (dot paths, prefix
