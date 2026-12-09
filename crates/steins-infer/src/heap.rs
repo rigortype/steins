@@ -35,6 +35,7 @@ use crate::env::{
 use crate::project::Diagnostic;
 use crate::refine::seed_fact;
 use crate::return_arms::mentioned_templates;
+use crate::site::may_stand_in;
 use crate::walk::WalkCx;
 
 /// Allocate a fresh heap object for `new Class(args)` (ADR-0036) into the walk's
@@ -986,6 +987,61 @@ pub(crate) fn write_misses_declared_slot(
     }
 }
 
+/// Whether a class that can stand in for `class` may take a write to `prop` somewhere
+/// other than the declared slot (issue #1219): the receiver is only bounded by
+/// `class`, and a subclass may redeclare the property with a `set` hook that takes a
+/// wider type than the declared one, or declare a `__set` that catches the write once
+/// the slot is `unset()`. The declared type proves nothing about either: PHP runs
+/// `$s->n = "5"` on an `int $n` slot cleanly when the object is a `Sub` whose
+/// `set(int|string $v)` hook accepts it.
+///
+/// The universe is read off the table the operator resolver asks the same question
+/// of ([`Index::magic_property_classes`], ADR-0099 §4.4), with the same answers:
+///
+/// * a class whose own body or readable traits hook `prop` counts unless the walk
+///   shows it is not the bound ([`may_stand_in`]), whatever the hook's parameter type
+///   is: the persisted class table records that a property is hooked, not what its
+///   `set` accepts;
+/// * a class that may declare `__set`, or whose trait composition the index cannot
+///   read, counts only when the walk shows it **is** the bound, so one unrelated
+///   class with an unreadable parent or trait does not silence every write;
+/// * a class the index holds under more than one declaration counts only when the walk
+///   shows it **is** the bound (`subclass_hooks_property`'s answer for it), which an
+///   ambiguous intermediate parent never shows;
+/// * an anonymous class that extends the bound counts, whatever its body declares.
+///
+/// A `final` class or an enum has no subclass to ask about.
+///
+/// [`Index::magic_property_classes`]: crate::project::Index::magic_property_classes
+pub(crate) fn subclass_may_hook_property(cx: &Cx, class: &str, prop: &str) -> bool {
+    if cx.class_has_no_subclass(class) {
+        return false;
+    }
+    let counts = |sub: &str| {
+        // A class the index holds under more than one declaration cannot be read: it
+        // counts only when shown to be the bound, as the operator resolver reads it.
+        let Some((file, cd)) = cx.find_class(sub) else { return cx.is_a(sub, class) == IsA::Yes };
+        if cd.is_interface {
+            return false;
+        }
+        let held = cx.held_property(file, cd, prop);
+        let hooks = cx.class_body_hooked(sub, prop)
+            || held.as_ref().is_ok_and(|h| h.is_some_and(|p| p.hooked && !p.is_static));
+        if hooks && may_stand_in(cx, sub, class) {
+            return true;
+        }
+        (held.is_err() || may_declare_magic_set(cx, file, cd, &mut HashSet::new()))
+            && cx.is_a(sub, class) == IsA::Yes
+    };
+    cx.index
+        .magic_property_classes()
+        .iter()
+        .any(|sub| !sub.eq_ignore_ascii_case(class) && counts(sub))
+        || cx.index.anonymous_subclass_parents().iter().any(|parent| {
+            parent.eq_ignore_ascii_case(class) || cx.is_a(parent, class) == IsA::Yes
+        })
+}
+
 /// Whether a class-like may hold a `__set`: it declares or aliases one itself, or a
 /// trait it uses does, through the trait's own `use`s. A trait the index cannot
 /// resolve uniquely may hold anything, so it answers `true`; a trait already
@@ -1049,7 +1105,9 @@ pub(crate) fn apply_prop_assign(
     };
     // A binding may name a heap resource rather than an object (ADR-0097 §2.3);
     // `$h->p = …` on a handle is a runtime error with no property to record.
-    let Some(class) = store.heap.get(&id).map(|o| o.class.clone()) else {
+    let Some((class, class_is_exact)) =
+        store.heap.get(&id).map(|o| (o.class.clone(), o.class_exact))
+    else {
         return;
     };
 
@@ -1114,6 +1172,9 @@ pub(crate) fn apply_prop_assign(
         && let Some(ty) = pd.ty.as_ref()
         && let Some(lit) = native_value.as_ref()
         && is_type_error(cx, ty, lit)
+        // A receiver known only as a lower bound may be a subclass whose `set` hook
+        // accepts the value (issue #1219).
+        && (class_is_exact || !subclass_may_hook_property(cx, &class, prop))
     {
         let pos = cx.tree().position(span_start);
         let mode = if cx.strict() { "strict" } else { "coercive" };
@@ -1126,7 +1187,8 @@ pub(crate) fn apply_prop_assign(
             column: pos.column,
             message: format!(
                 "Cannot assign {} to property {}::${} of type {} — proven TypeError ({} mode)",
-                lit.render(), simple_class(&class), prop, ty.render(), mode,
+                lit.render(), simple_class(&cx.class_display_fqn(&class)), prop, ty.render(),
+                mode,
             ),
         });
         native_fired = true;
@@ -1171,7 +1233,7 @@ pub(crate) fn apply_prop_assign(
                 column: pos.column,
                 message: format!(
                     "value {rendered} assigned to property {}::${prop} violates declared @var {var_ty} — declared contract violation",
-                    simple_class(&class),
+                    simple_class(&cx.class_display_fqn(&class)),
                 ),
             });
         }
