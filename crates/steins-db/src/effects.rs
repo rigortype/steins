@@ -6,7 +6,7 @@
 //! `[effects.attribution]` is **fact** — what a symbol's effects are *for*,
 //! changing no judgment on its own but giving policy something precise to grip
 //! (so the same `time()` call is distinguishable by logging facade vs. business
-//! logic). Neither half touches the proven lane: `time()` stays `nondet.time`,
+//! logic). Neither half touches the proven lane: `time()` stays `nondeterministic.time`,
 //! `annotate` shows every label — tolerance lives at the judgment, which is
 //! what makes it reversible per question (ADR-0084's three invariants).
 //!
@@ -111,7 +111,7 @@ impl EffectsPolicy {
     }
 
     /// Whether `label` is covered by the tolerance under ADR-0018 prefix
-    /// subsumption — tolerating `io.fs` covers a proven `io.fs.write`.
+    /// subsumption — tolerating `io.files` covers a proven `io.files.write`.
     ///
     /// Policy half only: the built-in, unconditional `mutate.local` tolerance
     /// is not spelled here (ADR-0084 §2) — it's a property of the language, not
@@ -175,6 +175,37 @@ impl EffectsPolicy {
         )
     }
 
+    /// The **retired spellings** the policy's own vocabulary carries (ADR-0107,
+    /// ADR-0083's retirement mechanism), one sentence each in deterministic order:
+    /// a `tolerated` entry or an attribution value that is a retired label, or a
+    /// refinement of one (`io.fs.s3` under the retired `io.fs`).
+    ///
+    /// Unlike an unknown label, which [`Self::label_notices`] keeps as a notice, a
+    /// retired spelling is a configuration error: it names a label that stopped
+    /// existing, so a stale list would otherwise discharge nothing in silence and
+    /// let every tolerated finding return. The caller refuses to run on a non-empty
+    /// answer (exit 2).
+    #[must_use]
+    pub fn retired_spellings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for label in &self.tolerated {
+            if let Some(sentence) = retirement_sentence(label) {
+                out.push(format!("steins.toml [effects] tolerated: {sentence}"));
+            }
+        }
+        for entry in self.attribution.values() {
+            for label in &entry.labels {
+                if let Some(sentence) = retirement_sentence(label) {
+                    out.push(format!(
+                        "steins.toml [effects.attribution] \"{}\": {sentence}",
+                        entry.spelling
+                    ));
+                }
+            }
+        }
+        out
+    }
+
     /// Load-time complaints about the policy's own vocabulary (ADR-0084 §5), in
     /// deterministic order: one line per `tolerated` entry or attribution value
     /// [`Self::registry_view`] doesn't know, with the same nearest-suggestion
@@ -183,18 +214,23 @@ impl EffectsPolicy {
     /// An unknown label is reported and **kept**: it subsumes nothing in the
     /// taxonomy and discharges nothing, so the error direction is more findings
     /// rather than fewer — worth a word on stderr, never worth refusing to run.
+    /// A **retired** spelling is the exception ([`Self::retired_spellings`]): the
+    /// checking surfaces refuse it before they get here, and a surface that reads
+    /// the file leniently (`transform`, MCP) still names it.
     #[must_use]
     pub fn label_notices(&self, base: &LabelRegistry) -> Vec<String> {
         let view = self.registry_view(base);
         let mut out = Vec::new();
         let mut complain = |label: &str, where_: &str| {
+            if let Some(sentence) = retirement_sentence(label) {
+                out.push(format!("steins.toml {where_}: {sentence}"));
+                return;
+            }
             if view.is_known(label) {
                 return;
             }
-            let suggestion = steins_catalog::retired_label(label)
-                .map(|r| format!(" — write {}", r.guidance))
-                .or_else(|| view.nearest(label).map(|s| format!(" — did you mean '{s}'?")))
-                .unwrap_or_default();
+            let suggestion =
+                view.nearest(label).map(|s| format!(" — did you mean '{s}'?")).unwrap_or_default();
             out.push(format!("steins.toml {where_}: unknown effect label '{label}'{suggestion}"));
         };
         for label in &self.tolerated {
@@ -212,6 +248,20 @@ impl EffectsPolicy {
     fn labels_at(&self, key: &str) -> &[String] {
         self.attribution.get(key).map_or(&[], |e| e.labels.as_slice())
     }
+}
+
+/// The retirement sentence for `label` when it is a retired spelling or a refinement of
+/// one (ADR-0107), the same wording the declaration check gives.
+fn retirement_sentence(label: &str) -> Option<String> {
+    let r = steins_catalog::retired_label_under(label)?;
+    Some(if r.spelling == label {
+        format!("effect label '{label}' was retired, so write {}", r.guidance)
+    } else {
+        format!(
+            "effect label '{label}' is under '{}', which was retired, so write {}",
+            r.spelling, r.guidance
+        )
+    })
 }
 
 /// One attribution key as it is stored and looked up: no leading `\`, ASCII
@@ -253,9 +303,9 @@ mod tests {
 
     #[test]
     fn tolerance_follows_prefix_subsumption() {
-        let p = EffectsPolicy::new(vec!["io.fs".to_owned()], Vec::new());
-        assert!(p.tolerates("io.fs"));
-        assert!(p.tolerates("io.fs.write"));
+        let p = EffectsPolicy::new(vec!["io.files".to_owned()], Vec::new());
+        assert!(p.tolerates("io.files"));
+        assert!(p.tolerates("io.files.write"));
         assert!(!p.tolerates("io"), "a child does not tolerate its parent");
         assert!(!p.tolerates("io.fsx"), "subsumption is segment-aware");
     }
@@ -276,11 +326,11 @@ mod tests {
 
     #[test]
     fn an_unknown_tolerated_label_is_named_with_a_suggestion() {
-        let p = EffectsPolicy::new(vec!["io.netw".to_owned()], Vec::new());
+        let p = EffectsPolicy::new(vec!["io.netwrok".to_owned()], Vec::new());
         let notices = p.label_notices(&LabelRegistry::builtin());
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(notices[0].contains("'io.netw'"), "{}", notices[0]);
-        assert!(notices[0].contains("did you mean 'io.net'"), "{}", notices[0]);
+        assert!(notices[0].contains("'io.netwrok'"), "{}", notices[0]);
+        assert!(notices[0].contains("did you mean 'io.network'"), "{}", notices[0]);
     }
 
     #[test]
@@ -292,10 +342,53 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_spelling_is_a_configuration_error_not_a_notice_alone() {
+        let p = EffectsPolicy::new(
+            vec!["global.read.setting.locale".to_owned(), "io.network".to_owned()],
+            vec![("app_trace".to_owned(), vec!["nondet.time".to_owned(), "telemetry".to_owned()])],
+        );
+        assert_eq!(
+            p.retired_spellings(),
+            [
+                "steins.toml [effects] tolerated: effect label 'global.read.setting.locale' was \
+                 retired, so write reads-global.locale",
+                "steins.toml [effects.attribution] \"app_trace\": effect label 'nondet.time' was \
+                 retired, so write nondeterministic.time",
+            ]
+        );
+        // A merely unknown label and a current one are not retired.
+        let fine = EffectsPolicy::new(
+            vec!["io.netwrok".to_owned(), "reads-global.locale".to_owned()],
+            Vec::new(),
+        );
+        assert!(fine.retired_spellings().is_empty());
+    }
+
+    #[test]
+    fn a_refinement_under_a_retired_node_is_retired_too() {
+        let p = EffectsPolicy::new(vec!["io.fs.s3".to_owned()], Vec::new());
+        assert_eq!(
+            p.retired_spellings(),
+            ["steins.toml [effects] tolerated: effect label 'io.fs.s3' is under 'io.fs', which \
+              was retired, so write io.files"]
+        );
+    }
+
+    #[test]
+    fn the_declared_global_has_no_single_successor() {
+        let p = EffectsPolicy::new(vec!["global".to_owned()], Vec::new());
+        let [line] = p.retired_spellings().try_into().expect("one line");
+        assert!(
+            line.ends_with("reads-global and writes-global (there is no single label for both)"),
+            "{line}"
+        );
+    }
+
+    #[test]
     fn the_empty_policy_is_the_pre_adr_world() {
         let p = EffectsPolicy::none();
         assert!(p.is_empty());
-        assert!(!p.tolerates("nondet.time"));
+        assert!(!p.tolerates("nondeterministic.time"));
         assert!(p.function_attribution("anything").is_empty());
         assert!(p.label_notices(&LabelRegistry::builtin()).is_empty());
     }
