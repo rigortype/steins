@@ -420,3 +420,65 @@ fn the_id_is_suppressible_by_name() {
     );
     assert_eq!(outcome.suppressed, 1);
 }
+
+// Issue #1255 (S0): a hyphen inside a segment makes a hyphenated remainder a tag. Each shape
+// is a value-returning method of an `@phpstan-all-methods-pure` class whose body echoes.
+
+/// A class-level pure tag over one method whose docblock is `method_doc` and body echoes.
+fn hyphen_class(method_doc: &str) -> String {
+    format!(
+        "<?php\n/** @phpstan-all-methods-pure */\nclass C {{\n    /** {method_doc} */\n    \
+         public function m(): string {{ echo 'x'; return 'y'; }}\n}}\n"
+    )
+}
+
+fn exceeded_count(src: &str) -> usize {
+    of_id(src, EFFECT_ID).len()
+}
+
+#[test]
+fn a_lone_hyphenated_label_is_a_tag_that_wins_over_the_class_tag() {
+    // Before S0 the remainder was prose, the method had no tag, and the class tag reported.
+    let src = hyphen_class("@phpstan-impure side-effect");
+    assert_eq!(exceeded_count(&src), 0, "{:#?}", of_id(&src, EFFECT_ID));
+    // The unknown label in a lone list shows no label intent: silent on every profile.
+    assert!(of_id(&src, INTEROP_UNKNOWN_LABEL_ID).is_empty());
+}
+
+#[test]
+fn a_hyphenated_label_beside_a_known_sibling_reads_unspecified_and_reports_the_vocabulary() {
+    let src = hyphen_class("@phpstan-impure io.db, side-effect");
+    assert_eq!(exceeded_count(&src), 0, "one unknown member makes the list unspecified");
+    let d = one_vocabulary(&src);
+    assert!(d.message.contains("unknown effect label 'side-effect'"), "{}", d.message);
+    assert!(surfaced("contracts", &d));
+}
+
+#[test]
+fn the_unchanged_shapes_stay_as_they_were() {
+    // A lone far word was already a list; a known label still bounds; a near miss still hints.
+    assert_eq!(exceeded_count(&hyphen_class("@phpstan-impure database")), 0);
+    assert_eq!(exceeded_count(&hyphen_class("@phpstan-impure io.db")), 1);
+    let near = hyphen_class("@phpstan-impure io.db, io.netw");
+    assert!(one_vocabulary(&near).message.contains("did you mean 'io.net'?"));
+    // Spaces still end a list: prose stays no tag, so the class tag reports (bug #1265).
+    assert_eq!(exceeded_count(&hyphen_class("@phpstan-impure writes to the cache")), 1);
+}
+
+#[test]
+fn a_malformed_hyphen_is_still_no_tag() {
+    for tag in ["io-", "io--db", "-io"] {
+        let src = hyphen_class(&format!("@phpstan-impure {tag}"));
+        assert_eq!(exceeded_count(&src), 1, "`{tag}` is no tag, so the class tag reports");
+    }
+}
+
+#[test]
+fn a_parameter_list_is_a_trailing_comment_and_never_a_list() {
+    // `writes-args($a)` is the label `writes-args` plus a comment: a tag, unknown, silent.
+    let src = hyphen_class("@phpstan-impure writes-args($a)");
+    assert_eq!(exceeded_count(&src), 0);
+    // With a following label the remainder is no list at all: bare, no tag, class tag reports.
+    let bare = hyphen_class("@phpstan-impure writes-args($a), io.db");
+    assert_eq!(exceeded_count(&bare), 1);
+}

@@ -207,6 +207,31 @@ and `bound-label-unknown`.
 
 **Status: accepted 2026-08-12, owner-ratified.**
 
+## Amendment (2026-12-10): §4's segment admits a hyphen, and the parameter list is reserved
+
+Issue #1255, slice S0 of run #1254. §4's segment was
+`lowercase-letter { lowercase-letter | digit }`; it is now
+`lowercase-letter { lowercase-letter | digit | "-" ( lowercase-letter | digit ) }`.
+A hyphen sits inside a segment only: no leading, trailing or doubled hyphen,
+and it never separates segments. The label vocabulary is unchanged here; the
+slice only lets a hyphenated word be a label spelling at all.
+
+A parameter list is **not parsed**. `writes-args($a)` reads as the label
+`writes-args` and the one trailing comment §4 already allows, and
+`writes-args($a), io.db` is not a list (bare, ⊤). Both degrade to the wider
+bound, so nothing narrows by accident, and the parameterized form stays
+reserved for a later amendment (follow-up #1261).
+
+Consequence for readings. A remainder that is a hyphenated lowercase list
+(`side-effect`) used to be prose, so the method wrote no tag and an outer
+class-level tag spoke for it. It is now a tag with an unknown label, which the
+2026-08-12 amendment reads as unspecified, and an unspecified tag still wins
+§5's nearest-wins contest. Findings can therefore only disappear from
+`effect.envelope-exceeded`; `effect.interop-unknown-label` can appear where a
+hyphenated token shows label intent (a recognized sibling in the list). Spaces
+still end a list, so `@phpstan-impure writes to the cache` is unchanged
+(bug #1265, not this slice).
+
 ## Note (2026-09-26): the exhaustiveness §7 writes from
 
 §7 writes a tag only from exhaustive inference, which is only as honest as
