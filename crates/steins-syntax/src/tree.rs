@@ -744,6 +744,25 @@ impl SourceTree {
         Position { line: line_idx as u32 + 1, column: column as u32 + 1 }
     }
 
+    /// The byte offset of a 1-based line and column (the column counted in Unicode scalar
+    /// values), the inverse of [`SourceTree::position`]. `None` for line 0, a line past the
+    /// file, column 0, or a column past the end of its line.
+    #[must_use]
+    pub fn offset_at(&self, line: u32, column: u32) -> Option<u32> {
+        let line_idx = line.checked_sub(1)? as usize;
+        let skip = column.checked_sub(1)? as usize;
+        let start = *self.line_starts.get(line_idx)? as usize;
+        let end = self.line_starts.get(line_idx + 1).map_or(self.text.len(), |&n| n as usize);
+        let text = self.text.get(start..end)?;
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        let within = match text.char_indices().nth(skip) {
+            Some((at, _)) => at,
+            None if text.chars().count() == skip => text.len(),
+            None => return None,
+        };
+        u32::try_from(start + within).ok()
+    }
+
     /// The source text a span covers, or `None` when out of bounds or off a character
     /// boundary. The one way to read the file's own words back out of the tree; its first
     /// consumer, `type.return-missing` (issue #199), quotes a declared return type as

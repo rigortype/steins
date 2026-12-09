@@ -1551,6 +1551,10 @@ pub struct MethodDecl {
     /// **File byte span** of the docblock — method-world analogue of
     /// [`FunctionDecl::docblock_span`]; retained for the transform engine (ADR-0034/0043 §6).
     pub docblock_span: Option<Span>,
+    /// The whole declaration: from its adopted docblock, else its first token (attributes and
+    /// modifiers included), through the closing brace or the `;` of a bodyless method. See
+    /// [`ClassDecl::extent`].
+    pub extent: Span,
 }
 
 /// A class property declaration (ADR-0036 object state): plain `public int $x
@@ -1802,6 +1806,10 @@ pub struct ClassDecl {
     pub docblock_span: Option<Span>,
     /// The span of the class name identifier.
     pub span: Span,
+    /// The whole declaration: from its adopted docblock, else its first token (attributes and
+    /// modifiers included), through the closing brace. Extents nest; read by the policy
+    /// `where` matchers (ADR-0023, issue #15), by no inference.
+    pub extent: Span,
 }
 
 /// One property a trait declares, read off its member list by name and native hint. See

@@ -10,6 +10,7 @@ mod deep_nesting;
 mod destructor_body;
 mod docblock_assoc;
 mod dynamic_call_var;
+mod enclosing;
 mod foreach_sites;
 mod global_constants;
 mod grouped_use;

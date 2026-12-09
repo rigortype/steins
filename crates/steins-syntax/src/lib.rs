@@ -11,6 +11,7 @@
 use mago_syntax::cst::{Node, Trivia, TriviaKind};
 
 mod ast;
+mod enclosing;
 mod lower_arg_shape;
 mod lower_decl;
 mod lower_effect;
@@ -34,6 +35,7 @@ mod tree;
 mod utf8_loss;
 
 pub use ast::*;
+pub use enclosing::{Enclosing, EnclosingClass};
 pub use lower_expr::php_canonical_int_string;
 pub use lower_site::{derive_effect_origins, derive_throw_origins};
 pub use tree::SourceTree;

@@ -1375,6 +1375,19 @@ mod tests {
         }
     }
 
+    /// The extents ride in the trace payload (issue #15): a decoded tree equals the lowered
+    /// one, and still answers `enclosing` from them.
+    #[test]
+    fn a_trace_payload_keeps_the_extents() {
+        let src = "<?php\n/** d */\nclass C {\n    public function m() { return 1; }\n}\n";
+        let tree = SourceTree::parse(src);
+        let back: SourceTree = crate::wire::from_slice(&trace_payload(&tree)).unwrap();
+        assert_eq!(back, tree);
+        assert_eq!(back.classes()[0].extent, tree.classes()[0].extent);
+        let at = src.find("return").unwrap() as u32;
+        assert_eq!(back.enclosing(at).method.map(|m| m.name.as_str()), Some("m"));
+    }
+
     /// A corrupt *payload* is a miss for that file alone: the directory still
     /// opens, the intact neighbours still decode — the per-file nesting doing
     /// exactly what it exists for.

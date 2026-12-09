@@ -1145,6 +1145,7 @@ fn lower_trait(
         docblock: docs.preceding(to_span(t.span()).start),
         docblock_span: docs.preceding_span(to_span(t.span()).start),
         span: to_span(t.name.span()),
+        extent: decl_extent(to_span(t.span()), docs),
     }
 }
 
@@ -1202,6 +1203,7 @@ fn lower_class(c: &Class<'_>, aliases: &SteinsAttrAliases, docs: &DocIndex, rc: 
         docblock: docs.preceding(to_span(c.span()).start),
         docblock_span: docs.preceding_span(to_span(c.span()).start),
         span: to_span(c.name.span()),
+        extent: decl_extent(to_span(c.span()), docs),
     }
 }
 
@@ -1430,6 +1432,7 @@ fn lower_interface(i: &mago_syntax::cst::Interface<'_>, aliases: &SteinsAttrAlia
         docblock: docs.preceding(to_span(i.span()).start),
         docblock_span: docs.preceding_span(to_span(i.span()).start),
         span: to_span(i.name.span()),
+        extent: decl_extent(to_span(i.span()), docs),
     }
 }
 
@@ -1510,6 +1513,7 @@ fn lower_enum(e: &mago_syntax::cst::Enum<'_>, aliases: &SteinsAttrAliases, docs:
         docblock: docs.preceding(to_span(e.span()).start),
         docblock_span: docs.preceding_span(to_span(e.span()).start),
         span: to_span(e.name.span()),
+        extent: decl_extent(to_span(e.span()), docs),
     }
 }
 
@@ -1569,7 +1573,15 @@ fn lower_method(m: &Method<'_>, aliases: &SteinsAttrAliases, docs: &DocIndex, rc
         override_attr: attrs_mark_override(&m.attribute_lists, rc),
         docblock: docs.preceding(to_span(m.span()).start),
         docblock_span: docs.preceding_span(to_span(m.span()).start),
+        extent: decl_extent(to_span(m.span()), docs),
     }
+}
+
+/// The extent of a declaration (issue #15): from its adopted docblock, else its first token
+/// (attributes and modifiers included), through its closing brace or `;`.
+fn decl_extent(node: Span, docs: &DocIndex<'_>) -> Span {
+    let start = docs.preceding_span(node.start).map_or(node.start, |d| d.start.min(node.start));
+    Span { start, end: node.end }
 }
 
 /// Recognize a bare `self`/`static`/`parent` return hint (or its `?`-nullable),
