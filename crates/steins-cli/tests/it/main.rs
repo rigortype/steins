@@ -14,6 +14,7 @@ mod format_sarif;
 mod generation_capture_root;
 mod internal_panic;
 mod license;
+mod memory_report;
 mod mcp;
 mod output_seam;
 mod plugin_channel;

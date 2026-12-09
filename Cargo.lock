@@ -1030,6 +1030,7 @@ version = "0.1.8"
 name = "steins-cli"
 version = "0.1.8"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "steins-catalog",

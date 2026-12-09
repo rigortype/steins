@@ -23,6 +23,7 @@ mod effect_baseline;
 mod effect_diff;
 mod generation;
 mod mcp;
+mod mem;
 mod policy;
 mod progress;
 mod project;
@@ -72,6 +73,8 @@ enum Format {
 const WORKER_STACK_SIZE: usize = 256 * 1024 * 1024;
 
 fn main() -> ExitCode {
+    // Counting starts before anything else allocates (issue #1206); off unless asked.
+    mem::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Per-file fault isolation (issue #895 D3): a panic in one file's walk is
     // that file's `internal.panic` finding, and the run goes on. On for every

@@ -69,6 +69,23 @@ With #884 in (2026-10-02, release build, `--no-cache --no-php --profile strict`,
 
 To see where a run is, use `steins check --progress` (phases and slow files) and, in the gate, the start and end lines and `--deadline` (see `docs/agents/verification.md`).
 
+## Memory per phase (#1206)
+
+`STEINS_MEMORY_REPORT=1 steins check ...` (it also turns `--progress` on) prints one line on stderr after each phase line:
+
+```
+steins: memory: parse: footprint=1039.9 footprint_peak=1039.9 live=889.6 live_high_in_phase=892.9 blocks=4834022
+```
+
+All sizes are MB (10⁶ bytes). Only `1` turns it on; off, stdout, stderr and the exit code are unchanged, and the cost is one relaxed atomic load per allocation call. The lines carry no paths.
+
+- **`footprint`** is what the OS charges the process now, and **`footprint_peak`** its lifetime maximum so far (not per phase: read a phase's peak as the first line where it rises). On macOS these are `ri_phys_footprint` and `ri_lifetime_max_phys_footprint` from `proc_pid_rusage`; on Linux `VmRSS` and `VmHWM`; elsewhere both fields are omitted. **RSS understates the macOS footprint**: the footprint also counts compressed and swapped pages, so a run that shows 10–13 GB of `ru_maxrss` (what `cargo xtask perf` gates) can have a 21 GB footprint. Judge memory by `footprint_peak`.
+- **`live`** is the heap the process holds: bytes requested from the allocator and not yet freed, counted by a `#[global_allocator]` wrapper over `System` (`crates/steins-cli/src/mem.rs`) from the first line of `main`. **`live_high_in_phase`** is its maximum since the previous memory line, so a transient inside a phase that `live` at the boundary no longer shows. **`blocks`** is the live block count.
+- **`footprint` minus `live`** is allocator retention, fragmentation and everything that is not the heap (thread stacks, mapped files). A large gap that does not close after a phase is memory the allocator holds but the program does not.
+- **A phase line comes after its phase**, so a line describes the end state of the phase it names. Public corpus, `check --profile strict --no-cache --no-php`: live 890 MB and footprint 1,040 MB at the end of `parse`, the footprint peak 1,276 MB in `report`.
+- It counts the process, not the analysis: a run with `--no-php` has no sidecar to add, and a run with one does not count the sidecar's memory.
+- Per-file accounting of a parsed tree is not here; it needs a hook in `steins-infer`.
+
 ## Ruled out on this evidence
 
 **Interning type values** — one canonical instance per distinct type, so an identity check stands in for structural comparison ([phpstan/phpstan-src#6261](https://github.com/phpstan/phpstan-src/pull/6261), which measured −3.1% upstream). It does not transfer. That win comes from identity fast paths already sitting on PHPStan's hot paths, over `Type` objects that are the allocation-heavy graphs ADR-0035 explicitly declined; here the scalar layers are canonical by construction and compare in a few words, `Fact` and `ContractTy` are plain values with no identity to exploit, and the measured target is under 1% of real-code CPU. Introducing one would mean a handle representation threaded through roughly 40 files, and Salsa's `#[salsa::interned]` is not the route — it wants a database handle at every construction site, which inverts `steins-domain`'s zero-dependency layering.
