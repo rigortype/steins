@@ -6,22 +6,30 @@
 use std::collections::{HashMap, HashSet};
 
 use steins_domain::Certainty;
-use steins_syntax::{ArgValue, CallExpr, Callee, Carrier, ReadKind, Receiver, Span, Stmt};
+use steins_syntax::{
+    Arg, ArgValue, CallExpr, Callee, Carrier, ClosureRef, Param, PartialSlot, ReadKind, Receiver,
+    Span, Stmt,
+};
 
 use crate::absence::{check_undefined_function, check_undefined_method};
-use crate::arity::{check_arity, check_callback_arity, check_printf_arity};
+use crate::arg_check::{implicit_null_accepted, is_type_error, object_world_guard_blind};
+use crate::arity::{
+    Creation, check_arity, check_callback_arity, check_partial_arity, check_printf_arity,
+    creation_call,
+};
 use crate::by_value::by_value_survivors;
 use crate::descent::checkable_calls;
-use crate::descent::check_dynamic_callee_arity;
+use crate::descent::{check_dynamic_callee_arity, propagated_arg_value};
 use crate::declared_receiver::check_phpdoc_undefined_method;
 use crate::cond::eval_cond;
-use crate::env::{GuardVar, Known, Store};
+use crate::env::{GuardVar, Known, Store, Stratum};
 use crate::existence::{is_member_guard_call, with_stored_guard_vouches};
 use crate::fold::Folder;
 use crate::inaccessible::check_inaccessible_method;
 use crate::non_object::{check_call_on_non_object, check_call_on_null};
 use crate::out_params::check_preg_pattern;
 use crate::project::Diagnostic;
+use crate::value_tops::{check_top_argument, resolve_native_value};
 use crate::walk::{WalkCx, in_dead};
 
 use super::call_at;
@@ -107,7 +115,9 @@ pub(super) fn check_nested_calls(
     out: &mut Vec<Diagnostic>,
 ) {
     let positions = stmt.read_positions();
-    if !positions.iter().any(|p| matches!(p.kind, ReadKind::Call | ReadKind::CallRef)) {
+    if !positions.iter().any(|p| {
+        matches!(p.kind, ReadKind::Call | ReadKind::CallRef | ReadKind::CallPartial(_))
+    }) {
         return;
     }
     let own: Vec<Span> = checkable_calls(&stmt.kind).iter().map(|c| c.span).collect();
@@ -133,6 +143,16 @@ pub(super) fn check_nested_calls(
         if own.contains(&pos.span) {
             continue;
         }
+        if let ReadKind::CallPartial(cref) = &pos.kind {
+            if !in_dead(&w.dead.borrow(), pos.span.start) {
+                let store = match (&vouched, reach) {
+                    (Some(v), Reach::Existence) => v,
+                    _ => store,
+                };
+                judge_partial(w, folder, cref, pos.span, (env, store), &blocked, reach, out);
+            }
+            continue;
+        }
         let Some(call) = call_at(w, stmt, pos) else { continue };
         if in_dead(&w.dead.borrow(), pos.span.start) {
             continue;
@@ -147,6 +167,102 @@ pub(super) fn check_nested_calls(
             ReadKind::CallRef => site.judge_reference(out),
             _ => {}
         }
+    }
+}
+
+/// The argument a partial-application slot binds; a hole binds none.
+fn bound_arg(slot: &PartialSlot) -> Option<&Arg> {
+    match slot {
+        PartialSlot::Bound(arg) => Some(arg),
+        PartialSlot::Hole => None,
+    }
+}
+
+/// A partial application, `f(1, ?)` (issue #1154): PHP binds the written arguments when it
+/// builds the closure, so existence, arity (with the at-most rule a call lacks), the names
+/// and the types of the bound arguments are judged here, and no call runs. A hole is an
+/// unknown value, so only the bound arguments are typed. Under [`Reach::Existence`] only the
+/// environment-free families judge: a bound argument is typed when written as a literal.
+#[expect(clippy::too_many_arguments, reason = "one position, what it reads, and its reach")]
+fn judge_partial(
+    w: &WalkCx,
+    folder: &mut dyn Folder,
+    cref: &ClosureRef,
+    span: Span,
+    (env, store): (&HashMap<String, Known>, &Store),
+    blocked: &Blocked,
+    reach: Reach,
+    out: &mut Vec<Diagnostic>,
+) {
+    let Some(call) = creation_call(cref, span) else { return };
+    let cx = w.cx;
+    check_undefined_function(cx, folder, &call, store, out);
+    if check_partial_arity(cx, folder, cref, &call, out) == Creation::Unproven {
+        return;
+    }
+    let ClosureRef::Partial { slots, named, .. } = cref else { return };
+    let Some(site) = cx.resolve_user_fn_any(&call) else { return };
+    let decl = cx.fn_decl(site);
+    let positional = slots.iter().enumerate().map(|(i, s)| (decl.params.get(i), bound_arg(s)));
+    let by_name = named
+        .iter()
+        .map(|(n, s)| (decl.params.iter().find(|p| p.name == *n), bound_arg(s)));
+    for (param, arg) in positional.chain(by_name) {
+        let (Some(param), Some(arg)) = (param, arg) else { continue };
+        if param.variadic || param.by_ref {
+            continue;
+        }
+        let name = &decl.name;
+        let env_free =
+            arg.value.is_literal() || resolve_native_value(cx, &arg.value, None).is_some();
+        if reach == Reach::Existence && !env_free {
+            continue;
+        }
+        if let ArgValue::Var(v) = &arg.value
+            && blocked.0.contains(v.as_str())
+        {
+            continue;
+        }
+        bound_type_mismatch(w, folder, (param, name), arg, (env, store), out);
+    }
+}
+
+/// One bound argument against its parameter's declared type, as a call at the same position
+/// would judge it: a proven value that cannot become the type is `type.argument-mismatch`.
+fn bound_type_mismatch(
+    w: &WalkCx,
+    folder: &mut dyn Folder,
+    (param, callee): (&Param, &str),
+    arg: &Arg,
+    (env, store): (&HashMap<String, Known>, &Store),
+    out: &mut Vec<Diagnostic>,
+) {
+    let cx = w.cx;
+    let poisoned = w.scope.poisoned;
+    let Some(ty) = param.ty.as_ref() else {
+        check_top_argument(
+            cx, folder, param, callee, arg, Some(env), Some(store), poisoned, false, out,
+        );
+        return;
+    };
+    let resolved = if arg.value.is_literal() {
+        Some((arg.value.clone(), None, Stratum::Verified))
+    } else if let Some(v) = resolve_native_value(cx, &arg.value, None) {
+        Some((v, None, Stratum::Verified))
+    } else {
+        propagated_arg_value(
+            cx, folder, &arg.value, env, store, w.this_exact, w.enclosing_class, poisoned,
+            false, arg.span.start, out,
+        )
+        .map(|(v, prov, strat)| (v, Some(prov), strat))
+    };
+    if let Some((value, provenance, Stratum::Verified)) = resolved
+        && is_type_error(cx, ty, &value)
+        && !implicit_null_accepted(param, &value)
+        && !object_world_guard_blind(false, ty, &value)
+    {
+        let provenance = provenance.as_deref();
+        out.push(cx.diagnostic(arg.span.start, &value, provenance, callee, &param.name, ty));
     }
 }
 

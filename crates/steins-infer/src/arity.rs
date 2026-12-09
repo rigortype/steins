@@ -61,8 +61,10 @@ use crate::{
 
 mod callbacks;
 mod internal;
+mod partial;
 
 pub(crate) use callbacks::check_callback_arity;
+pub(crate) use partial::{Creation, check_partial_arity, creation_call};
 
 /// A resolved arity target: the callee's parameter list (the ground-truth
 /// signature) and its PHP display name for the message (`format`, `Order::pay`,

@@ -287,7 +287,9 @@ pub const CALL_TOO_FEW_ARGUMENTS_ID: &str = "call.too-few-arguments";
 
 /// The registry id for the too-many-arguments check (ADR-0049 §6, proof layer):
 /// extra arguments to an **internal** non-variadic target (userland silently
-/// ignores them — never a finding).
+/// ignores them — never a finding), and the arguments written in a partial
+/// application of a function that accepts fewer (PHP 8.6, issue #1154: the one place a
+/// userland target rejects too many).
 pub const CALL_TOO_MANY_ARGUMENTS_ID: &str = "call.too-many-arguments";
 
 /// The registry id for the unknown-named-argument check (ADR-0049 §6, proof

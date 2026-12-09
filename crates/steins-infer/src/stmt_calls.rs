@@ -27,6 +27,14 @@
 //! | `Suppressed` (`@`) | decline (D2) | decline | decline |
 //! | `IssetLike`, `CompoundRead` | not a carrier of a call | | |
 //!
+//! A partial application with a named function callee, `f(1, ?)`, is a [`ReadKind::CallPartial`]
+//! position (PHP 8.6, issue #1154). PHP binds its written arguments when it builds the
+//! closure, so it is judged where it sits and nothing runs: existence and arity (E, with the
+//! at-most rule a call lacks, `arity/partial.rs`) at every carrier, and the type of a bound
+//! argument (V) as a call at the same position would judge it. Under a conditional carrier only
+//! a literal bound argument is typed. Holes are unknown values; `CallRef`'s rows apply to
+//! existence, and `Suppressed` declines.
+//!
 //! Three rows hold at every carrier:
 //!
 //! * A position inside a dead extent a decided guard proved unevaluated is not judged
@@ -90,6 +98,7 @@
 //! [`sweep_guard_regions`]: crate::guard_sweep::sweep_guard_regions
 //! [`ReadKind::Call`]: steins_syntax::ReadKind::Call
 //! [`ReadKind::CallRef`]: steins_syntax::ReadKind::CallRef
+//! [`ReadKind::CallPartial`]: steins_syntax::ReadKind::CallPartial
 
 mod nested;
 
