@@ -32,3 +32,20 @@ fn a_tree_decoded_from_the_wire_reads_the_same_text() {
     assert_eq!(&decoded, tree);
     assert_eq!(decoded.source_from(0), Some("<?php\nclass A {}\n"));
 }
+
+/// `text` is `SourceTree`'s last field, so the tree's bytes end with the bytes of the string
+/// it holds. Pinned here because the field is an `Arc<str>` that must encode as the `String`
+/// it replaced (issue #890): the persisted formats do not move.
+#[test]
+fn the_text_encodes_as_the_string_it_replaced() {
+    let source = "<?php\nclass A { function f() { return 'é'; } }\n";
+    let db = SteinsDatabase::default();
+    let file = SourceFile::new(&db, "t.php".to_owned(), source.into());
+    let tree = parse(&db, file);
+
+    let whole = steins_db::wire::to_vec(tree).expect("a tree encodes");
+    let text = steins_db::wire::to_vec(&source.to_owned()).expect("a string encodes");
+
+    assert!(text.len() > source.len(), "the string's encoding carries its text");
+    assert!(whole.ends_with(&text), "the tree's last field is not the text as a String");
+}
