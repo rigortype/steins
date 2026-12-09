@@ -557,7 +557,7 @@ impl Parser {
                 Ok(ConstExpr::Float(v))
             }
             TokenKind::Integer => {
-                let v = strip_underscores(self.cur_value());
+                let v = normalize_to_decimal(self.cur_value());
                 self.next();
                 Ok(ConstExpr::Int(v))
             }
@@ -1122,7 +1122,7 @@ impl Parser {
     fn parse_array_shape_key(&mut self) -> PResult<ShapeKey> {
         match self.cur_kind() {
             TokenKind::Integer => {
-                let v = strip_underscores(self.cur_value());
+                let v = normalize_to_decimal(self.cur_value());
                 self.next();
                 Ok(ShapeKey::Int(v))
             }
@@ -1297,6 +1297,49 @@ fn shape_kind(name: &str) -> Option<ArrayShapeKind> {
 
 fn strip_underscores(s: &str) -> String {
     s.replace('_', "")
+}
+
+/// `IntegerLiteralNormalizer::normalizeToDecimal` (phpdoc-parser 2.6): an integer
+/// literal in any base, to a decimal number of any size. `+` is dropped, `-` kept,
+/// and a leading-zero all-octal-digit literal (`017`) reads as octal.
+fn normalize_to_decimal(literal: &str) -> String {
+    let literal = literal.replace('_', "");
+    let (sign, unsigned) = match literal.as_bytes().first() {
+        Some(b'-') => ("-", &literal[1..]),
+        Some(b'+') => ("", &literal[1..]),
+        _ => ("", literal.as_str()),
+    };
+    let prefix = unsigned.get(..2).map(str::to_ascii_lowercase);
+    let (base, digits) = match prefix.as_deref() {
+        Some("0x") => (16, &unsigned[2..]),
+        Some("0b") => (2, &unsigned[2..]),
+        Some("0o") => (8, &unsigned[2..]),
+        _ if unsigned.starts_with('0') && unsigned.bytes().all(|b| (b'0'..=b'7').contains(&b)) => {
+            (8, unsigned)
+        }
+        _ => (10, unsigned),
+    };
+    let decimal = if base == 10 {
+        digits.trim_start_matches('0').to_owned()
+    } else {
+        // Decimal digits, least significant first.
+        let mut out: Vec<u32> = vec![0];
+        for c in digits.chars() {
+            let mut carry = c.to_digit(base).unwrap_or(0);
+            for d in &mut out {
+                let product = *d * base + carry;
+                *d = product % 10;
+                carry = product / 10;
+            }
+            while carry > 0 {
+                out.push(carry % 10);
+                carry /= 10;
+            }
+        }
+        let text: String = out.iter().rev().filter_map(|d| char::from_digit(*d, 10)).collect();
+        text.trim_start_matches('0').to_owned()
+    };
+    if decimal.is_empty() { "0".to_owned() } else { format!("{sign}{decimal}") }
 }
 
 /// `StringUnescaper::unescapeString` for single-quoted strings: only `\\` and `\'`.

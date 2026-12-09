@@ -20,6 +20,9 @@ string & int
 (string & int)
 (\n  string\n  &\n  int\n)
 string & int & float
+string & .5
+string&.5
+string & .5 & int
 string & (int | float)
 string | (int & float)
 string & int | float
@@ -68,6 +71,9 @@ non-empty-array{\n\t\t\t\t \tint,\n\t\t\t\t \tstring\n\t\t\t\t }
 callable(): non-empty-array{int, string}
 callable(): non-empty-list{int, string}
 non-empty-list{\n\t\t\t\t \tint,\n\t\t\t\t \tstring\n\t\t\t\t }
+array{a: int, ...<K of key-of<Config>|int, Config[K]>}
+array{...<K of int>}
+array{...<of, string>}
 array{...<string>}
 array{a: int, b?: int, ...<string>}
 array{a:int,b?:int,...<string>}
@@ -165,6 +171,12 @@ callable(\n  Foo,\n  callable(\n    Bar,\n  ): void\n): void
 ($foo is Bar|Baz ? never : int|string)
 (\n  $foo is Bar|Baz\n    ? never\n    : int|string\n)
 ?Currency::CURRENCY_*
+?(?Foo)
+?(?(Foo|Bar))
+Foo[?(?Bar)]
+((?Foo) is Bar ? true : false)
+((Foo | Bar) is Baz ? true : false)
+((Foo & Bar) is Baz ? true : false)
 (T is Foo ? true : T is Bar ? false : null)
 (T is Foo ? T is Bar ? true : false : null)
 ($foo is Foo ? true : $foo is Bar ? false : null)
@@ -172,6 +184,11 @@ callable(\n  Foo,\n  callable(\n    Bar,\n  ): void\n): void
 Foo<covariant Bar, Baz>
 Foo<Bar, contravariant Baz>
 Foo<covariant>
+class-string-map<T of Foo, T>
+class-string-map<T as Foo, list<T>>
+array<\n\t\t\t\t\tK of key-of<Config>|int,\n\t\t\t\t\tConfig[K],\n\t\t\t\t>
+Foo<covariant of, of>
+Foo<T of>
 Foo<typovariant Bar>
 Foo<Bar, *>
 object{a: int}
