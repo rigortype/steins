@@ -51,7 +51,7 @@ fn no_docblock_creates_one_with_the_impure_bound() {
 
     assert_eq!(
         report.plan.apply_file("lib.php", lib),
-        "<?php\n/**\n * @phpstan-impure io.fs.write\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n"
+        "<?php\n/**\n * @phpstan-impure io.files.write\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n"
     );
 }
 
@@ -65,7 +65,7 @@ fn existing_docblock_is_extended_losslessly() {
     // Byte-exact, tag line inserted directly before the closing `*/` (ADR-0003).
     assert_eq!(
         report.plan.apply_file("lib.php", lib),
-        "<?php\n/**\n * Summary line.\n *\n * @param int $x  the count\n * @phpstan-impure io.fs.write\n */\nfunction f($x): void { file_put_contents(\"/x\", \"y\"); }\n"
+        "<?php\n/**\n * Summary line.\n *\n * @param int $x  the count\n * @phpstan-impure io.files.write\n */\nfunction f($x): void { file_put_contents(\"/x\", \"y\"); }\n"
     );
 }
 
@@ -75,7 +75,9 @@ fn several_labels_are_one_comma_space_list_sorted() {
     let lib = "<?php\nfunction f(): void {\n    file_put_contents(\"/x\", \"y\");\n    echo \"hi\";\n    $t = time();\n}\n";
     let out = applied("lib.php", lib);
     assert!(
-        out.contains(" * @phpstan-impure io.fs.write, io.output.buffer, nondet.time\n"),
+        out.contains(
+            " * @phpstan-impure io.files.write, io.output.buffer, nondeterministic.time\n"
+        ),
         "one sorted comma-space list:\n{out}"
     );
 }
@@ -91,7 +93,7 @@ fn method_emission_creates_an_indented_docblock() {
 
     let out = report.plan.apply_file("lib.php", lib);
     assert!(
-        out.contains("    /**\n     * @phpstan-impure io.fs.write\n     */\n    public function run()"),
+        out.contains("    /**\n     * @phpstan-impure io.files.write\n     */\n    public function run()"),
         "indented docblock:\n{out}"
     );
     assert_eq!(out.matches("@phpstan-").count(), 1, "the pure sibling stays untagged:\n{out}");
@@ -103,13 +105,13 @@ fn written_lines_match_the_files_own_line_terminator() {
     let created = "<?php\r\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\r\n";
     assert_eq!(
         applied("lib.php", created),
-        "<?php\r\n/**\r\n * @phpstan-impure io.fs.write\r\n */\r\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\r\n"
+        "<?php\r\n/**\r\n * @phpstan-impure io.files.write\r\n */\r\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\r\n"
     );
 
     let extended = "<?php\r\n/**\r\n * Summary line.\r\n */\r\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\r\n";
     assert_eq!(
         applied("lib.php", extended),
-        "<?php\r\n/**\r\n * Summary line.\r\n * @phpstan-impure io.fs.write\r\n */\r\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\r\n"
+        "<?php\r\n/**\r\n * Summary line.\r\n * @phpstan-impure io.files.write\r\n */\r\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\r\n"
     );
 }
 
@@ -138,13 +140,13 @@ fn a_pure_free_function_is_not_even_a_candidate() {
 
 // 3. Normalization: the two lanes, and prefix subsumption
 
-/// Concretely: `io.fs` subsumes `io.fs.read`.
+/// Concretely: `io.files` subsumes `io.files.read`.
 #[test]
 fn declared_lane_joins_the_proven_one_and_subsumption_dedupes() {
     let lib = concat!(
         "<?php\n",
         "interface Repo {\n",
-        "    #[\\Steins\\Effect('io.fs')]\n",
+        "    #[\\Steins\\Effect('io.files')]\n",
         "    public function load(): string;\n",
         "}\n",
         "function f(Repo $r): string {\n",
@@ -153,8 +155,8 @@ fn declared_lane_joins_the_proven_one_and_subsumption_dedupes() {
         "}\n",
     );
     let out = applied("lib.php", lib);
-    assert!(out.contains(" * @phpstan-impure io.fs\n"), "the coarse bound alone:\n{out}");
-    assert!(!out.contains("io.fs.read"), "the subsumed proven label drops out:\n{out}");
+    assert!(out.contains(" * @phpstan-impure io.files\n"), "the coarse bound alone:\n{out}");
+    assert!(!out.contains("io.files.read"), "the subsumed proven label drops out:\n{out}");
 }
 
 #[test]
@@ -162,7 +164,7 @@ fn both_lanes_show_up_when_neither_subsumes_the_other() {
     let lib = concat!(
         "<?php\n",
         "interface Clock {\n",
-        "    #[\\Steins\\Effect('nondet.time')]\n",
+        "    #[\\Steins\\Effect('nondeterministic.time')]\n",
         "    public function now(): int;\n",
         "}\n",
         "function f(Clock $c): int {\n",
@@ -172,7 +174,7 @@ fn both_lanes_show_up_when_neither_subsumes_the_other() {
     );
     let out = applied("lib.php", lib);
     assert!(
-        out.contains(" * @phpstan-impure io.fs.write, nondet.time\n"),
+        out.contains(" * @phpstan-impure io.files.write, nondeterministic.time\n"),
         "the union of both lanes:\n{out}"
     );
 }
@@ -355,7 +357,7 @@ fn one_impure_method_disqualifies_the_class() {
 
     let out = report.plan.apply_file("lib.php", lib);
     assert!(!out.contains("all-methods-pure"), "no class tag:\n{out}");
-    assert_eq!(out.matches("@phpstan-impure io.fs.write").count(), 1, "one method tag:\n{out}");
+    assert_eq!(out.matches("@phpstan-impure io.files.write").count(), 1, "one method tag:\n{out}");
     assert!(
         out.contains("     */\n    public function save()"),
         "the tag goes on the impure method:\n{out}"
@@ -454,7 +456,7 @@ fn a_trait_using_class_still_gets_its_method_tags() {
     let out = report.plan.apply_file("lib.php", lib);
     assert!(!out.contains("all-methods-pure"), "no class tag:\n{out}");
     assert!(
-        out.contains("     * @phpstan-impure io.fs.write\n     */\n    public function save()"),
+        out.contains("     * @phpstan-impure io.files.write\n     */\n    public function save()"),
         "the method keeps its own bound:\n{out}"
     );
 }
@@ -495,7 +497,7 @@ fn an_impure_parent_does_not_disqualify_its_child() {
 fn an_attribute_bearing_declaration_is_skipped() {
     let lib = concat!(
         "<?php\n",
-        "#[\\Steins\\Effect('io.fs')]\n",
+        "#[\\Steins\\Effect('io.files')]\n",
         "function f(): void { file_put_contents(\"/x\", \"y\"); }\n",
     );
     let report = plan(&[("lib.php", lib)]);
@@ -526,7 +528,7 @@ fn an_attribute_bearing_method_disqualifies_its_class() {
 
 #[test]
 fn the_same_bound_already_declared_refuses_and_writes_nothing() {
-    let lib = "<?php\n/**\n * @phpstan-impure io.fs.write\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
+    let lib = "<?php\n/**\n * @phpstan-impure io.files.write\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
     let report = plan(&[("lib.php", lib)]);
     assert_oracle_complete(&report);
     assert_eq!(report.oracle.enumerated, 1);
@@ -559,13 +561,13 @@ fn running_twice_is_a_no_op() {
 /// A stale bound is corrected in place; every other byte is preserved.
 #[test]
 fn a_stale_bound_is_replaced_in_place() {
-    let lib = "<?php\n/**\n * Writes the cache.\n * @phpstan-impure nondet.time (why it is not pure)\n * @return void\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
+    let lib = "<?php\n/**\n * Writes the cache.\n * @phpstan-impure nondeterministic.time (why it is not pure)\n * @return void\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
     let report = plan(&[("lib.php", lib)]);
     assert_oracle_complete(&report);
     assert_eq!(report.oracle.transformed, 1, "{:#?}", report.refusals);
     assert_eq!(
         report.plan.apply_file("lib.php", lib),
-        "<?php\n/**\n * Writes the cache.\n * @phpstan-impure io.fs.write (why it is not pure)\n * @return void\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n"
+        "<?php\n/**\n * Writes the cache.\n * @phpstan-impure io.files.write (why it is not pure)\n * @return void\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n"
     );
 }
 
@@ -575,7 +577,7 @@ fn a_false_pure_claim_is_corrected_to_the_proven_bound() {
     let lib = "<?php\n/**\n * @phpstan-pure\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
     assert_eq!(
         applied("lib.php", lib),
-        "<?php\n/**\n * @phpstan-impure io.fs.write\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n"
+        "<?php\n/**\n * @phpstan-impure io.files.write\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n"
     );
 }
 
@@ -688,7 +690,7 @@ fn a_one_line_prose_tag_is_refused_as_prose() {
 /// A typo is indistinguishable from prose to a registry: leave it alone either way.
 #[test]
 fn a_typoed_existing_bound_is_prose_not_a_stale_bound() {
-    let lib = "<?php\n/**\n * @phpstan-impure io.netw\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
+    let lib = "<?php\n/**\n * @phpstan-impure io.netwrok\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
     let report = plan(&[("lib.php", lib)]);
     assert_oracle_complete(&report);
     assert_eq!(only_reason(&report), REASON_EXISTING_TAG_UNREADABLE);
@@ -723,7 +725,7 @@ fn emission_writes_the_new_output_vocabulary() {
 /// One unreadable label makes the **whole** tag unspecified, known labels included.
 #[test]
 fn one_unknown_label_makes_the_whole_tag_unreadable() {
-    let lib = "<?php\n/**\n * @phpstan-impure io.fs.write, database\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
+    let lib = "<?php\n/**\n * @phpstan-impure io.files.write, database\n */\nfunction f(): void { file_put_contents(\"/x\", \"y\"); }\n";
     let report = plan(&[("lib.php", lib)]);
     assert_oracle_complete(&report);
     assert_eq!(only_reason(&report), REASON_EXISTING_TAG_UNREADABLE);

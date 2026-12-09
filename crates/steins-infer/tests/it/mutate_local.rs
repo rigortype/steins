@@ -117,7 +117,7 @@ fn a_property_target_is_not_local_and_is_not_tolerated() {
 fn a_superglobal_target_is_a_global_write() {
     let src = "<?php\n#[\\Steins\\Pure]\nfunction f(string $s): void { preg_match('/a/', $s, $_SESSION['m']); }\n";
     let d = one(src);
-    assert!(d.message.contains("global.write"), "{}", d.message);
+    assert!(d.message.contains("writes-global"), "{}", d.message);
 }
 
 #[test]
@@ -175,16 +175,17 @@ fn tolerance_does_not_extend_to_the_parent_label() {
 
 #[test]
 fn shuffle_carries_both_its_own_color_and_the_by_ref_color() {
-    // Two independent axes: `nondet.random` (unconditional), `mutate.local` (conditional).
+    // Two independent axes: `nondeterministic.random` (unconditional), `mutate.local`
+    // (conditional).
     let src = "<?php\nfunction f(array $rows): void { shuffle($rows); }\n";
     let mut labels = summary(src, "f").labels;
     labels.sort();
-    assert_eq!(labels, vec!["mutate.local".to_owned(), "nondet.random".to_owned()]);
+    assert_eq!(labels, vec!["mutate.local".to_owned(), "nondeterministic.random".to_owned()]);
 
     // Under Pure only the un-tolerated half is reported.
     let pure = "<?php\n#[\\Steins\\Pure]\nfunction f(array $rows): void { shuffle($rows); }\n";
     let d = one(pure);
-    assert!(d.message.contains("nondet.random"), "{}", d.message);
+    assert!(d.message.contains("nondeterministic.random"), "{}", d.message);
 }
 
 // The invoker's own-color leg

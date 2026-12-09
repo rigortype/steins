@@ -126,11 +126,11 @@ fn precision_read(
     gate.reads(&values, &extras)
 }
 
-/// The clock half of a time-family call (ADR-0101 §3.14): `nondet.time` is dropped where the
-/// call shows the timestamp it is handed (an integer literal), and kept where the timestamp is
-/// omitted, `null`, or anything the scan cannot read. It is an upper bound the call site only
-/// ever narrows, so an unreadable timestamp is no gap: the label stays, as it did before the
-/// timezone cell. A name with no [`clock_gate`] decides nothing.
+/// The clock half of a time-family call (ADR-0101 §3.14): `nondeterministic.time` is dropped where
+/// the call shows the timestamp it is handed (an integer literal), and kept where the timestamp is
+/// omitted, `null`, or anything the scan cannot read. It is an upper bound the call site only ever
+/// narrows, so an unreadable timestamp is no gap: the label stays, as it did before the timezone
+/// cell. A name with no [`clock_gate`] decides nothing.
 pub(super) fn narrow_clock(
     (cx, frame): (&Cx, &Frame),
     (name, builtin): (&NameRef, &str),
@@ -176,7 +176,7 @@ fn timestamp<'c>(
 }
 
 /// The time family's clock label.
-const CLOCK_LABEL: &str = "nondet.time";
+const CLOCK_LABEL: &str = "nondeterministic.time";
 
 /// The two reads of a `DateTime` constructor-side call (ADR-0101 §3.17): `new DateTime(...)`,
 /// `new DateTimeImmutable(...)`, `createFromFormat`, `date_create*`. The row carries the default
@@ -253,7 +253,7 @@ pub(super) fn unreadable_mode(name: &str, labels: &mut Vec<&'static str>) -> Opt
 /// (`ini_set('include_path', 1234.5678)` stores `1.23E+3` at `precision=3`). The cell's own
 /// read and write are the catalog's narrowed row; this is the value argument's, decided by the
 /// three-way rule of §3.2 over the same float evidence as a `%s`: a value shown a float is the
-/// proven `global.read.setting.precision`, a value shown no float reads nothing, and any other
+/// proven `reads-global.precision`, a value shown no float reads nothing, and any other
 /// is the [`GapKind::ValueDependentRead`] gap and no label. An `ini_set` of the precision cell
 /// itself already carries that read, as the old value it returns. An unmapped name keeps the
 /// coarse row and decides nothing here.

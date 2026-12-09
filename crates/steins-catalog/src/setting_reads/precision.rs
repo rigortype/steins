@@ -1,7 +1,7 @@
 //! The precision renderers (ADR-0101 §3.15, issue #1000, S6a).
 //!
 //! A float becomes text through one of two ini entries, and the catalog gives both the one
-//! `precision` cell (`global.read.setting.precision`, registered by S3): `precision` for the
+//! `precision` cell (`reads-global.precision`, registered by S3): `precision` for the
 //! conversions that follow `(string) $f` (`EG(precision)`, `smart_str_append_double`), and
 //! `serialize_precision` for the ones that must round-trip (`PG(serialize_precision)`). The read
 //! is **value-conditional**: the function reads the entry only if the value it renders is a float

@@ -1754,17 +1754,17 @@ mod tests {
         assert_eq!(envelopes("/** @phpstan-impure io */"), impure(&["io"]));
         // Spaced and tight commas alike; a dot-path is one label.
         assert_eq!(
-            envelopes("/** @phpstan-impure io.db, nondet.time */"),
-            impure(&["io.db", "nondet.time"])
+            envelopes("/** @phpstan-impure io.db, nondeterministic.time */"),
+            impure(&["io.db", "nondeterministic.time"])
         );
         assert_eq!(
-            envelopes("/** @phpstan-impure io.db,nondet.time,exit */"),
-            impure(&["io.db", "nondet.time", "exit"])
+            envelopes("/** @phpstan-impure io.db,nondeterministic.time,exit */"),
+            impure(&["io.db", "nondeterministic.time", "exit"])
         );
         // The registry, not the scanner, decides which label names exist.
         assert_eq!(
-            envelopes("/** @phpstan-impure io.fs.write, io.net.http */"),
-            impure(&["io.fs.write", "io.net.http"])
+            envelopes("/** @phpstan-impure io.files.write, io.network.http */"),
+            impure(&["io.files.write", "io.network.http"])
         );
         assert_eq!(envelopes("/** @phpstan-impure io2 */"), impure(&["io2"]));
     }
@@ -1809,7 +1809,9 @@ mod tests {
             impure(&["writes-args"])
         );
         assert!(scan_docblock("/** @phpstan-impure writes-args($a), io.db */").is_empty());
-        assert!(scan_docblock("/** @phpstan-impure io.db, writes-args($a), io.fs */").is_empty());
+        assert!(
+            scan_docblock("/** @phpstan-impure io.db, writes-args($a), io.files */").is_empty()
+        );
     }
 
     #[test]
@@ -1820,8 +1822,10 @@ mod tests {
             impure(&["io.db"])
         );
         assert_eq!(
-            envelopes("/**\n * @phpstan-impure io.db, nondet.time (refreshes the entry)\n */"),
-            impure(&["io.db", "nondet.time"])
+            envelopes(
+                "/**\n * @phpstan-impure io.db, nondeterministic.time (refreshes the entry)\n */"
+            ),
+            impure(&["io.db", "nondeterministic.time"])
         );
     }
 
@@ -1891,17 +1895,19 @@ mod tests {
             [(TagKind::InteropEnvelope(EnvelopeTag::AllMethodsImpure), Vec::new())]
         );
         assert_eq!(
-            envelopes("/** @phpstan-all-methods-impure io.net */"),
+            envelopes("/** @phpstan-all-methods-impure io.network */"),
             [(
                 TagKind::InteropEnvelope(EnvelopeTag::AllMethodsImpure),
-                vec!["io.net".to_owned()]
+                vec!["io.network".to_owned()]
             )]
         );
         assert_eq!(
-            envelopes("/** @phpstan-all-methods-impure io.net, nondet.time (a Redis client) */"),
+            envelopes(
+                "/** @phpstan-all-methods-impure io.network, nondeterministic.time (a Redis client) */"
+            ),
             [(
                 TagKind::InteropEnvelope(EnvelopeTag::AllMethodsImpure),
-                vec!["io.net".to_owned(), "nondet.time".to_owned()]
+                vec!["io.network".to_owned(), "nondeterministic.time".to_owned()]
             )]
         );
         // Nonconforming remainder falls back to bare: tag survives, bound doesn't.

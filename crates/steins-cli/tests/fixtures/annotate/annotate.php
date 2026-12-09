@@ -27,7 +27,7 @@ function mystery(): void
 
 interface Clock
 {
-    #[\Steins\Effect('nondet.time')]
+    #[\Steins\Effect('nondeterministic.time')]
     public function now(): int;
 }
 

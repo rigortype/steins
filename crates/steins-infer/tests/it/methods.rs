@@ -294,7 +294,7 @@ fn pure_method_flagged_via_method_edge_with_via_provenance() {
     assert_eq!(f.len(), 1, "one effect finding, got: {f:#?}");
     assert_eq!(
         f[0].message,
-        "Foo::helper() has effect io.fs.write (via file_put_contents at line 2), but Foo::f() is declared #[\\Steins\\Pure]"
+        "Foo::helper() has effect io.files.write (via file_put_contents at line 2), but Foo::f() is declared #[\\Steins\\Pure]"
     );
 }
 
@@ -303,7 +303,7 @@ fn pure_method_calling_rand_directly_flagged() {
     let src = "<?php\nfinal class Foo { #[\\Steins\\Pure] public function f(): int { return rand(); } }\n";
     let f: Vec<_> = findings(src).into_iter().filter(|d| d.id == EFFECT_ID).collect();
     assert_eq!(f.len(), 1);
-    assert!(f[0].message.contains("rand() has effect nondet.random"), "{}", f[0].message);
+    assert!(f[0].message.contains("rand() has effect nondeterministic.random"), "{}", f[0].message);
     assert!(f[0].message.contains("but Foo::f() is declared"), "{}", f[0].message);
 }
 

@@ -170,7 +170,7 @@ fn cross_file_effect_via_provenance_names_the_other_file() {
     assert_eq!(f.len(), 1, "one transitive effect finding, got: {f:#?}");
     assert_eq!(
         f[0].message,
-        "sideeffect() has effect io.fs.write (via file_put_contents at lib.php line 2), but pure_fn() is declared #[\\Steins\\Pure]"
+        "sideeffect() has effect io.files.write (via file_put_contents at lib.php line 2), but pure_fn() is declared #[\\Steins\\Pure]"
     );
 }
 
@@ -239,7 +239,8 @@ fn duplicate_summaries(files: &[(&str, &str)]) -> Vec<Vec<steins_infer::LineFact
     let project = Project::new(&db, inputs.clone(), steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());
     for &file in &inputs {
         for s in steins_infer::effect_summaries_project(&db, project, file) {
-            assert_eq!(s.labels, ["nondet.random", "nondet.time"], "{}: {s:#?}", file.path(&db));
+            let want = ["nondeterministic.random", "nondeterministic.time"];
+            assert_eq!(s.labels, want, "{}: {s:#?}", file.path(&db));
             assert!(s.exhaustive, "{}: {s:#?}", file.path(&db));
         }
     }
@@ -305,7 +306,7 @@ fn summaries_for_many_files_equal_the_per_file_summaries() {
         assert_eq!(got, &steins_infer::effect_summaries_project(&db, project, file), "{}", file.path(&db));
     }
     // Cross-file facts reached the batch: `Job::go` sees `time()` through `run`.
-    assert!(batch[1].iter().any(|s| s.symbol == "Job::go" && s.labels == ["nondet.time"]), "{:#?}", batch[1]);
+    assert!(batch[1].iter().any(|s| s.symbol == "Job::go" && s.labels == ["nondeterministic.time"]), "{:#?}", batch[1]);
     assert!(batch[3].is_empty());
     assert_eq!(batch[4], batch[0]);
 }

@@ -22,8 +22,8 @@ use steins_catalog::{GateArg, SettingCell, effect_labels, ini_cell, setting_read
 
 use super::locale_oracle::oracle_unavailable;
 
-const READ: &str = "global.read.setting.encoding";
-const WRITE: &str = "global.write.setting.encoding";
+const READ: &str = "reads-global.encoding";
+const WRITE: &str = "writes-global.encoding";
 
 /// What the catalog says of the call a row probes.
 #[derive(Clone, Copy)]

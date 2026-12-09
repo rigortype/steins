@@ -19,7 +19,7 @@
 /// The allowlist is the union of `PORTABLE`, `REFUSED`,
 /// `UNVERIFIED` (issue #64; amendment §4 added the third), so
 /// [`foldable`] is a *derived* predicate and [`portability_class`] the primitive.
-/// `mb_*`, locale-sensitive, and `nondet` functions are excluded.
+/// `mb_*`, locale-sensitive, and `nondeterministic` functions are excluded.
 #[must_use]
 pub fn foldable(name: &str) -> bool {
     portability_class(name).is_some()
@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(effect_labels("range"), Some(&[][..]), "range is catalogued pure");
         // `preg_split` compiles its pattern through the locale's tables (ADR-0101 §3.10, S5), so
         // it is no longer the empty row; the call site decides the read.
-        assert_eq!(effect_labels("preg_split"), Some(&["global.read.setting.locale"][..]));
+        assert_eq!(effect_labels("preg_split"), Some(&["reads-global.locale"][..]));
     }
 
     /// Issue #78 admissions: on the allowlist AND carry the empty effect set.

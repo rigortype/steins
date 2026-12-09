@@ -98,7 +98,7 @@ fn the_string_family_is_certified_under_the_same_rule() {
     for call in ["basename($s)", "strnatcasecmp('a', 'x')"] {
         for strict in [false, true] {
             let s = summary(&file(strict, "string $s", &format!("return {call};")), "f");
-            assert_eq!(s.labels, ["global.read.setting.locale"], "{call}: {s:?}");
+            assert_eq!(s.labels, ["reads-global.locale"], "{call}: {s:?}");
             assert!(s.exhaustive, "{call}: {s:?}");
         }
         if call.contains("$s") {

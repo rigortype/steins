@@ -102,7 +102,7 @@ fn a_new_printf_family_call_reads_as_a_locale_read() {
         &[],
     );
     assert_eq!(r.code, 0);
-    assert_eq!(r.stdout, "a.php fmt: + global.read.setting.locale\n", "stderr:\n{}", r.stderr);
+    assert_eq!(r.stdout, "a.php fmt: + reads-global.locale\n", "stderr:\n{}", r.stderr);
 }
 
 #[test]
@@ -252,17 +252,17 @@ fn a_coverage_event_carries_a_null_label_in_json() {
     assert_eq!(v["events"][0]["gaps"], serde_json::json!(["unknown-function"]), "its cause");
 }
 
-/// The baseline records both lanes' gap kinds, and a version-1 file (no kinds) is
-/// refused with the way out.
+/// The baseline records both lanes' gap kinds, and a version-1 file (no kinds) and a
+/// version-2 file (the retired vocabulary, ADR-0107) are refused with the way out.
 #[test]
-fn the_baseline_stores_gap_kinds_and_a_version_one_file_is_refused() {
+fn the_baseline_stores_gap_kinds_and_an_older_version_is_refused() {
     let dir = workdir("gaps-stored");
     write(&dir, "a.php", "<?php\nfunction report(): int { unknown_helper(); return 1; }\n");
     let cap = run_in(&dir, &["effect-diff", "--set-baseline", "a.php"]);
     assert_eq!(cap.code, 0);
     let text = std::fs::read_to_string(dir.join("steins-effects-baseline.json")).expect("baseline");
     let v: serde_json::Value = serde_json::from_str(&text).expect("json");
-    assert_eq!(v["steins-effects-baseline"], 2);
+    assert_eq!(v["steins-effects-baseline"], 3);
     let entry = &v["functions"][0];
     assert_eq!(entry["gaps"], serde_json::json!(["unknown-function"]));
     assert_eq!(entry["throws_exhaustive"], false);
@@ -287,6 +287,18 @@ fn the_baseline_stores_gap_kinds_and_a_version_one_file_is_refused() {
     assert_eq!(old.code, 2);
     assert!(old.stderr.contains("version 1 is not readable"), "stderr:\n{}", old.stderr);
     assert!(old.stderr.contains("--set-baseline"), "the way out, stderr:\n{}", old.stderr);
+
+    // Version 2 holds the labels as v0.1.x spelled them: it would diff as a removal and an
+    // addition per label, so it is refused as well.
+    write(
+        &dir,
+        "steins-effects-baseline.json",
+        "{\"steins-effects-baseline\": 2, \"functions\": [{\"file\": \"a.php\", \"symbol\": \"f\", \"proven\": [\"nondet.time\"], \"declared\": [], \"exhaustive\": true}]}",
+    );
+    let v2 = run_in(&dir, &["effect-diff", "a.php"]);
+    assert_eq!(v2.code, 2);
+    assert!(v2.stderr.contains("version 2 is not readable"), "stderr:\n{}", v2.stderr);
+    assert!(v2.stderr.contains("--set-baseline"), "the way out, stderr:\n{}", v2.stderr);
 }
 
 #[test]

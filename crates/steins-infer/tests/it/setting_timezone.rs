@@ -10,10 +10,10 @@
 use steins_infer::{EffectSummary, effect_summary};
 use steins_syntax::SourceTree;
 
-const ZONE: &str = "global.read.setting.timezone";
-const ZONE_WRITE: &str = "global.write.setting.timezone";
-const LOCALE: &str = "global.read.setting.locale";
-const CLOCK: &str = "nondet.time";
+const ZONE: &str = "reads-global.timezone";
+const ZONE_WRITE: &str = "writes-global.timezone";
+const LOCALE: &str = "reads-global.locale";
+const CLOCK: &str = "nondeterministic.time";
 
 fn summary(params: &str, body: &str) -> EffectSummary {
     let src = format!("<?php\nfunction f({params}) {{ {body} }}\n");
@@ -47,14 +47,14 @@ fn a_literal_timestamp_drops_the_clock_and_keeps_the_zone() {
         ("localtime(0, true)", "localtime(null, true)"),
     ] {
         proves("", supplied, &[ZONE]);
-        proves("", omitted, &[ZONE, CLOCK]);
+        proves("", omitted, &[CLOCK, ZONE]);
     }
-    proves("", "date('Y', null)", &[ZONE, CLOCK]);
+    proves("", "date('Y', null)", &[CLOCK, ZONE]);
     proves("", "date('Y', -86400)", &[ZONE]);
     // A constant the scan evaluates is an integer too (positions 1 to 3).
     proves("", "date('Y', PHP_INT_MAX)", &[ZONE]);
-    proves("", "getdate(null)", &[ZONE, CLOCK]);
-    proves("", "strtotime('now', null)", &[ZONE, CLOCK]);
+    proves("", "getdate(null)", &[CLOCK, ZONE]);
+    proves("", "strtotime('now', null)", &[CLOCK, ZONE]);
 }
 
 /// The `gm*` spellings read UTC: no zone, and the clock only without the timestamp. `gmmktime`
@@ -74,8 +74,8 @@ fn the_gm_spellings_read_the_clock_alone() {
 /// the repeated hour of a fall-back transition.
 #[test]
 fn mktime_keeps_the_clock_at_every_arity() {
-    proves("", "mktime(0, 0, 0, 1, 1, 2020)", &[ZONE, CLOCK]);
-    proves("", "mktime(12)", &[ZONE, CLOCK]);
+    proves("", "mktime(0, 0, 0, 1, 1, 2020)", &[CLOCK, ZONE]);
+    proves("", "mktime(12)", &[CLOCK, ZONE]);
 }
 
 /// `strftime` reads the zone beside S4's locale verdict, which the format decides; `gmstrftime`
@@ -84,14 +84,14 @@ fn mktime_keeps_the_clock_at_every_arity() {
 fn strftime_adds_the_zone_to_the_locale_verdict() {
     proves("", "strftime('%Y', 0)", &[ZONE]);
     proves("", "strftime('%A', 0)", &[LOCALE, ZONE]);
-    proves("", "strftime('%Y')", &[ZONE, CLOCK]);
+    proves("", "strftime('%Y')", &[CLOCK, ZONE]);
     proves("", "gmstrftime('%Y', 0)", &[]);
     proves("", "gmstrftime('%A', 0)", &[LOCALE]);
-    proves("", "gmstrftime('%A')", &[LOCALE, CLOCK]);
+    proves("", "gmstrftime('%A')", &[CLOCK, LOCALE]);
 }
 
 /// A timestamp shown not to be `null` is supplied, whatever produced it: the caller's value is
-/// read where it came from (`time()` carries `nondet.time` itself). An `int` parameter, a
+/// read where it came from (`time()` carries `nondeterministic.time` itself). An `int` parameter, a
 /// property declared `int`, arithmetic, a cast, a float or string literal, a call whose declared
 /// return excludes `null`, and a conditional whose branches all do, drop the date function's
 /// clock and keep its zone.
@@ -126,7 +126,7 @@ fn a_timestamp_shown_non_null_drops_the_clock() {
     proves("int $ts", "gmmktime(0, 0, 0, 1, 1, $ts)", &[]);
     proves("int $a, int $b", "gmmktime($a, 0, $b, 1, 1, 2020)", &[]);
     // The clock comes from `time()` and not from the date function.
-    proves("", "date('Y', time())", &[ZONE, CLOCK]);
+    proves("", "date('Y', time())", &[CLOCK, ZONE]);
     proves("", "gmdate('Y', time())", &[CLOCK]);
     // A property declared `int`.
     let src = "<?php\nclass C { private int $at = 0; function f() { return gmdate('Y', $this->at); } }\n";
@@ -177,7 +177,7 @@ fn a_timestamp_that_may_be_null_keeps_the_clock_and_is_no_gap() {
         "date(format: 'Y', timestamp: 0)",
     ] {
         let s = summary("array $a", &format!("return {call};"));
-        assert_eq!(s.labels, [ZONE, CLOCK], "{call}: {s:?}");
+        assert_eq!(s.labels, [CLOCK, ZONE], "{call}: {s:?}");
         assert!(!s.gaps.contains(&"value-dependent-read"), "{call}: {s:?}");
     }
 }
@@ -215,7 +215,7 @@ fn the_accessors_and_the_unconditional_clock_readers() {
     // The constructors' function spellings decide both reads by their string (S6b-2, §3.17).
     proves("", "date_create('2020-01-01')", &[ZONE]);
     proves("", "date_create('@0')", &[]);
-    proves("", "date_create()", &[ZONE, CLOCK]);
+    proves("", "date_create()", &[CLOCK, ZONE]);
 }
 
 /// A function of the project's own namespace that shares a time-family name is that function

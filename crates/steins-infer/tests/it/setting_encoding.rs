@@ -11,8 +11,8 @@
 use steins_infer::{Diagnostic, EFFECT_ID, EffectSummary, check, effect_summary};
 use steins_syntax::SourceTree;
 
-const READ: &str = "global.read.setting.encoding";
-const WRITE: &str = "global.write.setting.encoding";
+const READ: &str = "reads-global.encoding";
+const WRITE: &str = "writes-global.encoding";
 const DEPENDS: &str = "value-dependent-read";
 
 fn summary(params: &str, body: &str) -> EffectSummary {
@@ -409,7 +409,7 @@ fn a_pure_envelope_over_an_encoding_read_is_exceeded() {
         let d = findings(&pure(body));
         assert!(d.is_empty(), "{body}: {d:#?}");
     }
-    let admits = "<?php\n#[\\Steins\\Effect('global.read.setting')]\n\
+    let admits = "<?php\n#[\\Steins\\Effect('reads-global')]\n\
                   function f(): int|false { return mb_strlen('ab'); }\n";
     assert!(findings(admits).is_empty());
     let write = "<?php\n#[\\Steins\\Pure]\n\

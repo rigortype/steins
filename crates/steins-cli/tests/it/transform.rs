@@ -532,7 +532,7 @@ fn effects_envelope_dry_run_prints_diff_and_does_not_write() {
     let r = run(&["transform", "effects-envelope", proj.path()]);
     assert_eq!(r.code, 0, "stderr:\n{}", r.stderr);
     assert!(
-        r.stdout.contains("+ * @phpstan-impure io.fs.write"),
+        r.stdout.contains("+ * @phpstan-impure io.files.write"),
         "diff missing the written envelope:\n{}",
         r.stdout
     );
@@ -549,7 +549,10 @@ fn effects_envelope_apply_writes_and_a_second_run_is_a_noop() {
     let first = run(&["transform", "effects-envelope", "--apply", proj.path()]);
     assert_eq!(first.code, 0, "stderr:\n{}", first.stderr);
     let written = proj.read("lib.php");
-    assert!(written.contains(" * @phpstan-impure io.fs.write"), "not written on disk:\n{written}");
+    assert!(
+        written.contains(" * @phpstan-impure io.files.write"),
+        "not written on disk:\n{written}"
+    );
 
     // Idempotence (ADR-0082 §7): the second run refuses `already-declared`, never a rewrite.
     let second = run(&["transform", "effects-envelope", "--apply", proj.path()]);
@@ -640,7 +643,10 @@ fn written_envelopes_leave_no_sibling_finding_at_strict() {
         assert_eq!(r.code, 0, "{transform} stderr:\n{}", r.stderr);
     }
     let written = proj.read("lib.php");
-    assert!(written.contains("@phpstan-impure io.fs.write"), "no effect tag written:\n{written}");
+    assert!(
+        written.contains("@phpstan-impure io.files.write"),
+        "no effect tag written:\n{written}"
+    );
     assert!(written.contains("@throws"), "no throws tag written:\n{written}");
 
     let args = ["check", "--profile", "strict", "--no-cache", "--no-php", "--format", "json"];

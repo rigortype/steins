@@ -270,7 +270,7 @@ pub struct FormatReading {
     /// give the same text at any `precision`, and none reads
     /// `serialize_precision` (witnessed, PHP 8.5, with variable arguments, since
     /// 8.4 folds a literal `sprintf('%s', 1.5)` at compile time). The `precision`
-    /// cell's label, `global.read.setting.precision` (ADR-0101 D4), is carried by
+    /// cell's label, `reads-global.precision` (ADR-0101 D4), is carried by
     /// a `%s` of a value that may be a float, which the call site's argument
     /// shapes decide, so a caller that drops the locale label on `!reads_locale`
     /// must not treat that as a pure call.
@@ -847,7 +847,7 @@ mod tests {
         assert_eq!(effect_labels("vsprintf"), effect_labels("sprintf"));
         assert_eq!(
             effect_labels("vsprintf"),
-            Some(&["global.read.setting.locale", "global.read.setting.precision"][..])
+            Some(&["reads-global.locale", "reads-global.precision"][..])
         );
         assert!(printf_family("vsprintf").is_some());
     }

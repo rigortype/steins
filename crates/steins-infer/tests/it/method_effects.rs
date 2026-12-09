@@ -89,11 +89,11 @@ fn exact_io_db_envelope_admits_it() {
 
 #[test]
 fn sibling_io_fs_envelope_does_not_admit_io_db() {
-    let src = "<?php\n#[\\Steins\\Effect('io.fs')]\nfunction f(): void { (new \\PDO(\"sqlite::memory:\"))->query(\"SELECT 1\"); }\n";
+    let src = "<?php\n#[\\Steins\\Effect('io.files')]\nfunction f(): void { (new \\PDO(\"sqlite::memory:\"))->query(\"SELECT 1\"); }\n";
     let d = one(src);
     assert_eq!(
         d.message,
-        "PDO::query() has effect io.db, but f() is declared #[\\Steins\\Effect('io.fs')] — io.db exceeds the envelope"
+        "PDO::query() has effect io.db, but f() is declared #[\\Steins\\Effect('io.files')] — io.db exceeds the envelope"
     );
 }
 
@@ -195,12 +195,12 @@ fn an_uncatalogued_pdo_method_taints_rather_than_going_pure() {
 #[test]
 fn a_project_class_named_pdo_shadows_the_catalog() {
     // The project's `PDO::query` is the truth, not the catalog: its real effect
-    // (nondet.random) surfaces, not io.db.
+    // (nondeterministic.random) surfaces, not io.db.
     let src = "<?php\nfinal class PDO {\n  public function query(string $q): int { return rand(); }\n}\n#[\\Steins\\Pure]\nfunction f(): void { (new PDO())->query(\"SELECT 1\"); }\n";
     let d = one(src);
     assert_eq!(
         d.message,
-        "PDO::query() has effect nondet.random (via rand at line 3), but f() is declared #[\\Steins\\Pure]"
+        "PDO::query() has effect nondeterministic.random (via rand at line 3), but f() is declared #[\\Steins\\Pure]"
     );
 }
 
@@ -245,7 +245,7 @@ fn no_plain_function_is_colored_io_db() {
 /// **A namespaced shadow of a newly-coloured builtin stays silent.**
 ///
 /// Guards the rows that landed in the effects slices of this stack (`io.process`
-/// for the child-process family, `global.write` for handler registration,
+/// for the child-process family, `writes-global` for handler registration,
 /// `io.db` for the procedural database families) against the coupling issue #375
 /// found the hard way: `effect_labels(name).is_some()` is not only the effect
 /// question, it is also the predicate several passes ask as *"does the catalog
@@ -290,7 +290,7 @@ fn a_namespaced_shadow_of_a_newly_coloured_builtin_is_silent() {
              return $a;\n\
          }\n";
     let fired = effects(REAL);
-    for label in ["io.process", "global.write", "io.db"] {
+    for label in ["io.process", "writes-global", "io.db"] {
         assert!(
             fired.iter().any(|d| d.message.contains(label)),
             "the unshadowed builtins must still be coloured — {label} is missing from {fired:#?}"

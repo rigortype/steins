@@ -29,8 +29,8 @@ use steins_catalog::{DateGate, GateArg, date_gate, date_method_gate, effect_labe
 
 use super::locale_oracle::oracle_unavailable;
 
-const ZONE: &str = "global.read.setting.timezone";
-const CLOCK: &str = "nondet.time";
+const ZONE: &str = "reads-global.timezone";
+const CLOCK: &str = "nondeterministic.time";
 
 /// Which gate a row's call answers from.
 #[derive(Clone, Copy)]

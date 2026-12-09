@@ -99,7 +99,7 @@ fn deferred_invokers_contribute_nothing_new() {
     // set_error_handler & friends STORE the callable; the engine invokes it later.
     // They have no row, so P1 adds nothing FROM THE CALLBACK — which is a
     // sharper claim than "adds nothing", now that registering a handler is
-    // itself a `global.write` (effects_gaps.md §5). The callback echoes; if P1
+    // itself a `writes-global` (effects_gaps.md §5). The callback echoes; if P1
     // propagated it there would be an `io.output.buffer` finding beside the
     // write, and that is exactly what these names must not produce.
     for f in [
@@ -117,7 +117,7 @@ fn deferred_invokers_contribute_nothing_new() {
             "{f}: a non-immediate position must not propagate its callback: {found:#?}"
         );
         assert_eq!(found.len(), 1, "{f}: only the registration's own write: {found:#?}");
-        assert!(found[0].message.contains("global.write"), "{f}: {}", found[0].message);
+        assert!(found[0].message.contains("writes-global"), "{f}: {}", found[0].message);
     }
 }
 
@@ -125,7 +125,7 @@ fn deferred_invokers_contribute_nothing_new() {
 fn register_shutdown_function_is_unchanged_by_p1() {
     // The one grandfathered Deferred row still propagates its callback's effects
     // (ADR-0033: Deferred claims nothing about WHEN, not whether) — P1 is neutral.
-    // Two findings since the registration itself became a `global.write`: this
+    // Two findings since the registration itself became a `writes-global`: this
     // row's distinction from the exclusions above is the CALLBACK one, so that
     // is what is asserted rather than the count alone.
     let src = "<?php\n#[\\Steins\\Pure]\nfunction f(): void {\n    register_shutdown_function(function () { echo \"bye\"; });\n}\n";
@@ -135,7 +135,7 @@ fn register_shutdown_function_is_unchanged_by_p1() {
         "the grandfathered Deferred row propagates its callback: {found:#?}"
     );
     assert!(
-        found.iter().any(|d| d.message.contains("global.write")),
+        found.iter().any(|d| d.message.contains("writes-global")),
         "…and registering it is a write like its unrowed siblings: {found:#?}"
     );
 }
@@ -153,12 +153,12 @@ fn preg_replace_callback_array_is_excluded() {
 #[test]
 fn a_declared_envelope_admits_the_matching_callback_color() {
     // #[\Steins\Effect('io.output')] admits the echoing callback via ADR-0018 prefix
-    // subsumption; the nondet.random sibling still exceeds.
+    // subsumption; the nondeterministic.random sibling still exceeds.
     let admitted = "<?php\n#[\\Steins\\Effect('io.output')]\nfunction f(array $xs): array {\n    return array_map(function ($x) { echo $x; return $x; }, $xs);\n}\n";
     assert_eq!(effects(admitted).len(), 0, "declared io.output admits the callback's output");
     let exceeded = "<?php\n#[\\Steins\\Effect('io.output')]\nfunction f(array $xs): array {\n    return array_map(function ($x) { return $x + rand(); }, $xs);\n}\n";
     let d = one(exceeded);
-    assert!(d.message.contains("nondet.random"), "{}", d.message);
+    assert!(d.message.contains("nondeterministic.random"), "{}", d.message);
 }
 
 // The C9 pure-callable consumer sees the join automatically

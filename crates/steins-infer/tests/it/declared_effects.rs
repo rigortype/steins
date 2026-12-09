@@ -303,18 +303,18 @@ fn declared_label_propagates_one_hop_to_a_caller() {
 
 #[test]
 fn declared_label_covered_by_a_proven_one_renders_once() {
-    // The body both PROVES io.fs.write (file_put_contents) and imports it as a
+    // The body both PROVES io.files.write (file_put_contents) and imports it as a
     // bound; the proven lane already covers it.
     let src = concat!(
         "<?php\n",
         "interface Writer {\n",
-        "    #[\\Steins\\Effect('io.fs.write')]\n",
+        "    #[\\Steins\\Effect('io.files.write')]\n",
         "    public function put(string $s): void;\n",
         "}\n",
         "function f(Writer $w): void { file_put_contents('/x', 'y'); $w->put('z'); }\n",
     );
     let s = summary(src, "f");
-    assert_eq!(s.labels, vec!["io.fs.write"]);
+    assert_eq!(s.labels, vec!["io.files.write"]);
     assert!(s.declared.is_empty(), "subsumed by the proven label, got: {:?}", s.declared);
     assert!(s.exhaustive);
 }

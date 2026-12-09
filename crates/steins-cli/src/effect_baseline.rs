@@ -51,7 +51,11 @@ pub const DEFAULT_FILE: &str = "steins-effects-baseline.json";
 /// gap behind both lanes' `…?` (`gaps`, `throws_gaps`, ADR-0099 §5), so a coverage
 /// event can name its cause. A version-1 file is refused like any other unknown
 /// one: re-capture it with `--set-baseline`.
-pub const VERSION: u32 = 2;
+///
+/// Version 3 respelled every label to PHPStan 2.4's names (ADR-0107). The entry shape did
+/// not move, but a version-2 file holds the old vocabulary and would diff as one removal and
+/// one addition per label per function, so it is refused the same way.
+pub const VERSION: u32 = 3;
 
 /// One captured function summary. Field order is the on-disk key order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,9 +234,9 @@ pub struct Diff {
 /// Compare a captured baseline against the current run's entries.
 ///
 /// Subsumption is deliberately not collapsed: baseline proven `io` against
-/// current proven `io.net.http` reports as an **add** of `io.net.http` and a
+/// current proven `io.network.http` reports as an **add** of `io.network.http` and a
 /// remove-candidate of `io` (subject to the exhaustive gate), not one "refined"
-/// event — `io` usually came from a different call site than `io.net.http`, and
+/// event — `io` usually came from a different call site than `io.network.http`, and
 /// a wrong collapse would *hide* an addition, the one event this surface exists
 /// to show. Smarter matching must be deliberate, never accidental.
 #[must_use]
@@ -371,11 +375,11 @@ mod tests {
     #[test]
     fn a_proven_addition_is_the_headline() {
         let b = entry("Checkout::confirm", &[], &[], true);
-        let c = entry("Checkout::confirm", &["io.net.http"], &[], true);
+        let c = entry("Checkout::confirm", &["io.network.http"], &[], true);
         let d = diff(&[b], &[c]);
         assert_eq!(d.events.len(), 1);
         assert_eq!(d.events[0].category, Category::ProvenAdded);
-        assert_eq!(d.events[0].line(), "a.php Checkout::confirm: + io.net.http");
+        assert_eq!(d.events[0].line(), "a.php Checkout::confirm: + io.network.http");
     }
 
     #[test]
@@ -410,7 +414,7 @@ mod tests {
     fn subsumption_is_not_collapsed() {
         // See `diff`'s docs: kept literal on purpose.
         let b = entry("f", &["io"], &[], true);
-        let c = entry("f", &["io.net.http"], &[], true);
+        let c = entry("f", &["io.network.http"], &[], true);
         let d = diff(&[b], &[c]);
         let cats: Vec<Category> = d.events.iter().map(|e| e.category).collect();
         assert_eq!(cats, vec![Category::ProvenAdded, Category::ProvenRemoved]);
@@ -430,11 +434,11 @@ mod tests {
     fn the_file_round_trips() {
         let text = render(vec![entry("f", &["io.db"], &["io.output"], false)]);
         let doc = parse(&text).expect("readable");
-        assert_eq!(doc.version, 2);
+        assert_eq!(doc.version, 3);
         assert_eq!(doc.functions.len(), 1);
         assert_eq!(doc.functions[0].declared, vec!["io.output"]);
         assert_eq!(doc.functions[0].gaps, vec!["unknown-function"]);
-        assert!(text.contains("\"steins-effects-baseline\": 2"));
+        assert!(text.contains("\"steins-effects-baseline\": 3"));
     }
 
     #[test]
@@ -449,7 +453,7 @@ mod tests {
     fn a_version_one_baseline_is_refused() {
         let text = r#"{"steins-effects-baseline": 1, "functions": []}"#;
         let err = parse(text).unwrap_err();
-        assert!(err.contains("version 1 is not readable") && err.contains("expected 2"), "{err}");
+        assert!(err.contains("version 1 is not readable") && err.contains("expected 3"), "{err}");
         assert!(err.contains("--set-baseline"), "the way out: {err}");
     }
 

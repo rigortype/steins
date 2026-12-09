@@ -94,17 +94,17 @@ fn tolerance_follows_the_taxonomy_downward_not_upward() {
     // child, sibling covers nothing.
     assert_eq!(effects(ECHOES, tolerate(&["io.output.buffer"])).len(), 0, "exact");
     assert_eq!(effects(ECHOES, tolerate(&["io"])).len(), 0, "an ancestor covers it");
-    assert_eq!(effects(ECHOES, tolerate(&["io.fs"])).len(), 1, "a sibling does not");
+    assert_eq!(effects(ECHOES, tolerate(&["io.files"])).len(), 1, "a sibling does not");
 }
 
 #[test]
 fn a_proven_child_discharges_under_a_tolerated_parent() {
-    // Proven label is `io.fs.write` (literal path argument narrows the stream row);
-    // policy names only the ancestor `io.fs`.
+    // Proven label is `io.files.write` (literal path argument narrows the stream row);
+    // policy names only the ancestor `io.files`.
     const SRC: &str = "<?php\n#[\\Steins\\Pure]\nfunction f(string $s): void { file_put_contents('/tmp/x', $s); }\n";
-    assert_eq!(summary(SRC, "f").labels, vec!["io.fs.write".to_owned()]);
+    assert_eq!(summary(SRC, "f").labels, vec!["io.files.write".to_owned()]);
     assert_eq!(effects(SRC, EffectsPolicy::none()).len(), 1);
-    assert_eq!(effects(SRC, tolerate(&["io.fs"])).len(), 0);
+    assert_eq!(effects(SRC, tolerate(&["io.files"])).len(), 0);
 }
 
 #[test]
@@ -136,26 +136,26 @@ fn the_attributed_labels_stay_visible_in_the_margin() {
     // "What touches the clock" stays answerable: the proven set is unchanged by policy.
     let mut labels = summary(FACADE, "f").labels;
     labels.sort();
-    let both = vec!["io.output.stderr".to_owned(), "nondet.time".to_owned()];
+    let both = vec!["io.output.stderr".to_owned(), "nondeterministic.time".to_owned()];
     assert_eq!(labels, both);
     // Both labels reached `f` only through the attributed facade, so both wear the
     // §4 marker and both are wholly discharged.
     let (s, margin) = rendered(FACADE, "f", telemetry(&["Logger"]));
     assert_eq!(s.labels, both, "the proven lane did not move");
     assert_eq!(s.tolerated, both);
-    assert_eq!(margin, "effects: {~io.output.stderr, ~nondet.time}");
+    assert_eq!(margin, "effects: {~io.output.stderr, ~nondeterministic.time}");
 }
 
 #[test]
 fn a_partially_discharged_label_stays_unmarked() {
-    // The marker is a claim about the whole unit: `nondet.time` reaches `f` both via
+    // The marker is a claim about the whole unit: `nondeterministic.time` reaches `f` both via
     // the facade and via a bare `time()`, so one group survives and it is judged —
     // no tilde. The stream write arrives only via the facade and is marked.
     const BOTH: &str = "<?php\nclass Logger {\n    public static function debug(string $m): void { fwrite(STDERR, $m); time(); }\n}\n#[\\Steins\\Pure]\nfunction f(string $s): int { Logger::debug($s); return time(); }\n";
     let (s, margin) = rendered(BOTH, "f", telemetry(&["Logger"]));
-    assert_eq!(s.labels, vec!["io.output.stderr".to_owned(), "nondet.time".to_owned()]);
+    assert_eq!(s.labels, vec!["io.output.stderr".to_owned(), "nondeterministic.time".to_owned()]);
     assert_eq!(s.tolerated, vec!["io.output.stderr".to_owned()]);
-    assert_eq!(margin, "effects: {~io.output.stderr, nondet.time}");
+    assert_eq!(margin, "effects: {~io.output.stderr, nondeterministic.time}");
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn no_policy_marks_nothing_and_mutate_local_is_never_marked() {
     // The empty policy is the pre-ADR world exactly: no `~` anywhere, empty `tolerated`.
     let (bare, margin) = rendered(FACADE, "f", EffectsPolicy::none());
     assert!(bare.tolerated.is_empty(), "{:?}", bare.tolerated);
-    assert_eq!(margin, "effects: {io.output.stderr, nondet.time}");
+    assert_eq!(margin, "effects: {io.output.stderr, nondeterministic.time}");
     // `mutate.local` is discharged by every envelope but is the built-in case, not a
     // configured one, so it renders plain under a policy as much as without one
     // (§4: the marker shows the *policy* at work).
@@ -186,7 +186,7 @@ fn a_class_key_covers_every_method_and_a_method_key_covers_one() {
     // clock read in the same class is not.
     let one = effects(TWO, telemetry(&["Logger::debug"]));
     assert_eq!(one.len(), 1, "{one:#?}");
-    assert!(one[0].message.contains("nondet.time"), "{}", one[0].message);
+    assert!(one[0].message.contains("nondeterministic.time"), "{}", one[0].message);
 }
 
 #[test]
@@ -204,7 +204,11 @@ fn a_direct_arrival_keeps_its_report_while_the_facade_path_discharges() {
     const BOTH: &str = "<?php\nclass Logger {\n    public static function debug(string $m): void { fwrite(STDERR, $m); time(); }\n}\n#[\\Steins\\Pure]\nfunction f(string $s): int { Logger::debug($s); return time(); }\n";
     let kept = effects(BOTH, telemetry(&["Logger"]));
     assert_eq!(kept.len(), 1, "exactly the direct read survives: {kept:#?}");
-    assert!(kept[0].message.contains("time() has effect nondet.time"), "{}", kept[0].message);
+    assert!(
+        kept[0].message.contains("time() has effect nondeterministic.time"),
+        "{}",
+        kept[0].message
+    );
     assert_eq!(effects(BOTH, EffectsPolicy::none()).len(), 3);
 }
 
@@ -258,7 +262,7 @@ fn a_clock_read_beside_an_attributed_builtin_still_reports() {
     const BOTH: &str = "<?php\n#[\\Steins\\Pure]\nfunction f(string $s): int { error_log($s); return time(); }\n";
     let kept = effects(BOTH, telemetry(&["error_log"]));
     assert_eq!(kept.len(), 1, "{kept:#?}");
-    assert!(kept[0].message.contains("nondet.time"), "{}", kept[0].message);
+    assert!(kept[0].message.contains("nondeterministic.time"), "{}", kept[0].message);
     assert_eq!(effects(BOTH, EffectsPolicy::none()).len(), 2);
 }
 
@@ -378,7 +382,7 @@ fn a_group_reached_by_an_unattributed_path_too_is_discharged_for_neither() {
     // group survives and the widening is reported.
     let kept = liskov(&shared_origin(true), telemetry(&["Logger"]));
     assert_eq!(kept.len(), 1, "{kept:#?}");
-    assert!(kept[0].message.contains("nondet.time"), "{}", kept[0].message);
+    assert!(kept[0].message.contains("nondeterministic.time"), "{}", kept[0].message);
 }
 
 // The purity oracle reads the same rule.
@@ -403,10 +407,10 @@ fn a_callback_whose_only_effect_is_discharged_satisfies_pure_callable() {
 #[test]
 fn an_unknown_tolerated_label_is_named_with_the_nearest_suggestion() {
     let notices =
-        tolerate(&["io.netw"]).label_notices(PluginFacts::none().registry());
+        tolerate(&["io.netwrok"]).label_notices(PluginFacts::none().registry());
     assert_eq!(notices.len(), 1, "{notices:?}");
-    assert!(notices[0].contains("io.netw"), "{}", notices[0]);
-    assert!(notices[0].contains("did you mean 'io.net'"), "{}", notices[0]);
+    assert!(notices[0].contains("io.netwrok"), "{}", notices[0]);
+    assert!(notices[0].contains("did you mean 'io.network'"), "{}", notices[0]);
 }
 
 #[test]

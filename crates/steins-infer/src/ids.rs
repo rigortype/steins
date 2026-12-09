@@ -130,7 +130,7 @@ pub const PHPDOC_UNKNOWN_VOCABULARY_ID: &str = "phpdoc.unknown-vocabulary";
 /// curated `hasSideEffects` boolean, decided instead by the label lattice the
 /// effects pass already computes — which is why `time();` is reportable here and
 /// structurally could not be under the boolean. A discarded `rand();` is not: it
-/// advances the seeded generator, so `nondet.random` is outside the set (ADR-0096,
+/// advances the seeded generator, so `nondeterministic.random` is outside the set (ADR-0096,
 /// amended 2026-12-09).
 ///
 /// `Layer::Proof` and not the mechanics layer the issue first proposed: the claim

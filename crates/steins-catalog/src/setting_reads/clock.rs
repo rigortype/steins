@@ -1,9 +1,9 @@
 //! The clock half of the time family (ADR-0101 §3.14, issue #1000, S6b-1).
 //!
-//! The family's row used to be `nondet.time`, argument-blind: `date('Y', 0)` carried it though
-//! nothing about that call depends on when it runs. The clock is read only where a timestamp is
-//! missing, and the timezone cell is read apart from it, so the two halves of the row are decided
-//! separately. The timezone half is **unconditional** in php-src (`php-8.5.11`,
+//! The family's row used to be `nondeterministic.time`, argument-blind: `date('Y', 0)` carried it
+//! though nothing about that call depends on when it runs. The clock is read only where a timestamp
+//! is missing, and the timezone cell is read apart from it, so the two halves of the row are
+//! decided separately. The timezone half is **unconditional** in php-src (`php-8.5.11`,
 //! `ext/date/php_date.c`): `date`, `idate`, `mktime`, `strtotime`, `getdate`, `localtime` and
 //! `strftime` call `get_timezone_info()` on every call, and their rows name it. What this gate
 //! decides is the clock:
@@ -25,10 +25,11 @@
 //! A timestamp the call shows **not to be `null`** is supplied: an integer literal or constant,
 //! and any argument whose type at the call excludes `null` (an `int` parameter, `time()`,
 //! arithmetic, a property declared `int`; [`GateArg::NonNull`]). The value is the caller's, and
-//! whatever clock produced it is read where it was produced (`time()` carries `nondet.time`
-//! itself). An omitted one and a literal `null` read the clock; any other argument (a value
-//! whose type may be `null` or is unknown, a named or spread argument list) is undecided, and
-//! the row keeps the label: the label is an upper bound there, as every time-family row was.
+//! whatever clock produced it is read where it was produced (`time()` carries
+//! `nondeterministic.time` itself). An omitted one and a literal `null` read the clock; any other
+//! argument (a value whose type may be `null` or is unknown, a named or spread argument list) is
+//! undecided, and the row keeps the label: the label is an upper bound there, as every time-family
+//! row was.
 
 use super::GateArg;
 

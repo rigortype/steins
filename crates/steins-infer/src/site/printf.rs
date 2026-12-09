@@ -27,9 +27,9 @@ use super::reach::{FloatClass, Frame, literal_format};
 use crate::cx::Cx;
 
 /// The locale cell's read, ADR-0101 §2.2.
-const LOCALE: &str = "global.read.setting.locale";
+const LOCALE: &str = "reads-global.locale";
 /// The `precision` cell's read, ADR-0101 D4.
-const PRECISION: &str = "global.read.setting.precision";
+const PRECISION: &str = "reads-global.precision";
 
 /// Narrow the row `labels` of a call to the builtin `name`, when it is a printf-family call,
 /// by what the call's literal format and arguments show, and say whether a setting read is

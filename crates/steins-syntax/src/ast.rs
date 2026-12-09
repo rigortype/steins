@@ -324,7 +324,7 @@ pub enum RefTarget {
     /// not a by-ref param, no aliasing construct — unobservable → `mutate.local`.
     Local,
     /// A superglobal root (`$_SESSION`, `$GLOBALS`, …) — interpreter-global
-    /// surface (ADR-0055 amendment) → `global.write`.
+    /// surface (ADR-0055 amendment) → `writes-global`.
     Superglobal,
     /// Escapes the frame or can't be classified: property/static/const root, a
     /// by-ref param, or a variable in an aliasing frame (`global`, `static`,
@@ -506,7 +506,7 @@ pub enum EffectOrigin {
     /// **non-exhaustive** like [`Self::Opaque`].
     Eval { span: Span },
     /// An `include`/`include_once`/`require`/`require_once` at `span` — a
-    /// proven `io.fs.read` whatever the file holds (ADR-0046 amendment), and
+    /// proven `io.files.read` whatever the file holds (ADR-0046 amendment), and
     /// non-exhaustive for the same reason as [`Self::Eval`]: the included
     /// file's top-level code runs in this frame, unseen. `keyword` says
     /// which, and spells it for diagnostics.

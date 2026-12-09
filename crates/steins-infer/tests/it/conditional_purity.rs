@@ -169,7 +169,7 @@ fn the_sister_tag_respects_the_target_leg_too() {
         assert_eq!(f.len(), 1, "expected one finding, got {f:#?}");
         f.into_iter().next().unwrap()
     };
-    assert!(d.message.contains("global.write"), "{}", d.message);
+    assert!(d.message.contains("writes-global"), "{}", d.message);
     assert!(d.message.contains("matches()"), "named by the tagged callee: {}", d.message);
 }
 

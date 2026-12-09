@@ -17,8 +17,8 @@ use steins_catalog::{effect_labels, setting_read_gate};
 
 use super::locale_oracle::oracle_unavailable;
 
-const READ: &str = "global.read.setting.env";
-const WRITE: &str = "global.write.setting.env";
+const READ: &str = "reads-global.env";
+const WRITE: &str = "writes-global.env";
 
 /// One probe: the name of the call it exercises and the output line it must print.
 struct Row {

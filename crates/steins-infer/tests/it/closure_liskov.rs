@@ -49,10 +49,10 @@ fn impl_within_effect_envelope_is_silent() {
 
 #[test]
 fn impl_exceeding_effect_envelope_fires() {
-    let src = "<?php\ninterface Gen {\n    #[\\Steins\\Effect('nondet')]\n    public function make(): void;\n}\nclass FileGen implements Gen {\n    public function make(): void { file_put_contents(\"/x\", \"y\"); }\n}\n";
+    let src = "<?php\ninterface Gen {\n    #[\\Steins\\Effect('nondeterministic')]\n    public function make(): void;\n}\nclass FileGen implements Gen {\n    public function make(): void { file_put_contents(\"/x\", \"y\"); }\n}\n";
     let ds = effect_liskov(src);
     assert_eq!(ds.len(), 1, "got: {ds:#?}");
-    assert!(ds[0].message.contains("io.fs.write"), "{}", ds[0].message);
+    assert!(ds[0].message.contains("io.files.write"), "{}", ds[0].message);
 }
 
 // ---- Effect Liskov against a parent-class envelope -------------------------

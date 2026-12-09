@@ -12,8 +12,8 @@
 use steins_infer::{EffectSummary, effect_summary};
 use steins_syntax::SourceTree;
 
-const LOCALE: &str = "global.read.setting.locale";
-const PRECISION: &str = "global.read.setting.precision";
+const LOCALE: &str = "reads-global.locale";
+const PRECISION: &str = "reads-global.precision";
 const REACH: &str = "user-code-reach";
 const DEPENDS: &str = "value-dependent-read";
 

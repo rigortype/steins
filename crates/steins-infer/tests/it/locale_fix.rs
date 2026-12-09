@@ -1,4 +1,4 @@
-//! The locale-independent fix-it (ADR-0101 §3.6, D3): a proven `global.read.setting.locale` at a
+//! The locale-independent fix-it (ADR-0101 §3.6, D3): a proven `reads-global.locale` at a
 //! printf-family call with a literal format, held against an envelope, carries the edit that
 //! spells each `f`, `g` and `G` conversion as `F`, `h` and `H`. The fix rides
 //! `effect.envelope-exceeded` and `effect.liskov-widened` and nothing else, and is offered only
@@ -82,7 +82,7 @@ fn fix_once(src: &str) -> String {
 /// read. Other findings (a `%s` of a float reads `precision`) are neither judged nor fixed.
 fn fix_locale(src: &str) -> String {
     let found = findings(src);
-    let locale = |d: &&Diagnostic| d.message.contains("setting.locale");
+    let locale = |d: &&Diagnostic| d.message.contains("reads-global.locale");
     let reads: Vec<_> = found.iter().filter(locale).collect();
     assert_eq!(reads.len(), 1, "{src}: {found:#?}");
     assert_eq!(reads[0].fix.as_ref().map(|f| f.title), Some(TITLE), "{src}: {found:#?}");
@@ -127,12 +127,12 @@ fn each_locale_letter_gets_its_twin_and_the_rest_of_the_spec_is_kept() {
     for call in ["printf('%.1f', $x)", "vprintf('%g', [$x])"] {
         let src = format!("<?php\n#[\\Steins\\Pure]\nfunction f(float $x): void {{ {call}; }}\n");
         let found = findings(&src);
-        let locale: Vec<_> = found.iter().filter(|d| d.message.contains("setting.locale")).collect();
+        let locale: Vec<_> = found.iter().filter(|d| d.message.contains("reads-global.locale")).collect();
         assert_eq!(locale.len(), 1, "{call}: {found:#?}");
         assert!(locale[0].fix.is_some(), "{call}");
         let after = fixed(&src, &found);
         assert!(
-            !findings(&after).iter().any(|d| d.message.contains("setting.locale")),
+            !findings(&after).iter().any(|d| d.message.contains("reads-global.locale")),
             "{call}: {after}"
         );
     }
@@ -161,7 +161,7 @@ fn a_format_that_is_not_a_literal_gets_no_fix() {
 fn a_body_with_no_envelope_gets_neither_a_finding_nor_a_fix() {
     let src = "<?php\nfunction f(float $x): string { return sprintf('%.2f', $x); }\n";
     assert!(findings(src).is_empty());
-    let src = "<?php\n#[\\Steins\\Effect('global.read')]\nfunction f(float $x): string { return sprintf('%.2f', $x); }\n";
+    let src = "<?php\n#[\\Steins\\Effect('reads-global')]\nfunction f(float $x): string { return sprintf('%.2f', $x); }\n";
     assert!(findings(src).is_empty(), "an envelope that admits the read has nothing to fix");
 }
 
@@ -174,12 +174,12 @@ fn another_exceeding_label_leaves_the_locale_fix_in_place() {
     assert_eq!(found.len(), 2, "{found:#?}");
     let with_fix: Vec<_> = found.iter().filter(|d| d.fix.is_some()).collect();
     assert_eq!(with_fix.len(), 1, "{found:#?}");
-    assert!(with_fix[0].message.starts_with("sprintf() has effect global.read.setting.locale"));
+    assert!(with_fix[0].message.starts_with("sprintf() has effect reads-global.locale"));
     let after = fixed(src, &found);
     assert_eq!(after, src.replace("'%.2f'", "'%.2F'"));
     let rest = findings(&after);
     assert_eq!(rest.len(), 1, "{rest:#?}");
-    assert!(rest[0].message.starts_with("rand() has effect nondet.random"), "{rest:#?}");
+    assert!(rest[0].message.starts_with("rand() has effect nondeterministic.random"), "{rest:#?}");
 }
 
 /// Two conversions in one format, and two calls in one body, each carry their own edits.
@@ -331,7 +331,7 @@ fn h_and_capital_h_are_offered_only_on_a_known_php_8_floor() {
     for floor in [None, Some((7, 4)), Some((5, 6))] {
         for format in ["%.3g", "%G", "%f|%g"] {
             let found = findings_on(&call(format), floor);
-            assert!(found.iter().any(|d| d.message.contains("setting.locale")), "{format}");
+            assert!(found.iter().any(|d| d.message.contains("reads-global.locale")), "{format}");
             assert!(found.iter().all(|d| d.fix.is_none()), "{format} on {floor:?}: {found:#?}");
         }
         let f_only = call("%.2f");

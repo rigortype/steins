@@ -1,6 +1,6 @@
 //! Dynamic code in the effect lane (ADR-0046 amendment, owner ruling
 //! 2026-09-26): `eval` is the `eval` label, and `include`/`include_once`/
-//! `require`/`require_once` are a proven `io.fs.read`. Both run code no scan
+//! `require`/`require_once` are a proven `io.files.read`. Both run code no scan
 //! sees, so either also leaves the body **non-exhaustive** (`…?`).
 //!
 //! Before the ruling neither construct contributed anything, so a body holding
@@ -138,7 +138,7 @@ fn a_closures_eval_is_the_closures_own() {
 fn a_pure_function_that_includes_exceeds_its_envelope() {
     let src = "<?php\n/** @pure */\nfunction inc(string $f): mixed\n{\n    return include $f;\n}\n";
     let d = one(src);
-    assert_eq!(d.message, "include has effect io.fs.read, but inc() is declared @phpstan-pure");
+    assert_eq!(d.message, "include has effect io.files.read, but inc() is declared @phpstan-pure");
     assert_eq!((d.line, d.column), (5, 12));
 }
 
@@ -149,10 +149,10 @@ fn all_four_inclusions_read_a_file_and_name_their_own_keyword() {
         let d = one(&src);
         assert_eq!(
             d.message,
-            format!("{kw} has effect io.fs.read, but f() is declared #[\\Steins\\Pure]")
+            format!("{kw} has effect io.files.read, but f() is declared #[\\Steins\\Pure]")
         );
         let s = summary(&src, "f");
-        assert_eq!(s.labels, ["io.fs.read"], "{kw}");
+        assert_eq!(s.labels, ["io.files.read"], "{kw}");
         assert!(!s.exhaustive, "{kw}: the included file's code is unseen");
     }
 }
@@ -160,7 +160,7 @@ fn all_four_inclusions_read_a_file_and_name_their_own_keyword() {
 #[test]
 fn an_include_summary_renders_the_marker() {
     let src = "<?php\nfunction f(string $p): mixed { return require_once $p; }\n";
-    assert_eq!(margin(src, 2), "effects: {io.fs.read, …?}");
+    assert_eq!(margin(src, 2), "effects: {io.files.read, …?}");
 }
 
 #[test]
@@ -168,19 +168,19 @@ fn a_literal_path_is_still_a_read() {
     // Whatever the file holds, the construct reads it; a proven path changes
     // what the dam says, not what the effect lane says.
     let src = "<?php\n#[\\Steins\\Pure]\nfunction f(): mixed { return require __DIR__ . '/config.php'; }\n";
-    assert!(one(src).message.starts_with("require has effect io.fs.read"));
+    assert!(one(src).message.starts_with("require has effect io.files.read"));
 }
 
 #[test]
 fn a_read_envelope_admits_an_include() {
-    for bound in ["io.fs.read", "io.fs", "io"] {
+    for bound in ["io.files.read", "io.files", "io"] {
         silent(&format!(
             "<?php\n#[\\Steins\\Effect('{bound}')]\nfunction f(string $p): mixed {{ return include $p; }}\n"
         ));
     }
     // …and a write-only one does not.
-    let d = one("<?php\n#[\\Steins\\Effect('io.fs.write')]\nfunction f(string $p): mixed { return include $p; }\n");
-    assert!(d.message.contains("io.fs.read exceeds the envelope"), "{}", d.message);
+    let d = one("<?php\n#[\\Steins\\Effect('io.files.write')]\nfunction f(string $p): mixed { return include $p; }\n");
+    assert!(d.message.contains("io.files.read exceeds the envelope"), "{}", d.message);
 }
 
 // ---------------------------------------------------------------------------
@@ -199,6 +199,6 @@ fn an_undeclared_function_is_colored_but_not_judged() {
     let src = "<?php\nfunction f(string $s, string $p): void { eval($s); include $p; }\n";
     silent(src);
     let s = summary(src, "f");
-    assert_eq!(s.labels, ["eval", "io.fs.read"]);
+    assert_eq!(s.labels, ["eval", "io.files.read"]);
     assert!(!s.exhaustive);
 }

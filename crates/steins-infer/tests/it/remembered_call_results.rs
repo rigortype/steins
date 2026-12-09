@@ -198,7 +198,7 @@ function r(string $h): void {
     assert_eq!(dumps(inside), ["int<0, max> (asserted)", "int<0, max> (asserted)"]);
 }
 
-// R10: a nondet row is never remembered (must-stay)
+// R10: a nondeterministic row is never remembered (must-stay)
 
 #[test]
 fn r10_a_nondet_row_is_never_remembered() {

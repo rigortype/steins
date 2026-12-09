@@ -11,7 +11,7 @@
 use steins_infer::{EffectSummary, effect_summary};
 use steins_syntax::SourceTree;
 
-const PRECISION: &str = "global.read.setting.precision";
+const PRECISION: &str = "reads-global.precision";
 const OUTPUT: &str = "io.output.buffer";
 const DEPENDS: &str = "value-dependent-read";
 
@@ -81,7 +81,7 @@ fn a_float_is_the_proven_read() {
 fn the_dumpers_read_the_cell_beside_the_output() {
     for call in ["print_r(1.5)", "var_export(1.5)", "var_dump(1.5)", "debug_zval_dump(1.5)"] {
         let s = summary("", &format!("{call}; return 1;"));
-        assert_eq!(s.labels, [PRECISION, OUTPUT], "{call}: {s:?}");
+        assert_eq!(s.labels, [OUTPUT, PRECISION], "{call}: {s:?}");
         assert!(s.exhaustive && s.gaps.is_empty(), "{call}: {s:?}");
     }
     proves("", "print_r(1.5, true)", &[PRECISION]);
@@ -92,7 +92,7 @@ fn the_dumpers_read_the_cell_beside_the_output() {
     assert_eq!(s.labels, [OUTPUT], "{s:?}");
     assert!(s.exhaustive && s.gaps.is_empty(), "{s:?}");
     let s = summary("", "var_dump(1, 'a', [2.5]); return 1;");
-    assert_eq!(s.labels, [PRECISION, OUTPUT], "every argument is rendered: {s:?}");
+    assert_eq!(s.labels, [OUTPUT, PRECISION], "every argument is rendered: {s:?}");
 }
 
 /// A walked renderer finds a float at any depth of an array literal.
@@ -110,7 +110,7 @@ fn the_walkers_find_a_float_at_any_depth() {
     }
     reads_only("", "json_encode((array) 2.5)", &[PRECISION]);
     let s = summary("", "var_dump([[2.5]]); debug_zval_dump([2.5]); return 1;");
-    assert_eq!(s.labels, [PRECISION, OUTPUT], "{s:?}");
+    assert_eq!(s.labels, [OUTPUT, PRECISION], "{s:?}");
 }
 
 /// `implode` converts each element of its array whole, one level down: an element that is an
@@ -307,7 +307,7 @@ fn a_pure_envelope_is_exceeded_by_a_proven_read_only() {
     };
     assert_eq!(
         envelope("strval($f)"),
-        ["strval() has effect global.read.setting.precision, but f() is declared #[\\Steins\\Pure]"]
+        ["strval() has effect reads-global.precision, but f() is declared #[\\Steins\\Pure]"]
     );
     assert_eq!(envelope("json_encode([1.5])").len(), 1);
     assert!(envelope("strval($n)").is_empty());
@@ -319,9 +319,9 @@ fn a_pure_envelope_is_exceeded_by_a_proven_read_only() {
 #[test]
 fn both_inis_are_the_one_cell() {
     let s = summary("", "return ini_set('serialize_precision', '3');");
-    assert!(has(&s, "global.write.setting.precision") && has(&s, PRECISION));
+    assert!(has(&s, "writes-global.precision") && has(&s, PRECISION));
     let s = summary("", "return ini_set('precision', '3');");
-    assert!(has(&s, "global.write.setting.precision") && has(&s, PRECISION));
+    assert!(has(&s, "writes-global.precision") && has(&s, PRECISION));
 }
 
 /// Every name the syntax layer collects evidence for reaches the engine's gate: one proven read
@@ -341,6 +341,6 @@ fn every_renderer_is_gated() {
     }
     for call in ["var_dump(1.5)", "debug_zval_dump(1.5)"] {
         let s = summary("", &format!("{call}; return 1;"));
-        assert_eq!(s.labels, [PRECISION, OUTPUT], "{call}: {s:?}");
+        assert_eq!(s.labels, [OUTPUT, PRECISION], "{call}: {s:?}");
     }
 }
