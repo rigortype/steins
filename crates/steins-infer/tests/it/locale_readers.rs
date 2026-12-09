@@ -14,6 +14,14 @@ use steins_syntax::SourceTree;
 const READ: &str = "reads-global.locale";
 const DEPENDS: &str = "value-dependent-read";
 
+/// Whether `label` is `reads-global` or `writes-global` or a refinement of either, matched on
+/// whole dot segments so a sibling root never passes by sharing a prefix.
+fn in_setting_family(label: &str) -> bool {
+    ["reads-global", "writes-global"]
+        .iter()
+        .any(|root| label == *root || label.strip_prefix(root).is_some_and(|r| r.starts_with('.')))
+}
+
 fn summary(src: &str, symbol: &str) -> EffectSummary {
     let tree = SourceTree::parse(src);
     let functions = tree.functions().to_vec();
@@ -427,7 +435,7 @@ fn a_name_that_reads_no_setting_keeps_its_row() {
         "is_numeric($s)",
     ] {
         let s = row("string $s", &format!("return {call};"));
-        assert!(!s.labels.iter().any(|l| l.starts_with("global.")), "{call}: {s:?}");
+        assert!(!s.labels.iter().any(|l| in_setting_family(l)), "{call}: {s:?}");
         assert!(!s.gaps.contains(&DEPENDS), "{call}: {s:?}");
     }
     for call in ["sprintf('%f', 1.5)", "localeconv()", "strcoll($s, $s)"] {
