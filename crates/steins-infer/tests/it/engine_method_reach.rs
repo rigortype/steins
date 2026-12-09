@@ -269,7 +269,7 @@ mod registration {
                 assert!(reaches(&src, "St::run"), "{mode}, strict={strict}");
                 let s = summary(&src, "St::run");
                 assert!(!s.exhaustive, "{mode}, strict={strict}: {s:?}");
-                assert_eq!(s.labels, ["mutate"], "the row is kept: {s:?}");
+                assert_eq!(s.labels, ["writes-this"], "the row is kept: {s:?}");
             }
         }
     }

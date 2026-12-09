@@ -248,7 +248,7 @@ fn a_sort_reads_the_locale_only_under_a_flag_that_does() {
         for flags in ["", ", SORT_REGULAR", ", SORT_NUMERIC", ", SORT_STRING", ", 2", ", SORT_DESC | SORT_FLAG_CASE"] {
             let call = format!("{name}($a{flags})");
             let s = row("array $a", &format!("{call};"));
-            assert_eq!(s.labels, ["mutate.local"], "{call}: {s:?}");
+            assert!(s.labels.is_empty(), "{call}: {s:?}");
             assert!(!s.gaps.contains(&DEPENDS), "{call}: {s:?}");
         }
         for flags in [
@@ -262,7 +262,7 @@ fn a_sort_reads_the_locale_only_under_a_flag_that_does() {
         ] {
             let call = format!("{name}($a, {flags})");
             let s = row("array $a", &format!("{call};"));
-            assert_eq!(s.labels, ["mutate.local", READ], "{call}: {s:?}");
+            assert_eq!(s.labels, [READ], "{call}: {s:?}");
             assert!(!s.gaps.contains(&DEPENDS), "{call}: {s:?}");
         }
     }
@@ -278,7 +278,7 @@ fn a_case_folding_string_sort_is_undecided() {
     for name in ["sort", "rsort", "asort", "arsort", "ksort", "krsort"] {
         let call = format!("{name}($a, SORT_STRING | SORT_FLAG_CASE)");
         let s = row("array $a", &format!("{call};"));
-        assert_eq!(s.labels, ["mutate.local"], "{call}: {s:?}");
+        assert!(s.labels.is_empty(), "{call}: {s:?}");
         assert!(s.gaps.contains(&DEPENDS), "{call}: {s:?}");
     }
 }
@@ -290,7 +290,7 @@ fn a_case_folding_string_sort_is_undecided() {
 fn a_sort_flag_the_site_cannot_read_is_a_gap_and_not_a_label() {
     for call in ["sort($a, $flags)", "sort($a, SORT_STRING | $flags)", "sort($a, FLAGS_FROM_SOMEWHERE)"] {
         let s = row("array $a, int $flags", &format!("{call};"));
-        assert_eq!(s.labels, ["mutate.local"], "{call}: {s:?}");
+        assert!(s.labels.is_empty(), "{call}: {s:?}");
         assert!(s.gaps.contains(&DEPENDS), "{call}: {s:?}");
         assert!(!s.exhaustive, "{call}: {s:?}");
     }

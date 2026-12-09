@@ -18,53 +18,52 @@ use steins_syntax::{CallTarget, ConstArgs, ConstInt, RefTarget};
 
 use crate::site::GapKind;
 
-/// The by-ref-into-a-caller-local color (ADR-0063 §2.3).
-pub(crate) const MUTATE_LOCAL: &str = "mutate.local";
-
 /// The effect label a by-ref write through an argument with this lvalue root
-/// carries (ADR-0063 §2.3) — the **target leg** of the conditional out-param row.
+/// carries (ADR-0063 §2.3, ADR-0107 S3) — the **target leg** of the conditional
+/// out-param row. `Ok(None)` for a write no caller can observe, and
+/// `Err(GapKind::UnplacedWrite)` for a root the scan could not place.
 ///
-/// Three genuinely different contracts, so not a per-function flag:
-/// `preg_match($p, $s, $m)` writes only the frame, `preg_match($p, $s,
-/// $this->m)` mutates an object every caller shares, and `preg_match($p, $s,
-/// $_SESSION['m'])` writes interpreter-global state.
-///
-/// Non-local targets stop at the conservative parent `mutate` rather than pick
-/// an ADR-0055 child (`mutate.self`/`mutate.instance`/`mutate.static`): that
-/// taxonomy's *inference* is not built, and a coarse-but-true label beats a
-/// precise guess. Steins still distinguishes targets — property-rooted by-ref
-/// writes never claim `mutate.local` — while declining to name the flavor.
-pub(crate) fn by_ref_label(target: RefTarget) -> &'static str {
+/// Different contracts, so not a per-function flag: `preg_match($p, $s, $m)`
+/// writes only the frame, `preg_match($p, $s, $this->m)` the receiver every
+/// caller shares, `preg_match($p, $s, $m)` with `&$m` a parameter the caller's
+/// binding, and `preg_match($p, $s, $_SESSION['m'])` interpreter-global state.
+/// Upstream's split is by target too, so each is named as PHPStan names it.
+pub(crate) fn by_ref_label(target: RefTarget) -> Result<Option<&'static str>, GapKind> {
     match target {
-        RefTarget::Local => MUTATE_LOCAL,
-        RefTarget::Superglobal => "writes-global",
-        RefTarget::This
-        | RefTarget::ByRefParam
-        | RefTarget::Static
-        | RefTarget::Global
-        | RefTarget::Unplaced => "mutate",
+        RefTarget::Local => Ok(None),
+        RefTarget::This => Ok(Some("writes-this")),
+        RefTarget::ByRefParam => Ok(Some("writes-args")),
+        RefTarget::Superglobal | RefTarget::Static | RefTarget::Global => {
+            Ok(Some("writes-global"))
+        }
+        RefTarget::Unplaced => Err(GapKind::UnplacedWrite),
     }
 }
 
 /// The by-ref out-parameter labels a call to `name` carries, given the classified
-/// argument list (ADR-0063 §2.3). `arg_targets` is `None` when positional mapping
-/// was defeated by a named/spread argument — every conditional judgment is then
+/// argument list (ADR-0063 §2.3), and the gap of a written argument whose root the
+/// scan could not place. `arg_targets` is `None` when positional mapping was
+/// defeated by a named/spread argument — every conditional judgment is then
 /// withheld, because `preg_match(matches: $m, …)` and `preg_match($p, $s)` cannot
 /// be told apart by position and a guess in either direction is a lie.
-fn out_param_labels(name: &str, arg_targets: Option<&[RefTarget]>) -> Vec<&'static str> {
+pub(crate) fn out_param_row(
+    name: &str,
+    arg_targets: Option<&[RefTarget]>,
+) -> (Vec<&'static str>, Option<GapKind>) {
     let (Some(positions), Some(targets)) = (steins_catalog::out_params(name), arg_targets) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
-    let mut labels: Vec<&'static str> = Vec::new();
+    let (mut labels, mut gap): (Vec<&'static str>, _) = (Vec::new(), None);
     for &p in positions {
         // The arity leg: an argument that was not supplied is not written.
         let Some(&target) = targets.get(p) else { continue };
-        let label = by_ref_label(target);
-        if !labels.contains(&label) {
-            labels.push(label);
+        match by_ref_label(target) {
+            Ok(Some(label)) if !labels.contains(&label) => labels.push(label),
+            Ok(_) => {}
+            Err(kind) => gap = Some(kind),
         }
     }
-    labels
+    (labels, gap)
 }
 
 /// One [`CallTarget`] as the catalog spells it. The two crates keep their own tiny
@@ -88,9 +87,10 @@ fn stream_target(target: Option<&CallTarget>) -> Option<steins_catalog::StreamTa
 /// **conditional** by-ref out-parameter color this particular call earns
 /// ([`steins_catalog::out_params`]).
 ///
-/// The two axes are independent and both may fire: `shuffle($rows)` is
-/// `nondeterministic.random` *and* `mutate.local`. Empty for a pure or uncatalogued builtin
-/// called without an out-parameter.
+/// The two axes are independent and both may fire: `shuffle($this->rows)` is
+/// `nondeterministic.random` *and* `writes-this`. Empty for a pure or uncatalogued builtin
+/// called without an out-parameter. A written argument the scan could not place adds no
+/// label here; [`out_param_row`] names its gap for the caller to record.
 ///
 /// `const_args` is the third axis and the only one that can make a row *narrower*
 /// (issues #318, #352): a wrapper-capable stream row is `io` until the call site
@@ -127,7 +127,7 @@ pub(crate) fn function_effects(
             .unwrap_or(&[]),
     };
     let mut labels: Vec<&'static str> = colored.to_vec();
-    labels.extend(out_param_labels(name, arg_targets));
+    labels.extend(out_param_row(name, arg_targets).0);
     labels
 }
 

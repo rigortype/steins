@@ -10,7 +10,7 @@
 //!
 //! | Situation | Written |
 //! |---|---|
-//! | exhaustive summary, bound has a label beyond `mutate.local` | `@phpstan-impure <labels>` |
+//! | exhaustive summary, non-empty bound | `@phpstan-impure <labels>` |
 //! | every method of a class provenly, exhaustively pure | `@phpstan-all-methods-pure` on the class, and **no** method tags |
 //! | the class uses a trait | no class tag (`uses-trait`) |
 //! | non-exhaustive summary | nothing (`effects-not-exhaustive`) |
@@ -46,9 +46,9 @@
 //! **Union of both ADR-0067 lanes** (proven ∪ declared), reduced by prefix
 //! subsumption ([`steins_infer::effects::normalize_labels`]), written
 //! comma-space separated in lexicographic order (matches `annotate`).
-//! `mutate.local` (ADR-0063 §2.3) is what ADR-0082 §3 reads as `@phpstan-pure`:
-//! `{}` or `{mutate.local}` is **pure** and gets nothing written; wider bounds
-//! are written whole, `mutate.local` included.
+//! The empty bound is what ADR-0082 §3 reads as `@phpstan-pure`: it is **pure** and
+//! gets nothing written. A by-reference write into the function's own local
+//! carries no label (ADR-0107 S3), so it leaves a bound empty.
 //!
 //! ## Idempotence and post-check
 //!
@@ -104,10 +104,6 @@ pub const REASON_DOCBLOCK_NOT_ROUND_TRIPPABLE: &str =
 /// The declaration head does not start its own line, so a docblock would
 /// rewrite foreign bytes. Shared with the `@throws` sister.
 pub const REASON_DECLARATION_MID_LINE: &str = crate::envelope::REASON_DECLARATION_MID_LINE;
-
-/// The by-ref-into-caller-local color (ADR-0063 §2.3) ADR-0082 §3 reads as
-/// `@phpstan-pure`; nothing else present is **pure**.
-const MUTATE_LOCAL: &str = "mutate.local";
 
 /// The interop-envelope emission transform (issue #303).
 #[derive(Debug, Clone, Copy, Default)]
@@ -319,7 +315,7 @@ fn decide_decl(
         existing_tag(em.plugins, shape.docblock, method_level)
     };
     let unreadable = reading == ExistingEnvelope::Unreadable;
-    if is_pure(&bound) && !unreadable {
+    if bound.is_empty() && !unreadable {
         return;
     }
     em.oracle.enumerated += 1;
@@ -514,7 +510,7 @@ fn class_is_provenly_pure(class: &ClassDecl, sweep: &EffectSweep) -> bool {
     if class.methods.iter().any(|m| m.is_abstract) {
         return false;
     }
-    class.methods.iter().all(|m| is_pure(&method_effects(class, m, sweep).bound()))
+    class.methods.iter().all(|m| method_effects(class, m, sweep).bound().is_empty())
 }
 
 /// One method's sweep entry, or the empty-and-exhaustive reading when the fixpoint
@@ -526,12 +522,6 @@ fn method_effects(class: &ClassDecl, method: &MethodDecl, sweep: &EffectSweep) -
         .get(&key)
         .cloned()
         .unwrap_or(DeclEffects { labels: Vec::new(), declared: Vec::new(), exhaustive: true })
-}
-
-/// Whether a normalized bound is the **pure** bound: empty, or `mutate.local`
-/// alone (ADR-0063 §2.3 / ADR-0082 §3).
-fn is_pure(bound: &[String]) -> bool {
-    bound.iter().all(|l| l == MUTATE_LOCAL)
 }
 
 /// The written label list: comma-space separated, normalized (lexicographic)

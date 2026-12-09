@@ -173,20 +173,21 @@ fn a_bare_pure_tag_is_the_empty_envelope() {
 
 #[test]
 fn a_pure_tag_tolerates_a_frame_local_by_ref_write() {
-    // ADR-0063 §2.3 / ADR-0082 §3: pure is the `{mutate.local}` envelope, and
-    // `exceeds` tolerates that label under every envelope, interop included.
+    // ADR-0082 §3: pure is the empty envelope, and a write into the frame's own
+    // local carries no label (ADR-0107 S3), so nothing exceeds it.
     let src = concat!(
         "<?php\n",
         "/** @phpstan-pure */\n",
         "function sorted(array $rows): array { sort($rows); return $rows; }\n",
     );
-    // Silence below is a *tolerance*, not an absence: the write is proven.
+    // Silence below is an absence, and an exhaustive one: nothing is left unplaced.
     let tree = SourceTree::parse(src);
     let s = effect_summary(&tree, tree.functions(), tree.classes())
         .into_iter()
         .find(|s| s.symbol == "sorted")
         .expect("a summary for sorted");
-    assert_eq!(s.labels, vec!["mutate.local"], "the frame-local write is proven");
+    assert!(s.labels.is_empty(), "the frame-local write is no effect: {s:?}");
+    assert!(!s.gaps.contains(&"unplaced-write"), "{s:?}");
     silent(src);
 }
 

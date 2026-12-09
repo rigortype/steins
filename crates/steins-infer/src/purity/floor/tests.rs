@@ -150,6 +150,12 @@ const CASES: &[Case] = &[
         "@@ function f($x): string { return sprintf('%s', $x); }",
         "f",
     ),
+    case(
+        GapKind::UnplacedWrite,
+        EFFECTS,
+        "@@ function f(string $s): int { $q = &$s; return preg_match('/a/', 'a', $m); }",
+        "f",
+    ),
 ];
 
 /// What a lane can never produce, and why: the exclusions the totality test reads.
@@ -169,6 +175,8 @@ fn excluded(lane: Lane) -> &'static [GapKind] {
             GapKind::ArgumentList,
             // A setting read is an effect; the throw lane has none.
             GapKind::ValueDependentRead,
+            // So is a by-reference write.
+            GapKind::UnplacedWrite,
         ],
     }
 }

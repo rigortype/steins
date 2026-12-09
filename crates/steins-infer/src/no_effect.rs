@@ -66,8 +66,10 @@ use crate::{
 ///   this judgment does not, so no statement reaches this set through it today.
 /// * `io.input` is **excluded** though it is also a read: consuming a stream
 ///   advances its position, so `fgets($h);` is how a program skips a line.
-/// * `mutate.local` is **excluded**: `sort($rows);` is *called* for the
-///   caller-visible mutation, and its return value is the thing nobody wants.
+/// * A by-reference write is **excluded**, whatever its target: `sort($rows);`
+///   is *called* for the write, and its return value is the thing nobody wants.
+///   The write into a frame-private local carries no label (ADR-0107 S3), so the
+///   exclusion is the out-parameter row's, below, not a label's.
 const DISCARDABLE: &[&str] = &["reads-global", "nondeterministic.time", "io.files.read"];
 
 /// Names the catalog colours pure and the argument bar would admit, refused
@@ -236,7 +238,7 @@ fn builtin_does_nothing(name: &str, positional: usize) -> bool {
     // a leg of its own; it is written so the match is total.
     let Some(labels) = steins_catalog::effect_labels(name) else { return false };
     // A by-ref out-parameter row means the call writes through an argument, the
-    // very thing `mutate.local`'s exclusion is about — and whether it wrote is
+    // very thing the by-reference exclusion is about — and whether it wrote is
     // conditional on what this call site passed, which is a question the catalog
     // row alone does not answer. Decline the whole name: `shuffle($rows);` is
     // written for the write.

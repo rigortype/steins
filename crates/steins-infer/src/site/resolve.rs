@@ -298,6 +298,9 @@ impl<'a> Resolver<'a, '_, '_> {
         let r = eval_conditional_purity(&cp, args.callbacks, args.targets, |cbref| {
             pending.push(cbref.clone());
         });
+        if let Some(gap) = r.gap {
+            self.gap(gap);
+        }
         // The call's edge leads, then the callbacks the contract binds, then the
         // userland out-param row: the order a report names them in. The row is
         // produced at this call site but is the CALLEE's contract, so it is
@@ -327,6 +330,9 @@ impl<'a> Resolver<'a, '_, '_> {
             return;
         }
         let mut labels = engine::function_effects(builtin, args.targets, Some(args.consts));
+        if let (_, Some(gap)) = engine::out_param_row(builtin, args.targets) {
+            self.gap(gap);
+        }
         let call = (args.shapes, args.consts);
         if let Some(gap) = printf::narrow_labels(self.cx, self.frame, builtin, call, &mut labels) {
             self.gap(gap);
@@ -447,6 +453,9 @@ impl<'a> Resolver<'a, '_, '_> {
         // has not given it is a gap there.
         if self.effects() {
             let mut labels = engine::function_effects(&builtin, targets, Some(&site.const_args));
+            if let (_, Some(gap)) = engine::out_param_row(&builtin, targets) {
+                self.gap(gap);
+            }
             // An invoker can read a setting too (`preg_replace_callback` compiles its pattern):
             // the call's literal arguments decide it as they do a plain call's.
             let positional = site.ref_targets.as_ref().map(Vec::len);

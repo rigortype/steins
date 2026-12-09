@@ -159,22 +159,20 @@ fn a_partially_discharged_label_stays_unmarked() {
 }
 
 #[test]
-fn no_policy_marks_nothing_and_mutate_local_is_never_marked() {
+fn no_policy_marks_nothing_and_a_frame_local_write_has_nothing_to_mark() {
     // The empty policy is the pre-ADR world exactly: no `~` anywhere, empty `tolerated`.
     let (bare, margin) = rendered(FACADE, "f", EffectsPolicy::none());
     assert!(bare.tolerated.is_empty(), "{:?}", bare.tolerated);
     assert_eq!(margin, "effects: {io.output.stderr, nondeterministic.time}");
-    // `mutate.local` is discharged by every envelope but is the built-in case, not a
-    // configured one, so it renders plain under a policy as much as without one
-    // (§4: the marker shows the *policy* at work).
+    // A write into the frame's own local carries no label (ADR-0107 S3), so there
+    // is nothing to tolerate, under a policy or without one.
     const BYREF: &str = "<?php\nfunction f(string $s): int { $n = 0; preg_match('/x/', $s, $m); return $n; }\n";
     let (plain, unmarked) = rendered(BYREF, "f", EffectsPolicy::none());
-    assert_eq!(plain.labels, vec!["mutate.local".to_owned()]);
+    assert!(plain.labels.is_empty(), "{:?}", plain.labels);
     assert!(plain.tolerated.is_empty(), "{:?}", plain.tolerated);
-    assert_eq!(unmarked, "effects: {mutate.local}");
     let (under_policy, still_plain) = rendered(BYREF, "f", telemetry(&["Logger"]));
     assert!(under_policy.tolerated.is_empty(), "{:?}", under_policy.tolerated);
-    assert_eq!(still_plain, "effects: {mutate.local}");
+    assert_eq!(still_plain, unmarked);
 }
 
 #[test]

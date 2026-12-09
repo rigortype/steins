@@ -91,8 +91,8 @@ impl PurityCondition {
 /// parameterized with a label list riding in [`DocTag::labels`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvelopeTag {
-    /// `@pure` / `@psalm-pure` / `@phpstan-pure` — empty envelope, reads as
-    /// `{mutate.local}` (ADR-0082 §3). No labels; trailing text is an ignored description.
+    /// `@pure` / `@psalm-pure` / `@phpstan-pure` — the empty envelope (ADR-0082 §3).
+    /// No labels; trailing text is an ignored description.
     Pure,
     /// `@impure` / `@phpstan-impure` **with** a conforming label list — bound
     /// `≤ labels`. Bare or nonconforming is ⊤, not a tag at all (ADR-0082 §3).

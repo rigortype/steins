@@ -138,6 +138,22 @@ fn a_pure_free_function_is_not_even_a_candidate() {
     assert!(report.plan.is_empty());
 }
 
+#[test]
+fn a_by_reference_write_is_written_by_its_target_and_a_frame_local_one_not_at_all() {
+    // ADR-0107 S3: the frame-local write carries no label, so the bound is empty and
+    // the function is no candidate; the same write through a by-ref parameter is the
+    // caller's binding.
+    let local = "<?php\nfunction f(string $s): int { return preg_match('/a/', $s, $m); }\n";
+    let report = plan(&[("lib.php", local)]);
+    assert_eq!(report.oracle.enumerated, 0, "{:#?}", report.refusals);
+    let param = "<?php\nfunction f(string $s, &$m): int { return preg_match('/a/', $s, $m); }\n";
+    assert_eq!(
+        applied("lib.php", param),
+        "<?php\n/**\n * @phpstan-impure writes-args\n */\n\
+         function f(string $s, &$m): int { return preg_match('/a/', $s, $m); }\n"
+    );
+}
+
 // 3. Normalization: the two lanes, and prefix subsumption
 
 /// Concretely: `io.files` subsumes `io.files.read`.
