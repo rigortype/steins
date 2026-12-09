@@ -26,6 +26,7 @@ use crate::builtin_returns::{
 };
 use crate::by_value::by_value_survivors;
 use crate::conjunct_writes::{cond_rebinds, mask_stale_conjuncts};
+use crate::const_object::judge_const_write;
 use crate::cx::Cx;
 use crate::descent::{
     apply_call_escape_and_sweep, checkable_calls, return_heap_object, return_value_fact,
@@ -804,8 +805,22 @@ fn walk_run(
         // 2. Apply the statement's own effect on the environment + compute its flow.
         let flow = match &stmt.kind {
             // A label is reached from any `goto` naming it (ADR-0103).
-            // A const-receiver write (issue #1154) is read as the barrier it was before.
-            StmtKind::Barrier | StmtKind::ConstPropAssign { .. } | StmtKind::Label { .. } => {
+            StmtKind::Barrier | StmtKind::Label { .. } => {
+                env.clear();
+                store.clear();
+                w.note_heap_sweep();
+                Flow::FellThrough
+            }
+            // A const-receiver write (issue #1154) is judged against the object its constant
+            // holds, in the plain per-scope pass like a `$var->prop = …` (the guard-blind
+            // descent binding is no place for it), and then it is the barrier it was before:
+            // whatever the walk knew may alias that object.
+            StmtKind::ConstPropAssign { recv, prop, value, span, .. } => {
+                if descent.is_none() {
+                    judge_const_write(
+                        w, folder, recv, prop, value, span.start, guarded, env, store, out,
+                    );
+                }
                 env.clear();
                 store.clear();
                 w.note_heap_sweep();
