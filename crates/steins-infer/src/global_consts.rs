@@ -179,9 +179,12 @@ pub(crate) fn denotes_os_pinned_constant(cx: &Cx, r: &NameRef) -> bool {
 /// table. A project constant, on the other hand, can be defined at run time under a computed
 /// name before the file that declares it is included, and then wins.
 pub(crate) fn engine_defines(cx: &Cx, r: &NameRef) -> bool {
-    const_ref_candidates(cx, r)
-        .iter()
-        .any(|c| PLATFORM_RULED.contains(&c.as_str()) || steins_catalog::engine_constant(c).is_some())
+    const_ref_candidates(cx, r).iter().any(|c| engine_owns(c))
+}
+
+/// Whether the engine defines the constant of this normalized name (see [`engine_defines`]).
+pub(crate) fn engine_owns(candidate: &str) -> bool {
+    PLATFORM_RULED.contains(&candidate) || steins_catalog::engine_constant(candidate).is_some()
 }
 
 /// The six values php-src closes `PHP_OS_FAMILY` over, in the order
@@ -333,7 +336,7 @@ fn engine_holds_the_name(row: Option<&ConstRow>, target: Option<&PhpTarget>) -> 
 /// Every candidate is normalized the way the index and the mined table key
 /// themselves ([`normalize_const_fqn`]): namespace segments folded, final segment
 /// left alone.
-fn const_ref_candidates(cx: &Cx, r: &NameRef) -> Vec<String> {
+pub(crate) fn const_ref_candidates(cx: &Cx, r: &NameRef) -> Vec<String> {
     let ctx = cx.tree().ctx_at(r.offset);
     let ns = ctx.namespace.as_str();
     let qualify = |n: &str| {

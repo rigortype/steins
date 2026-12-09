@@ -1069,7 +1069,6 @@ fn may_declare_magic_set(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[expect(clippy::too_many_lines, reason = "predates the #778 ratchet; split when next reworked")]
 pub(crate) fn apply_prop_assign(
     w: &WalkCx,
     folder: &mut dyn Folder,
@@ -1083,7 +1082,6 @@ pub(crate) fn apply_prop_assign(
     store: &mut Store,
     out: &mut Vec<Diagnostic>,
 ) {
-    let cx = w.cx;
     if w.scope.poisoned {
         return;
     }
@@ -1103,6 +1101,31 @@ pub(crate) fn apply_prop_assign(
         sweep_for_unresolved_write(w, store);
         return;
     };
+    judge_prop_write(
+        w, folder, id, prop, value, span_start, guarded, checks_enabled, env, store, out,
+    );
+}
+
+/// Judge and record one write of `value` to `prop` of the heap object `id` (ADR-0036):
+/// the property checks (native `type.property-mismatch`, `@var`
+/// `phpdoc.property-mismatch`, `readonly.reassigned`), then the prop's new fact. The
+/// half of [`apply_prop_assign`] that needs an object and no name, so a write through
+/// a constant ([`crate::const_object`]) judges a scratch object the store drops again.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn judge_prop_write(
+    w: &WalkCx,
+    folder: &mut dyn Folder,
+    id: AllocId,
+    prop: &str,
+    value: &ArgValue,
+    span_start: u32,
+    guarded: bool,
+    checks_enabled: bool,
+    env: &HashMap<String, Known>,
+    store: &mut Store,
+    out: &mut Vec<Diagnostic>,
+) {
+    let cx = w.cx;
     // A binding may name a heap resource rather than an object (ADR-0097 §2.3);
     // `$h->p = …` on a handle is a runtime error with no property to record.
     let Some((class, class_is_exact)) =
@@ -1196,18 +1219,40 @@ pub(crate) fn apply_prop_assign(
 
     // 2. phpdoc `@var` `phpdoc.property-mismatch` — a proven or abstract value that
     // provably does not inhabit the property's `@var` contract (definite No only).
-    if checks_enabled
-        && !hooked
-        && !native_fired
-        && let Some(pd) = pdecl
+    if checks_enabled && !hooked && !native_fired {
+        check_phpdoc_property(
+            cx, &class, prop, pdecl, value, proven_lit.as_ref(), env, span_start, out,
+        );
+    }
+
+    record_prop_write(
+        cx, store, id, prop, pdecl, value, prop_fact_val, rvalue_strat, hooked, guarded,
+        checks_enabled, span_start, out,
+    );
+}
+
+/// Step 2 of [`judge_prop_write`]: the `@var` contract of the property the write lands on.
+#[allow(clippy::too_many_arguments)]
+fn check_phpdoc_property(
+    cx: &Cx,
+    class: &str,
+    prop: &str,
+    pdecl: Option<&PropertyDecl>,
+    value: &ArgValue,
+    proven_lit: Option<&ArgValue>,
+    env: &HashMap<String, Known>,
+    span_start: u32,
+    out: &mut Vec<Diagnostic>,
+) {
+    if let Some(pd) = pdecl
         && let Some(mut var_ty) = pd.docblock.as_deref().and_then(parse_var_type)
-        && let Some((cfile, cdecl)) = cx.find_class(&class)
+        && let Some((cfile, cdecl)) = cx.find_class(class)
     {
         // Class-level `@template` names shadow same-named classes in this property's
         // `@var` type (issue #5) — a property is a member docblock too.
         neutralize_templates(&mut var_ty, &template_names_of(cdecl.docblock.as_deref()));
         let coff = pd.span.start;
-        let violates = match proven_lit.as_ref().map(|l| CVal::Scalar(l.clone())) {
+        let violates = match proven_lit.map(|l| CVal::Scalar(l.clone())) {
             Some(cv) if matches!(cv, CVal::Scalar(ref v) if v.is_literal()) => {
                 accepts(cx, cfile, coff, &var_ty, &cv) == Certainty::No
             }
@@ -1219,7 +1264,6 @@ pub(crate) fn apply_prop_assign(
         };
         if violates {
             let rendered = proven_lit
-                .as_ref()
                 .map(ArgValue::render)
                 .or_else(|| arg_abstract_fact(value, env, false).map(describe_fact))
                 .unwrap_or_else(|| value.render());
@@ -1233,12 +1277,31 @@ pub(crate) fn apply_prop_assign(
                 column: pos.column,
                 message: format!(
                     "value {rendered} assigned to property {}::${prop} violates declared @var {var_ty} — declared contract violation",
-                    simple_class(&cx.class_display_fqn(&class)),
+                    simple_class(&cx.class_display_fqn(class)),
                 ),
             });
         }
     }
+}
 
+/// Steps 3 and 4 of [`judge_prop_write`]: the `readonly.reassigned` check, then the
+/// property's new fact on the object.
+#[allow(clippy::too_many_arguments)]
+fn record_prop_write(
+    cx: &Cx,
+    store: &mut Store,
+    id: AllocId,
+    prop: &str,
+    pdecl: Option<&PropertyDecl>,
+    value: &ArgValue,
+    prop_fact_val: Option<Fact>,
+    rvalue_strat: Stratum,
+    hooked: bool,
+    guarded: bool,
+    checks_enabled: bool,
+    span_start: u32,
+    out: &mut Vec<Diagnostic>,
+) {
     // Whether the rvalue is an object handle (computed before the mutable borrow).
     let rval_is_object = matches!(value, ArgValue::Var(src) if store.refs.contains_key(src));
 
@@ -1258,7 +1321,7 @@ pub(crate) fn apply_prop_assign(
             column: pos.column,
             message: format!(
                 "Cannot modify readonly property {}::${prop} — proven Error",
-                simple_class(&class),
+                simple_class(&obj.class),
             ),
         });
     }

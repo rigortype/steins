@@ -47,6 +47,7 @@ mod compile_fatal_returns;
 mod concat;
 mod concat_value_position;
 mod conditional_purity;
+mod const_object_write;
 mod constant_undefined;
 mod constructor_by_ref_args;
 mod constructor_effects;
