@@ -413,6 +413,39 @@ fn strict_leg_ids_respect_their_post_triage_floors() {
     assert!(!r.stdout.contains("offset.maybe-missing"), "still strict-only:\n{}", r.stdout);
 }
 
+/// A synthetic stream (no network; the analyzer runs nothing) whose `crypto` block is read for
+/// the key PHP 8.6 added (#1221), and `meta` itself for a key no PHP has.
+fn crypto_source(read: &str) -> String {
+    format!(
+        "<?php\n\
+         $s = fopen('php://memory', 'r+');\n\
+         if ($s === false) {{ exit(1); }}\n\
+         $m = stream_get_meta_data($s);\n\
+         $c = $m['crypto'] ?? [];\n\
+         echo {read};\n"
+    )
+}
+
+#[test]
+fn the_86_crypto_keys_of_stream_meta_data_are_optional_on_every_target() {
+    // PHP 8.6 fills `crypto` with `session_reused` and `early_data` (php-src `xp_ssl.c`). Both
+    // are declared optional with no version gate, so the contracts profile is silent on every
+    // target, and a target below 8.6 keeps the row: a key no PHP has still reports.
+    for (tag, target) in [("none", None), ("86", Some(">=8.6")), ("85", Some("8.5.0"))] {
+        let dir = workdir(&format!("crypto-{tag}"));
+        if let Some(php) = target {
+            write(&dir, "composer.json", &format!(r#"{{"require":{{"php":"{php}"}}}}"#));
+        }
+        write(&dir, "a.php", &crypto_source("$c['session_reused'] ? 'y' : 'n'"));
+        let r = run_in(&dir, &["check", "--no-php", "--profile", "contracts", "a.php"]);
+        assert_eq!(r.code, 0, "target {tag}: no finding; stdout:\n{}", r.stdout);
+        assert!(!r.stdout.contains("offset.undeclared"), "target {tag}: got:\n{}", r.stdout);
+        write(&dir, "b.php", &crypto_source("$m['typo']"));
+        let r = run_in(&dir, &["check", "--no-php", "--profile", "contracts", "b.php"]);
+        assert_eq!(r.stdout.matches("offset.undeclared").count(), 1, "target {tag}: {}", r.stdout);
+    }
+}
+
 #[test]
 fn strict_profile_surfaces_the_offset_strict_leg() {
     let dir = workdir("strict-on");

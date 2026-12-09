@@ -948,15 +948,40 @@ fn run_miner(root: &Path) -> Result<Mined, String> {
 /// spelling enters the table. It is refused when the map no longer says `wrong`, so a row
 /// retires itself the day the pin is bumped past the upstream fix, and the run fails loudly
 /// rather than carry a stale correction.
-const SOURCE_CORRECTIONS: &[(&str, &str, &str, &str)] = &[(
-    "numfmt_get_attribute",
-    "int|false",
-    "int|float|false",
-    "`NumberFormatter::getAttribute` returns the float attributes (`ROUNDING_INCREMENT`) as a \
-     float: PHP 7.4.33, 8.4.25 and 8.5.x answer `float(0.5)` for `ROUNDING_INCREMENT` after \
-     `setAttribute(…, 0.5)`; the no-float evidence the setting-read calibration reads off a \
-     declared return (ADR-0101 §3.8) would otherwise drop `precision` from `%s` of it",
-)];
+///
+/// A row may state a key as optional that its runtime always fills, when the key exists only on
+/// some minors of the window: the catalog has no per-key `since`, and a `[version_sensitive]`
+/// entry would drop the whole declared row (and with it every true offset finding on it) for a
+/// target below the minor. The price is a strict-only `offset.maybe-missing` on that key.
+const SOURCE_CORRECTIONS: &[(&str, &str, &str, &str)] = &[
+    (
+        "numfmt_get_attribute",
+        "int|false",
+        "int|float|false",
+        "`NumberFormatter::getAttribute` returns the float attributes (`ROUNDING_INCREMENT`) as a \
+         float: PHP 7.4.33, 8.4.25 and 8.5.x answer `float(0.5)` for `ROUNDING_INCREMENT` after \
+         `setAttribute(…, 0.5)`; the no-float evidence the setting-read calibration reads off a \
+         declared return (ADR-0101 §3.8) would otherwise drop `precision` from `%s` of it",
+    ),
+    (
+        "stream_get_meta_data",
+        "array{timed_out:bool,blocked:bool,eof:bool,unread_bytes:int,stream_type:string,\
+         wrapper_type:string,wrapper_data:mixed,mode:string,seekable:bool,uri?:string,\
+         mediatype?:string,base64?:bool,crypto?:array{protocol:string,cipher_name:string,\
+         cipher_bits:int,cipher_version:string,alpn_protocol?:string}}",
+        "array{timed_out:bool,blocked:bool,eof:bool,unread_bytes:int,stream_type:string,\
+         wrapper_type:string,wrapper_data:mixed,mode:string,seekable:bool,uri?:string,\
+         mediatype?:string,base64?:bool,crypto?:array{protocol:string,cipher_name:string,\
+         cipher_bits:int,cipher_version:string,session_reused?:bool,\
+         early_data?:'accepted'|'rejected'|'not_sent',alpn_protocol?:string}}",
+        "php-src `php-8.6.0` `ext/openssl/xp_ssl.c` fills `crypto` with `session_reused` (a bool, \
+         always) and, under `HAVE_TLS13` once 0-RTT was attempted, `early_data` (`accepted`, \
+         `rejected` or `not_sent`); the 8.4 and 8.5 arrays have neither key and the map lacks \
+         both at the pin and at the 2.4.0 tag. `session_reused` is declared optional although \
+         8.6 always sets it: the window spans minors that lack it, so a strict-only \
+         `offset.maybe-missing` on it is the cost of staying silent on every target (#1221)",
+    ),
+];
 
 /// Apply [`SOURCE_CORRECTIONS`] to the mined plain-function rows.
 fn apply_source_corrections(rows: &mut BTreeMap<String, String>) -> Result<(), String> {
@@ -1964,6 +1989,20 @@ mod tests {
         assert!(apply_source_corrections(&mut rows).is_err(), "the row no longer says `int|false`");
         let mut absent = BTreeMap::from([("strlen".to_owned(), "int".to_owned())]);
         apply_source_corrections(&mut absent).expect("a correction for a missing name is idle");
+    }
+
+    /// The `crypto` correction (#1221) adds PHP 8.6's two keys, both optional.
+    #[test]
+    fn the_stream_meta_data_correction_adds_the_86_crypto_keys_as_optional() {
+        let wrong = super::SOURCE_CORRECTIONS
+            .iter()
+            .find(|c| c.0 == "stream_get_meta_data")
+            .expect("the #1221 correction is listed");
+        let mut rows = BTreeMap::from([("stream_get_meta_data".to_owned(), wrong.1.to_owned())]);
+        apply_source_corrections(&mut rows).expect("the map says the old shape");
+        let row = &rows["stream_get_meta_data"];
+        assert!(row.contains("session_reused?:bool"), "{row}");
+        assert!(row.contains("early_data?:'accepted'|'rejected'|'not_sent'"), "{row}");
     }
 
     /// The migrated table's two classifiers (ADR-0097 §2.6): which functionMap
