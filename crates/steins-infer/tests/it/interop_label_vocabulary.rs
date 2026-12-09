@@ -482,3 +482,35 @@ fn a_parameter_list_is_a_trailing_comment_and_never_a_list() {
     let bare = hyphen_class("@phpstan-impure writes-args($a), io.db");
     assert_eq!(exceeded_count(&bare), 1);
 }
+
+// The predicate behind the finding is `label_intent`: a retired spelling, a near miss of a
+// known label, a known sibling in the list, or a dot path of two or more segments. A lone
+// single-segment word far from every label stays silent. The retired and sibling branches are
+// pinned above; the hyphenated shapes of the other branches are below.
+
+#[test]
+fn a_lone_hyphenated_dot_path_reports_at_contracts_and_not_by_default() {
+    let src = hyphen_class("@phpstan-impure reads-global.stat-cache");
+    assert_eq!(exceeded_count(&src), 0, "the tag is unspecified and wins over the class tag");
+    let d = one_vocabulary(&src);
+    assert!(d.message.contains("unknown effect label 'reads-global.stat-cache'"), "{}", d.message);
+    assert!(surfaced("contracts", &d));
+    assert!(!surfaced("default", &d));
+}
+
+#[test]
+fn a_hyphenated_near_miss_reports_with_the_suggestion() {
+    let src = hyphen_class("@phpstan-impure io-db");
+    assert_eq!(exceeded_count(&src), 0);
+    let d = one_vocabulary(&src);
+    assert!(d.message.contains("did you mean 'io.db'?"), "{}", d.message);
+    assert!(surfaced("contracts", &d));
+    assert!(!surfaced("default", &d));
+}
+
+#[test]
+fn a_lone_single_segment_hyphenated_word_is_silent_on_every_profile() {
+    let src = hyphen_class("@phpstan-impure side-effect");
+    assert!(of_id(&src, INTEROP_UNKNOWN_LABEL_ID).is_empty());
+    assert_eq!(exceeded_count(&src), 0);
+}
