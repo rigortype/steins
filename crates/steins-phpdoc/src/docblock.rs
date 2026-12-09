@@ -459,8 +459,12 @@ fn scan_line(text: &str, line_start: usize, line_end: usize, tags: &mut Vec<DocT
 /// ```ebnf
 /// label-list = label { "," label } [ "(" text-without-close-paren ")" ] ;
 /// label      = segment { "." segment } ;
-/// segment    = lowercase-letter { lowercase-letter | digit } ;
+/// segment    = lowercase-letter { lowercase-letter | digit | "-" ( lowercase-letter | digit ) } ;
 /// ```
+/// A hyphen sits inside a segment only, between two of its letters or digits (no leading,
+/// trailing or doubled hyphen). A parameter list is not parsed: `name($a)` is the label
+/// `name` plus a trailing comment, and `name($a), io.db` is bare; the form is reserved.
+///
 /// Strict list or bare: the remainder is a label list only when the *whole* of
 /// it conforms (no uppercase/underscore, no dangling comma, no `(` before any
 /// label); anything else yields the empty list — half a bound is a worse claim
@@ -470,13 +474,22 @@ fn scan_label_list(text: &str, bytes: &[u8], start: usize, end: usize) -> Vec<St
     let mut i = start;
     loop {
         let label_start = i;
-        loop { // segment = [a-z][a-z0-9]*, per the EBNF above
+        loop { // segment = [a-z]([a-z0-9]|-[a-z0-9])*, per the EBNF above
             if i >= end || !bytes[i].is_ascii_lowercase() {
                 return Vec::new();
             }
             i += 1;
-            while i < end && (bytes[i].is_ascii_lowercase() || bytes[i].is_ascii_digit()) {
-                i += 1;
+            while i < end {
+                if bytes[i].is_ascii_lowercase() || bytes[i].is_ascii_digit() {
+                    i += 1;
+                } else if bytes[i] == b'-'
+                    && i + 1 < end
+                    && (bytes[i + 1].is_ascii_lowercase() || bytes[i + 1].is_ascii_digit())
+                {
+                    i += 2;
+                } else {
+                    break;
+                }
             }
             if i < end && bytes[i] == b'.' {
                 i += 1;
@@ -1754,6 +1767,49 @@ mod tests {
             impure(&["io.fs.write", "io.net.http"])
         );
         assert_eq!(envelopes("/** @phpstan-impure io2 */"), impure(&["io2"]));
+    }
+
+    #[test]
+    fn a_hyphen_sits_inside_a_segment() {
+        assert_eq!(envelopes("/** @phpstan-impure side-effect */"), impure(&["side-effect"]));
+        assert_eq!(envelopes("/** @phpstan-impure writes-global */"), impure(&["writes-global"]));
+        assert_eq!(
+            envelopes("/** @phpstan-impure io.db, side-effect */"),
+            impure(&["io.db", "side-effect"])
+        );
+        assert_eq!(
+            envelopes("/** @phpstan-impure reads-global.stat-cache */"),
+            impure(&["reads-global.stat-cache"])
+        );
+        assert_eq!(envelopes("/** @phpstan-impure acme.my-cache */"), impure(&["acme.my-cache"]));
+        assert_eq!(envelopes("/** @phpstan-impure a-1-b */"), impure(&["a-1-b"]));
+    }
+
+    #[test]
+    fn a_leading_trailing_or_doubled_hyphen_is_not_a_list() {
+        for doc in [
+            "/** @phpstan-impure io- */",
+            "/** @phpstan-impure io--db */",
+            "/** @phpstan-impure -io */",
+            "/** @phpstan-impure io-.db */",
+            "/** @phpstan-impure io.-db */",
+            "/** @phpstan-impure io, -db */",
+            "/** @phpstan-impure side-effect- */",
+        ] {
+            assert!(scan_docblock(doc).is_empty(), "{doc}");
+        }
+    }
+
+    #[test]
+    fn a_parameter_list_is_a_trailing_comment_or_bare() {
+        // Reserved, not parsed: the parenthesis opens the one trailing comment.
+        assert_eq!(envelopes("/** @phpstan-impure writes-args($a) */"), impure(&["writes-args"]));
+        assert_eq!(
+            envelopes("/** @phpstan-impure writes-args($a, $b) */"),
+            impure(&["writes-args"])
+        );
+        assert!(scan_docblock("/** @phpstan-impure writes-args($a), io.db */").is_empty());
+        assert!(scan_docblock("/** @phpstan-impure io.db, writes-args($a), io.fs */").is_empty());
     }
 
     #[test]

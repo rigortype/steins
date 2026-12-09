@@ -36,13 +36,23 @@ class-impure-tag= "@phpstan-all-methods-impure" [ label-list [ comment ] ] ;
 
 label-list      = label { "," label } ;
 label           = segment { "." segment } ;
-segment         = lowercase-letter { lowercase-letter | digit } ;
+segment         = lowercase-letter { lowercase-letter | digit
+                                   | "-" ( lowercase-letter | digit ) } ;
 comment         = "(" text-without-close-paren ")" ;
 ```
 
 - The shape is `@phpstan-ignore`'s: a comma-separated identifier list, one
   optional parenthesized trailing comment. `@phpstan-ignore`'s identifiers are
   already dot-paths, so the two tags read alike.
+- A hyphen sits **inside** a segment, between two of its letters or digits: no
+  leading, trailing or doubled hyphen (`side-effect`, `reads-global.stat-cache`
+  are labels; `io-`, `io--db`, `-io` make the remainder no list). A hyphen
+  never joins segments and is not a separator.
+- A **parameter list is not part of the grammar**: `writes-args($a)` reads as
+  the label `writes-args` followed by a trailing comment, and
+  `writes-args($a), io.db` is not a list at all (bare). The parameterized
+  spelling is reserved, so a later grammar can claim it without a remainder
+  that parses today changing meaning silently.
 - The comment is only legal **after at least one label**. A `(` directly after
   the tag name is parsed by `phpstan/phpdoc-parser` as a Doctrine annotation
   and can produce `phpDoc.parseError` — `@phpstan-impure (why)` is not a valid

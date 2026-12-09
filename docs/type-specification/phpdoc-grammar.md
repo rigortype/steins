@@ -356,7 +356,10 @@ tag, so an unprefixed `@assert` is not a tag at all. The negated form
 `@phpstan-all-methods-pure` / `@phpstan-all-methods-impure` pair are read too,
 as **interop effect envelopes** rather than types — a separate grammar with
 its own alias rules, detailed in
-[phpdoc-effects-interop.md](phpdoc-effects-interop.md).
+[phpdoc-effects-interop.md](phpdoc-effects-interop.md). A label is a dot-path
+of lowercase segments, each of which may carry a single hyphen between two
+letters or digits (`side-effect`); a parenthesized parameter list after a
+label is read as the trailing comment and is otherwise reserved.
 
 **Tool-specific tags beyond `@phpstan-*` / `@psalm-*` are refused by design**
 (ADR-0029). There is no `@steins-` type tag: Steins' own annotations are PHP

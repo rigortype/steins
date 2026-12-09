@@ -359,3 +359,40 @@ fn a_project_function_of_the_same_name_shadows_the_plugin_coloring() {
     let r = p.check();
     assert_eq!(r.stdout.matches(UNKNOWN_LABEL).count(), 1, "only the typo:\n{}", r.stdout);
 }
+
+/// Issue #1255: a hyphen inside a label segment reads back as a bound the registry knows. The
+/// transform cannot write a plugin label (a call it only knows by coloring is not exhaustive),
+/// so the tag is the hand-written spelling the transform would emit; the re-scan does not
+/// refuse it as prose and the check holds the body to `acme.my-cache`, reporting nothing outside it.
+#[test]
+fn a_hyphenated_plugin_label_reads_back_as_a_bound() {
+    let p = Staged::new("hyphen-round-trip");
+    p.manifest(
+        r#"{"steins-plugin-api":1,"labels":["acme.my-cache"],"effects":{"acme_cache_get":["acme.my-cache"]}}"#,
+    );
+    let body = "function read_cached(string $key): string\n{\n    return \\acme_cache_get($key);\n}\n";
+    p.write(
+        "src/app.php",
+        &format!("<?php\n\n/**\n * @phpstan-impure acme.my-cache\n */\n{body}"),
+    );
+    let again = p.run(&["transform", "effects-envelope"]);
+    assert!(
+        !again.stdout.contains("existing-tag-unreadable")
+            && !again.stdout.contains("bound-label-unknown"),
+        "the re-scan reads the tag as a bound, not as prose:\n{}",
+        again.stdout
+    );
+    let check = p.run(&["check", "--no-php", "--profile", "contracts"]);
+    assert!(
+        !check.stdout.contains("unknown-label") && !check.stdout.contains("envelope-exceeded"),
+        "the hyphenated label is known and covers the call:\n{}",
+        check.stdout
+    );
+    // The bound is read, not unspecified: an effect outside it is exceeded.
+    p.write(
+        "src/app.php",
+        "<?php\n\n/**\n * @phpstan-impure acme.my-cache\n */\nfunction w(): void\n{\n    file_put_contents('/x', 'y');\n}\n",
+    );
+    let out = p.run(&["check", "--no-php", "--profile", "contracts"]);
+    assert!(out.stdout.contains("envelope-exceeded"), "the bound binds:\n{}", out.stdout);
+}
