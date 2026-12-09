@@ -327,7 +327,7 @@ working PHP, and deleting it is your call, not the tool's.
 
 The second rides the envelope findings (`effect.envelope-exceeded` and
 `effect.liskov-widened`, which live on the `contracts` surface): when the
-exceeding label is `global.read.setting.locale` and its origin is a `sprintf`,
+exceeding label is `reads-global.locale` and its origin is a `sprintf`,
 `printf`, `vsprintf` or `vprintf` call in the body with a literal format, the
 fix spells each `f` conversion `F`, each `g` `h` and each `G` `H`, in place,
 keeping flags, width, precision and `n$`; `%%f` is not a conversion and stays.

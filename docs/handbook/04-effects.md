@@ -43,30 +43,29 @@ An effect's identity is a **hierarchical dot-path string**, and
 checking is by **prefix subsumption**, segment-aware:
 
 ```text
-subsumes("io", "io.fs.read")   = true
+subsumes("io", "io.files.read")   = true
 subsumes("io", "iota")         = false     // segments, not raw string prefix
 ```
 
-A declared `io` therefore admits an inferred `io.fs.read`: the
+A declared `io` therefore admits an inferred `io.files.read`: the
 general permission covers the specific act. The known-label set
 is closed today — the taxonomy roots plus whatever the builtin
 catalog can color a function with:
 
 ```text
 eval   exit   ffi
-global.read   global.write
-     global.read.setting   global.read.setting.locale   global.read.setting.precision
-                           global.read.setting.timezone global.read.setting.encoding
-                           global.read.setting.env global.read.setting.ini
-     global.write.setting  global.write.setting.locale  global.write.setting.precision
-                           global.write.setting.timezone  global.write.setting.encoding
-                           global.write.setting.env global.write.setting.ini
-io   io.db   io.fs   io.fs.read   io.fs.write   io.input   io.ipc
-     io.net   io.net.http   io.process   io.signal
-     io.output   io.output.buffer   io.output.header
-                 io.output.stderr   io.output.stdout
+io   io.db   io.files   io.files.read   io.files.write   io.input
+     io.network   io.network.http   io.process   io.process.ipc
+     io.process.signal   io.output   io.output.buffer   io.output.header
+     io.output.stderr   io.output.stdout
 mutate   mutate.local
-nondet   nondet.random   nondet.time
+nondeterministic   nondeterministic.random   nondeterministic.time
+reads-global   reads-global.locale   reads-global.precision
+     reads-global.timezone   reads-global.encoding   reads-global.env
+     reads-global.ini
+writes-global   writes-global.locale   writes-global.precision
+     writes-global.timezone   writes-global.encoding   writes-global.env
+     writes-global.ini
 failure   failure.environment   failure.input   failure.resource
 ```
 
@@ -96,16 +95,16 @@ function slug(string $s): string {
     return strtolower($s);
 }
 
-#[\Steins\Effect('io.fs')]               // an upper bound: filesystem, nothing wider
+#[\Steins\Effect('io.files')]               // an upper bound: filesystem, nothing wider
 function readIt(): string {
     return file_get_contents('/etc/hosts');
 }
 ```
 
 `#[\Steins\Pure]` is the empty envelope: this function computes a
-value and does nothing else. `#[\Steins\Effect('io.fs')]` says
+value and does nothing else. `#[\Steins\Effect('io.files')]` says
 "filesystem effects are allowed here" — and by prefix subsumption
-the `io.fs.read` this call proves falls under `io.fs`, so it raises
+the `io.files.read` this call proves falls under `io.files`, so it raises
 no finding. Both the fully-qualified spelling and a `use`-imported
 `#[Pure]` / `#[Effect(...)]` are recognised.
 
@@ -113,9 +112,9 @@ The literal path is doing work in that example. `file_get_contents`
 is a *stream* function: hand it `'https://…'` and it reads the
 network, so its effect is whatever its target turns out to be.
 Steins reads a constant target and colors the call precisely
-(`io.fs.read` here, `io.net.http` for the URL); with a target it
+(`io.files.read` here, `io.network.http` for the URL); with a target it
 cannot see — `file_get_contents($path)` — the honest answer is the
-parent `io`, and an `io.fs` envelope over that call reports. Widen
+parent `io`, and an `io.files` envelope over that call reports. Widen
 the declaration to `io` when the destination is genuinely a
 parameter.
 
@@ -129,7 +128,7 @@ envelope**: the same concept, spelled in a docblock, one trust
 stratum below the attribute.
 
 ```php
-/** @phpstan-impure io.db, nondet.time (reads the clock for TTL) */
+/** @phpstan-impure io.db, nondeterministic.time (reads the clock for TTL) */
 function refreshCache(string $key): CacheEntry { … }
 ```
 
@@ -140,7 +139,7 @@ discharges the call's own exhaustiveness taint — and the
 declaring function is contract-checked against its own tag
 exactly as an attribute is: `effect.envelope-exceeded` still
 fires on it, quoting the tag back in its own spelling
-(`@phpstan-impure io.db, nondet.time`, never translated into
+(`@phpstan-impure io.db, nondeterministic.time`, never translated into
 `#[\Steins\Effect]` syntax).
 
 A label the tag names that Steins does not know reads the
@@ -187,7 +186,7 @@ function noisy(): void {
     $r = rand();
 }
 
-#[\Steins\Effect('io.netw')]
+#[\Steins\Effect('io.netwrok')]
 function typo(): void {}
 ```
 
@@ -208,12 +207,12 @@ function leaky(string $s): string { //=> effects: {}
     return $s;
 }
 
-function noisy(): void {            //=> effects: {io.output.buffer, nondet.random}
+function noisy(): void {            //=> effects: {io.output.buffer, nondeterministic.random}
     echo "hi";
     $r = rand();
 }
 
-#[\Steins\Effect('io.netw')]        //=> ✗ effect.unknown-label
+#[\Steins\Effect('io.netwrok')]        //=> ✗ effect.unknown-label
 function typo(): void {}            //=> effects: {}
 ```
 
@@ -223,7 +222,7 @@ declared `Pure`, so its margin shows the empty set it is *allowed*
 with `✗ effect.envelope-exceeded`. `noisy` has **no** envelope, so
 there is nothing to measure it against and the margin simply lists
 its full inferred set: `echo` contributes `io.output.buffer`, `rand()`
-contributes `nondet.random`. `typo` misspelled its label, flagged
+contributes `nondeterministic.random`. `typo` misspelled its label, flagged
 on the attribute line. The margin is the fastest way to see both
 dimensions at once — and note the `throws:` clause appears only
 when a function has a proven throw set to report.
@@ -236,14 +235,14 @@ taints. When Steins cannot see everything a function reaches, the
 margin says so with a `…?`:
 
 ```text
-#[\Steins\Effect('nondet.random')]
+#[\Steins\Effect('nondeterministic.random')]
 function maybeMore(callable $cb): void {   //=> effects: {…?}; throws: {…?}
     rand();
     $cb();          // an opaque callback — could do anything
 }
 ```
 
-`maybeMore` declares `nondet.random` and does exactly that with
+`maybeMore` declares `nondeterministic.random` and does exactly that with
 `rand()` — but `$cb()` is an opaque callback that could do
 anything. Steins cannot bound what lies beyond the envelope, so
 the residual is `{…?}`: "and possibly more." The `throws: {…?}`
@@ -255,7 +254,7 @@ where its view ends.
 State the effect system does not label yet ends the view the same
 way. A `global` or `static` declaration, a superglobal such as
 `$_GET`, a static property, or a write to an object's property
-marks the body `…?` until the `global.*` and `mutate.*` labels
+marks the body `…?` until the `reads-global`, `writes-global` and `mutate.*` labels
 are inferred, so `function f() { return $_GET['q']; }` reads
 `effects: {…?}` rather than the `{}` of a pure function. A
 constructor setting its own `$this->…` properties is creating the
@@ -314,7 +313,7 @@ it is red on sight, with a suggestion:
 
 ```text
 $ steins check typo.php
-typo.php:20:3: error[effect.unknown-label]: unknown effect label 'io.netw' in #[\Steins\Effect] on typo() — did you mean 'io.net'?
+typo.php:20:3: error[effect.unknown-label]: unknown effect label 'io.netwrok' in #[\Steins\Effect] on typo() — did you mean 'io.network'?
 ```
 
 Mechanics findings cannot be disabled — the anti-rot channel is
@@ -339,13 +338,13 @@ checking on, since this is the finding that keeps that checking
 from quietly doing nothing:
 
 ```php
-/** @phpstan-impure io.netw */
+/** @phpstan-impure io.netwrok */
 function fetch(string $url): string { return file_get_contents($url); }
 ```
 
 ```text
 $ steins check --profile contracts fetch.php
-fetch.php:4:10: error[effect.interop-unknown-label]: unknown effect label 'io.netw' in @phpstan-impure on fetch() — the whole tag reads as unspecified and bounds nothing; did you mean 'io.net'?
+fetch.php:4:10: error[effect.interop-unknown-label]: unknown effect label 'io.netwrok' in @phpstan-impure on fetch() — the whole tag reads as unspecified and bounds nothing; did you mean 'io.network'?
 ```
 
 It reports only where the token *shows* it was meant as a label:
@@ -370,7 +369,7 @@ back.
 Effects have exactly two origins: **catalogued builtin/extension
 functions** and **language constructs** (`echo`/`print`/inline
 HTML → `io.output.buffer`, `exit`/`die` → `exit`, `eval` →
-`eval`, `include`/`require` → `io.fs.read`). Nothing
+`eval`, `include`/`require` → `io.files.read`). Nothing
 else *creates* an effect — user code only propagates what it
 calls. An uncatalogued function widens to *unknown effect*,
 which taints the `…?` exhaustiveness bit but never produces a
@@ -380,7 +379,7 @@ bar.
 
 `eval` and the inclusions are both at once: the construct itself
 is proven, and the code it runs is not seen, so a body holding
-one reads `effects: {eval, …?}` or `effects: {io.fs.read, …?}`.
+one reads `effects: {eval, …?}` or `effects: {io.files.read, …?}`.
 
 This also connects back to Chapter 1's sidecar: Steins may fold a
 value by executing it in the sidecar **only when its effect set

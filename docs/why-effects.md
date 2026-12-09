@@ -39,9 +39,9 @@ labels to those actions:
 
 ```text
 io.db
-io.net.http
+io.network.http
 io.output.buffer
-nondet.time
+nondeterministic.time
 ```
 
 It then propagates those labels through the call graph. If a controller calls a
@@ -92,8 +92,8 @@ descendants:
 
 ```text
 io
-└── io.net
-    └── io.net.http
+└── io.network
+    └── io.network.http
 ```
 
 A declaration may place an upper bound, called an **effect envelope**, on a
@@ -176,21 +176,21 @@ must-use arrived as its own request
 ([phpstan#12738](https://github.com/phpstan/phpstan/issues/12738)) because it
 never was an effect question.
 
-Labels decompose the bit. Read-shaped effects — `global.read`, `nondet.time`,
-`io.fs.read` — change nothing a caller can observe, so a call whose proven
+Labels decompose the bit. Read-shaped effects — `reads-global`, `nondeterministic.time`,
+`io.files.read` — change nothing a caller can observe, so a call whose proven
 effects stay inside that set and whose throw set is empty is a dead statement
 when its result is unused: derivable, no annotation. Steins reports it as
 `statement.no-effect` — for a catalogued builtin over the literal arguments
-its catalog was calibrated on; a project callee is silent. `nondet.random`
+its catalog was calibrated on; a project callee is silent. `nondeterministic.random`
 forbids collapsing two calls into one, and a bare `rand();` is meaningful too:
 the draw advances the seeded generator, so it is not in the discardable set.
-`clearstatcache()` is `global.write` — exactly what stat-derived memory
+`clearstatcache()` is `writes-global` — exactly what stat-derived memory
 depends on. And `#[\NoDiscard]` shrinks to the one quadrant that genuinely
 needs a declaration: effectful calls whose result is still the point
 (`fopen()`). The engine-facing halves are recorded as informative sections in
 [the interop spec](type-specification/phpdoc-effects-interop.md), and the
 argument-dependent narrowing that resolves the `file_get_contents` case is
-implemented: a literal `'/config'` is `io.fs.read`; an unprovable target
+implemented: a literal `'/config'` is `io.files.read`; an unprovable target
 stays `io`. The same narrowing runs on the return-mode dumpers:
 `print_r($x, true)` and `var_export($x, true)` write to no output channel,
 so they no longer break a purity envelope.
@@ -200,19 +200,19 @@ so they no longer break a purity envelope.
 Low-level analysis can identify a transport action such as an HTTP request:
 
 ```text
-io.net.http
+io.network.http
 ```
 
 A package or project knows more about what that request means. A plugin could
 add semantic labels to a SendGrid call:
 
 ```text
-io.net.http
+io.network.http
 sendgrid.mail.send
 email.send
 ```
 
-These labels coexist. `io.net.http` records the mechanism;
+These labels coexist. `io.network.http` records the mechanism;
 `sendgrid.mail.send` records the provider operation; `email.send` records the
 application meaning. Policies can then ask different questions without forcing
 one taxonomy to encode every dimension.
