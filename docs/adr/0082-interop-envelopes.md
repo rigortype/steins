@@ -227,8 +227,12 @@ Consequence for readings. A remainder that is a hyphenated lowercase list
 class-level tag spoke for it. It is now a tag with an unknown label, which the
 2026-08-12 amendment reads as unspecified, and an unspecified tag still wins
 §5's nearest-wins contest. Findings can therefore only disappear from
-`effect.envelope-exceeded`; `effect.interop-unknown-label` can appear where a
-hyphenated token shows label intent (a recognized sibling in the list). Spaces
+`effect.envelope-exceeded`; `effect.interop-unknown-label` (contracts and
+strict only) can appear wherever `label_intent` finds evidence for the
+unknown label, which is any of: a retired spelling, a near miss of a known
+label (`io-db`, "did you mean io.db?"), a known label elsewhere in the same
+list, or a dot path of two or more segments (`reads-global.stat-cache`). A
+lone single-segment word such as `side-effect` stays silent. Spaces
 still end a list, so `@phpstan-impure writes to the cache` is unchanged
 (bug #1265, not this slice).
 
