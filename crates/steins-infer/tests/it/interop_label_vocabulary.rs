@@ -545,6 +545,18 @@ fn a_retired_attribute_label_is_unknown_and_admits_nothing() {
 }
 
 #[test]
+fn a_refinement_of_a_retired_attribute_label_names_the_retired_ancestor() {
+    let src = "<?php\n#[\\Steins\\Effect('io.fs.s3')]\nfunction f() { return 1; }\n";
+    let unknown = of_id(src, UNKNOWN_LABEL_ID);
+    assert_eq!(unknown.len(), 1, "{unknown:#?}");
+    assert_eq!(
+        unknown[0].message,
+        "unknown effect label 'io.fs.s3' in #[\\Steins\\Effect] on f() — 'io.fs.s3' is under \
+         'io.fs', which was retired, so write io.files"
+    );
+}
+
+#[test]
 fn a_declared_global_has_no_successor_and_no_longer_admits_both_verbs() {
     let src = concat!(
         "<?php\n#[\\Steins\\Effect('global')]\n",
@@ -574,6 +586,26 @@ fn a_retired_label_in_an_interop_tag_reads_unspecified_and_names_the_replacement
         d.message,
         "unknown effect label 'io.fs.read' in @phpstan-impure on slurp() — the whole tag reads \
          as unspecified and bounds nothing; 'io.fs.read' was retired, so write io.files.read"
+    );
+    assert!(!surfaced("default", &d));
+    assert!(surfaced("contracts", &d));
+}
+
+#[test]
+fn a_refinement_of_a_retired_label_in_an_interop_tag_names_the_retired_ancestor() {
+    // The tag stays fail-open, as for the retired node itself; only the guidance is longer.
+    let src = concat!(
+        "<?php\n/** @phpstan-impure io.fs.s3 */\n",
+        "function slurp(string $p): string { return file_get_contents($p); }\n",
+    );
+    assert!(of_id(src, UNKNOWN_LABEL_ID).is_empty(), "never effect.unknown-label on a tag");
+    assert!(of_id(src, EFFECT_ID).is_empty(), "the tag bounds nothing");
+    let d = one_vocabulary(src);
+    assert_eq!(
+        d.message,
+        "unknown effect label 'io.fs.s3' in @phpstan-impure on slurp() — the whole tag reads as \
+         unspecified and bounds nothing; 'io.fs.s3' is under 'io.fs', which was retired, so \
+         write io.files"
     );
     assert!(!surfaced("default", &d));
     assert!(surfaced("contracts", &d));

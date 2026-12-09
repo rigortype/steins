@@ -360,7 +360,7 @@ impl LabelRegistry {
     /// only, not `label` itself.
     #[must_use]
     pub fn label_intent<'a>(&'a self, label: &str, siblings: &[String]) -> Option<LabelIntent<'a>> {
-        if let Some(r) = retired_label(label) {
+        if let Some(r) = retired_label_under(label) {
             return Some(LabelIntent::Retired(r));
         }
         if let Some(near) = self.nearest(label) {
@@ -500,6 +500,9 @@ mod tests {
         // (d) a retirement outranks the rest, and reaches where the metric cannot.
         let retired = r.label_intent("output", &alone).expect("the retired spelling reports");
         assert!(matches!(retired, LabelIntent::Retired(row) if row.spelling == "output"));
+        // A refinement of a retired node reads the nearest retirement, not the dot-path shape.
+        let under = r.label_intent("io.fs.s3", &alone).expect("a refinement of a retired node");
+        assert!(matches!(under, LabelIntent::Retired(row) if row.spelling == "io.fs"));
         // An extension label a plugin registered makes its own typos near misses.
         let plugged = super::LabelRegistry::with_extensions(["acme.cache".to_owned()]);
         assert_eq!(plugged.label_intent("acme.cach", &alone), Some(LabelIntent::Near("acme.cache")));

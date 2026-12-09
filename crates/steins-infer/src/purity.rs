@@ -1437,8 +1437,8 @@ fn report_unknown_labels(
         // table this message ended at the label name and left an ADR-0083 migration
         // with nowhere to go (issue #311). Only the wording changes here — the id,
         // the layer, the floor and the firing condition are untouched.
-        let suggestion = steins_catalog::retired_label(label)
-            .map(|r| format!(" — {}", retirement_clause(r)))
+        let suggestion = steins_catalog::retired_label_under(label)
+            .map(|r| format!(" — {}", retirement_clause(label, r)))
             .or_else(|| registry.nearest(label).map(|s| format!(" — did you mean '{s}'?")))
             .unwrap_or_default();
         let msg = format!(
@@ -2011,7 +2011,7 @@ fn report_interop_vocabulary(
                     format!("{head}; did you mean '{near}'?")
                 }
                 steins_catalog::LabelIntent::Retired(r) => {
-                    format!("{head}; {}", retirement_clause(r))
+                    format!("{head}; {}", retirement_clause(label, r))
                 }
                 // Intent is evident, but nothing in the vocabulary is a candidate to
                 // suggest — naming a far-off label here would be a worse guess than
@@ -2035,8 +2035,14 @@ fn report_interop_vocabulary(
 /// How both unknown-label checks spell a **retirement** (issue #311): the one
 /// migration sentence, shared so the docblock and the attribute stratum cannot
 /// give a reader two different answers about the same renamed node.
-fn retirement_clause(r: &steins_catalog::RetiredLabel) -> String {
-    format!("'{}' was retired, so write {}", r.spelling, r.guidance)
+fn retirement_clause(label: &str, r: &steins_catalog::RetiredLabel) -> String {
+    if r.spelling == label {
+        format!("'{}' was retired, so write {}", r.spelling, r.guidance)
+    } else {
+        // A refinement of a retired node (`io.fs.s3` under `io.fs`) names nothing in the
+        // new taxonomy; the sentence says which ancestor went.
+        format!("'{label}' is under '{}', which was retired, so write {}", r.spelling, r.guidance)
+    }
 }
 
 /// The **interop envelope** (ADR-0082) written on one declaration's *own*
