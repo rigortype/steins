@@ -316,20 +316,38 @@ impl ParamTop {
 /// a function body (ADR-0005): reports only *where* an effect could arise, not
 /// whether it's proven; skips nested function/closure/class bodies, structural
 /// not reachability-aware. Classifies each call argument's **lvalue root** for
-/// by-ref out-parameter coloring (ADR-0063 §2.3) — distinguishes `mutate.local`.
+/// by-ref out-parameter coloring (ADR-0063 §2.3): which state a by-reference
+/// write lands in, so the call site can name it (ADR-0107 S3).
+///
+/// The codec carries a variant by index. A site list lives only in the trace
+/// payload, which is decoded past the analyzer gate, so reordering the variants
+/// takes no `SCHEMA_VERSION` bump.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub enum RefTarget {
     /// A binding **private to the calling frame**: a plain `$v` (or `$v['k']`),
-    /// not a by-ref param, no aliasing construct — unobservable → `mutate.local`.
+    /// not a by-ref param, no aliasing construct. No caller can observe the
+    /// write, so it carries no label.
     Local,
     /// A superglobal root (`$_SESSION`, `$GLOBALS`, …) — interpreter-global
     /// surface (ADR-0055 amendment) → `writes-global`.
     Superglobal,
-    /// Escapes the frame or can't be classified: property/static/const root, a
-    /// by-ref param, or a variable in an aliasing frame (`global`, `static`,
-    /// `$$v`, `extract`, `&`). Conservative parent `mutate` — never `.local`.
-    Escaping,
+    /// A property of `$this` (`$this->p`, `$this->p['k']`): the receiver's own
+    /// state → `writes-this`.
+    This,
+    /// A by-reference parameter of the enclosing function: the caller's binding
+    /// → `writes-args`.
+    ByRefParam,
+    /// A static property (`self::$p`, `static::$p`, `Foo::$p`): state every later
+    /// call shares → `writes-global`.
+    Static,
+    /// A name the frame imports with `global $v;`, in a frame whose only aliasing
+    /// constructs are such imports of plain names → `writes-global`.
+    Global,
+    /// Anything the scan cannot place: a variable of a frame with another aliasing
+    /// construct, a property of an object other than `$this`, `$$v`, a call
+    /// result. No label; the call site records the gap `unplaced-write`.
+    Unplaced,
 }
 
 /// The nine PHP superglobals. A by-ref write whose root is one of these is an

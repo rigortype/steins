@@ -695,6 +695,7 @@ fn lower_function(
         body_aliased(f.body.statements.iter()),
         receiver_writes(f.body.statements.iter()),
     )
+    .importing(f.body.statements.iter())
     .returning(f.return_type_hint.as_ref().map(|r| &r.hint))
     .generator(has_yield(f.body.statements.iter()))
     .with_body(&f.parameter_list, Captures::None, f.body.statements.iter().map(Node::Statement));
@@ -1544,6 +1545,7 @@ fn lower_method(m: &Method<'_>, aliases: &SteinsAttrAliases, docs: &DocIndex, rc
             body_aliased(block.statements.iter()),
             receiver_writes(block.statements.iter()),
         )
+        .importing(block.statements.iter())
         .in_constructor(m.name.value.eq_ignore_ascii_case(b"__construct"))
         .returning(m.return_type_hint.as_ref().map(|r| &r.hint))
         .implicit_to_string(m.name.value)
