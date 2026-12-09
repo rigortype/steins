@@ -88,6 +88,7 @@ mod float_boundary_coercion;
 mod fold_allowlist_growth;
 mod fold_append_index;
 mod fold_project_call;
+mod fold_target_moved;
 mod fold_table_persistence;
 mod folding;
 mod foreach_elements;

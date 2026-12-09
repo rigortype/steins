@@ -21,6 +21,7 @@ use crate::fold_args::{
     CatalogWindow, DeclaredPhp, arg_to_fold, catalog_window, fold_value_to_arg, parse_php_minor,
 };
 use crate::fold_budget::fold_within_allocation_budget;
+use crate::fold_moved::{MOVER_STEP, answer_moved_at_step, target_answer_args};
 
 /// What the fold surface actually delivered over one whole run (issue #245).
 ///
@@ -569,6 +570,12 @@ pub struct EngineFolder<E: FoldEngine> {
     /// #1112), beside [`Self::php_target`] or in its place. Gates the curated rows
     /// through [`catalog_window`]: an unreadable declaration is outside the window.
     php_target_unreadable: bool,
+    /// Whether the roots of the project layout agree on which side of the trim step
+    /// the declared target lies ([`ProjectLayout::php_targets_agree_across`]); `true`
+    /// for a declaration set without a layout. Gates the target answer of
+    /// [`crate::fold_moved`] only: a layout with sibling projects on both sides has
+    /// no one target to answer for.
+    php_roots_agree: bool,
     /// The transport generation ([`FoldEngine::restarts`]) the five `env`-derived
     /// memos above were taken at (issue #245). See [`Self::refresh_env_memos`].
     env_generation: u32,
@@ -601,6 +608,7 @@ impl<E: FoldEngine> EngineFolder<E> {
             class_env_generation: 0,
             php_target: None,
             php_target_unreadable: false,
+            php_roots_agree: true,
             env_generation: 0,
         }
     }
@@ -644,6 +652,21 @@ impl<E: FoldEngine> EngineFolder<E> {
             self.boot_surface_const_memo.clear();
         }
         self.php_target = target;
+        self.php_roots_agree = true;
+    }
+
+    /// [`Self::set_php_declaration`] from a project layout: its outermost target, and
+    /// whether every root of the layout agrees on the side of the trim step it lies on
+    /// ([`Self::set_php_roots_agree`]).
+    pub fn set_php_layout(&mut self, layout: &steins_db::ProjectLayout) {
+        self.set_php_declaration(layout.php_target().cloned(), layout.php_target_unreadable());
+        self.set_php_roots_agree(layout.php_targets_agree_across(MOVER_STEP));
+    }
+
+    /// Record whether the layout's roots agree (see [`Self::set_php_layout`]); a worker
+    /// folder, born from captured values, sets it beside its declaration.
+    pub fn set_php_roots_agree(&mut self, agree: bool) {
+        self.php_roots_agree = agree;
     }
 
     /// Drop the five `env`-derived whole-run answers when the child that gave
@@ -970,18 +993,20 @@ impl<E: FoldEngine> EngineFolder<E> {
 
 impl<E: FoldEngine> Folder for EngineFolder<E> {
     fn fold(&mut self, name: &str, args: &[ArgValue], strict: bool) -> Option<ArgValue> {
-        // `strict` is part of the KEY, not just of the request. A strict call
-        // site and a weak one ask different questions of the same name and
-        // arguments — `substr("abcdef", "1")` is `'bcdef'` in one and a
-        // `TypeError` in the other — so sharing a memo slot would let whichever
-        // file was analyzed first answer for both.
-        let key = (name.to_owned(), args.to_vec(), strict);
-        if let Some(cached) = self.memo.get(&key) {
-            return cached.clone();
+        // The target gate (issue #1158) is asked before the memo: a re-asked call is
+        // keyed by its own arguments, so a resident folder reused across projects
+        // holds no answer taken under another target.
+        // The runtime's minor is asked only of a call that may have moved: any other
+        // fold keeps its first question the width.
+        if answer_moved_at_step(name, args) {
+            let runtime = self.php_minor();
+            let declared =
+                if self.php_roots_agree { self.declared_php() } else { DeclaredPhp::Undeclared };
+            if let Some(asked) = target_answer_args(args, runtime, declared) {
+                return self.fold_memoized(name, &asked, strict);
+            }
         }
-        let folded = self.fold_uncached(name, args, strict);
-        self.memo.insert(key, folded.clone());
-        folded
+        self.fold_memoized(name, args, strict)
     }
 
     fn absence_family_available(&mut self) -> bool {
@@ -1211,6 +1236,22 @@ impl<E: FoldEngine> Folder for EngineFolder<E> {
 }
 
 impl<E: FoldEngine> EngineFolder<E> {
+    /// [`Folder::fold`] through the memo: the answer to `name(args)` under `strict`.
+    fn fold_memoized(&mut self, name: &str, args: &[ArgValue], strict: bool) -> Option<ArgValue> {
+        // `strict` is part of the KEY, not just of the request. A strict call
+        // site and a weak one ask different questions of the same name and
+        // arguments — `substr("abcdef", "1")` is `'bcdef'` in one and a
+        // `TypeError` in the other — so sharing a memo slot would let whichever
+        // file was analyzed first answer for both.
+        let key = (name.to_owned(), args.to_vec(), strict);
+        if let Some(cached) = self.memo.get(&key) {
+            return cached.clone();
+        }
+        let folded = self.fold_uncached(name, args, strict);
+        self.memo.insert(key, folded.clone());
+        folded
+    }
+
     /// The uncached body of [`Folder::fold`].
     fn fold_uncached(&mut self, name: &str, args: &[ArgValue], strict: bool) -> Option<ArgValue> {
         // The integer-width gate (issue #64): a fold is a VALUE, and a 32-bit

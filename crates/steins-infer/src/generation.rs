@@ -608,7 +608,7 @@ fn fold_engine(
         None => RecordingEngine::cold(live),
     };
     let mut folder = EngineFolder::with_engine(engine);
-    folder.set_php_declaration(p.layout.php_target().cloned(), p.layout.php_target_unreadable());
+    folder.set_php_layout(p.layout);
     // Force the engine's own `env` row now. `check_units` asks for it first
     // thing anyway (`folder.php_minor()` is its second statement), so this is
     // the same round trip at the same memo, moved earlier — and it is what
@@ -735,9 +735,11 @@ fn analyze(
     let shared = folder.shared_engine();
     let worker_target = p.layout.php_target().cloned();
     let worker_unreadable = p.layout.php_target_unreadable();
+    let worker_agree = p.layout.php_targets_agree_across(crate::fold_moved::MOVER_STEP);
     let hire = move || {
         let mut worker = EngineFolder::with_engine(RecordingEngine::worker(shared.clone()));
         worker.set_php_declaration(worker_target.clone(), worker_unreadable);
+        worker.set_php_roots_agree(worker_agree);
         worker
     };
     let retire = |worker: crate::RecordingFolder| worker.harvest();
