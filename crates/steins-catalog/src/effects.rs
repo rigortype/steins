@@ -46,7 +46,8 @@ const OUTPUT_BUFFER_PRECISION_READ: &[&str] =
 ///   away — see [`narrowed_output_labels`] (issue #352). `var_dump` has no such
 ///   mode and keeps the row at every call site. They, `var_dump` and `debug_zval_dump` also read
 ///   the **precision cell** (below), which return mode does not remove.
-/// * `sleep`/`usleep` are `io`: an observable timing side effect.
+/// * `sleep`/`usleep` are `sleep`, a root of their own: they pass time and write nothing
+///   (ADR-0107), so `io` no longer admits them.
 /// * The printf family reads the **locale cell** (ADR-0101): `sprintf` and
 ///   `vsprintf` are `reads-global.locale`, and `printf`/`vprintf` carry it
 ///   beside `io.output.buffer`, because `%f`, `%g` and `%G` render the locale's
@@ -161,12 +162,11 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
         "reads-global.precision",
     ];
     const IO_SIGNAL: &[&str] = &["io.process.signal"];
-    const IO_OUTPUT_HEADER: &[&str] = &["io.output.header"];
+    const HEADERS_WRITE: &[&str] = &["writes-global.headers"];
     const IO_IPC: &[&str] = &["io.process.ipc"];
-    // `session_start` is composite (effects_gaps.md): file handler
-    // (`io.files.write`), `Set-Cookie` header (`io.output.header`), `$_SESSION`/ini
-    // mutation (`writes-global`).
-    const SESSION: &[&str] = &["io.files.write", "io.output.header", "writes-global"];
+    // `session_start` is composite (effects_gaps.md): file handler (`io.files.write`), plus
+    // the `Set-Cookie` header and `$_SESSION`/ini mutation, which bare `writes-global` covers.
+    const SESSION: &[&str] = &["io.files.write", "writes-global"];
     // Runs a child process and relays its output; unsettled OB-capturability
     // keeps parent `io.output` rather than `.buffer` (ADR-0083).
     const PROCESS_TO_OUTPUT: &[&str] = &["io.process", "io.output"];
@@ -283,7 +283,8 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
         // exactly why these are not simply added to that row.
         "exec" | "shell_exec" | "popen" | "proc_open" => Some(IO_PROCESS),
         "curl_exec" => Some(NET_TO_OUTPUT),
-        "error_log" | "syslog" | "sleep" | "usleep" => Some(IO),
+        "error_log" | "syslog" => Some(IO),
+        "sleep" | "usleep" => Some(&["sleep"]),
         // `ini_alter` is `ini_set` under another name, and `ini_restore` puts an entry back: both
         // rewrite the entry they name. The row is the coarse write; a call that spells a literal
         // option name a cell owns narrows to that cell's write ([`narrowed_ini_labels`], ADR-0101
@@ -382,9 +383,8 @@ pub fn effect_labels(name: &str) -> Option<&'static [&'static str]> {
         "pcntl_signal" | "pcntl_signal_dispatch" | "pcntl_alarm" | "pcntl_async_signals"
         | "pcntl_sigprocmask" | "pcntl_sigwaitinfo" | "posix_kill" => Some(IO_SIGNAL),
         // HTTP response-header mutation (effects_gaps.md §2).
-        "header" | "header_remove" | "setcookie" | "setrawcookie" | "http_response_code" => {
-            Some(IO_OUTPUT_HEADER)
-        }
+        "header" | "header_remove" | "setcookie" | "setrawcookie"
+        | "http_response_code" => Some(HEADERS_WRITE),
         // System-V / shared-memory IPC (effects_gaps.md §4).
         "shmop_write" | "shmop_read" | "sem_acquire" | "sem_release" | "msg_send"
         | "msg_receive" => Some(IO_IPC),
@@ -3402,12 +3402,14 @@ mod tests {
     fn new_effect_labels_color_the_mined_functions() {
         assert_eq!(effect_labels("pcntl_signal"), Some(&["io.process.signal"][..]));
         assert_eq!(effect_labels("posix_kill"), Some(&["io.process.signal"][..]));
-        assert_eq!(effect_labels("header"), Some(&["io.output.header"][..]));
-        assert_eq!(effect_labels("setcookie"), Some(&["io.output.header"][..]));
+        assert_eq!(effect_labels("header"), Some(&["writes-global.headers"][..]));
+        assert_eq!(effect_labels("setcookie"), Some(&["writes-global.headers"][..]));
+        assert_eq!(effect_labels("sleep"), Some(&["sleep"][..]));
+        assert_eq!(effect_labels("usleep"), Some(&["sleep"][..]));
         assert_eq!(effect_labels("shmop_write"), Some(&["io.process.ipc"][..]));
         assert_eq!(
             effect_labels("session_start"),
-            Some(&["io.files.write", "io.output.header", "writes-global"][..])
+            Some(&["io.files.write", "writes-global"][..])
         );
     }
 

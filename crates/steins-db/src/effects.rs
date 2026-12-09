@@ -338,7 +338,7 @@ mod tests {
         let p = EffectsPolicy::new(vec!["output.header".to_owned()], Vec::new());
         let notices = p.label_notices(&LabelRegistry::builtin());
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(notices[0].contains("io.output.header"), "{}", notices[0]);
+        assert!(notices[0].contains("writes-global.headers"), "{}", notices[0]);
     }
 
     #[test]

@@ -501,11 +501,93 @@ fn the_buffer_leaf_admits_echo_but_not_a_header_call() {
     let d = one(exceeds);
     assert_eq!(
         d.message,
-        "header() has effect io.output.header, but f() is declared \
-         #[\\Steins\\Effect('io.output.buffer')] — io.output.header exceeds the envelope"
+        "header() has effect writes-global.headers, but f() is declared \
+         #[\\Steins\\Effect('io.output.buffer')] — writes-global.headers exceeds the envelope"
     );
-    let parent = "<?php\n#[\\Steins\\Effect('io.output')]\nfunction f(): void { header('X: 1'); }\n";
-    assert_eq!(effects(parent).len(), 0, "the umbrella admits response metadata too");
+}
+
+/// ADR-0107, #1258: `header()` and its family leave `io` for `writes-global.headers`
+/// (PHP H1-H5: `ob_start()` captures nothing of them, `headers_list()` and
+/// `http_response_code()` read the state back).
+#[test]
+fn a_header_call_is_writes_global_headers_not_io() {
+    let hdr = "header('X-A: 1');";
+    // Must change: `io` and `io.output` stop admitting a header write.
+    for envelope in ["io", "io.output"] {
+        let src = format!("<?php\n#[\\Steins\\Effect('{envelope}')]\nfunction f(): void {{ {hdr} }}\n");
+        let d = one(&src);
+        assert_eq!(
+            d.message,
+            format!(
+                "header() has effect writes-global.headers, but f() is declared \
+                 #[\\Steins\\Effect('{envelope}')] — writes-global.headers exceeds the envelope"
+            )
+        );
+    }
+    // Must change: `writes-global` now admits it.
+    let global = "<?php\n#[\\Steins\\Effect('writes-global')]\nfunction f(): void { header('X-A: 1'); }\n";
+    assert_eq!(effects(global).len(), 0, "writes-global admits the headers child");
+    // Kept: a pure body and the buffer leaf still exceed.
+    let pure = "<?php\n#[\\Steins\\Pure]\nfunction f(): void { header('X-A: 1'); }\n";
+    assert_eq!(
+        one(pure).message,
+        "header() has effect writes-global.headers, but f() is declared #[\\Steins\\Pure]"
+    );
+    one("<?php\n#[\\Steins\\Effect('io.output.buffer')]\nfunction f(): void { header('X-A: 1'); }\n");
+    // The whole family carries the label.
+    for call in [
+        "header_remove('X-A')", "setcookie('a', 'b')", "setrawcookie('a', 'b')",
+        "http_response_code(404)",
+    ] {
+        let src = format!("<?php\n#[\\Steins\\Effect('io')]\nfunction f(): void {{ {call}; }}\n");
+        assert!(one(&src).message.contains("has effect writes-global.headers"), "{call}");
+    }
+}
+
+/// `session_start` was three labels (`io.files.write`, `io.output.header`,
+/// `writes-global`); the parent subsumes the child, so it is two, and a pure body earns
+/// two findings (D2).
+#[test]
+fn session_start_is_two_labels_and_one_global_write_finding() {
+    let src = "<?php\n#[\\Steins\\Effect('io')]\nfunction f(): void { session_start(); }\n";
+    let d = one(src);
+    assert_eq!(
+        d.message,
+        "session_start() has effect writes-global, but f() is declared \
+         #[\\Steins\\Effect('io')] — writes-global exceeds the envelope"
+    );
+    let pure = "<?php\n#[\\Steins\\Pure]\nfunction f(): void { session_start(); }\n";
+    assert_eq!(effects(pure).len(), 2, "io.files.write and writes-global: {:#?}", effects(pure));
+}
+
+/// `sleep` is a root of its own (S1-S2: it passes time and writes nothing), so `io` no
+/// longer admits it (D3, D4).
+#[test]
+fn sleep_and_usleep_are_the_sleep_root_not_io() {
+    let io = "<?php\n#[\\Steins\\Effect('io')]\nfunction f(): void { sleep(1); }\n";
+    assert_eq!(
+        one(io).message,
+        "sleep() has effect sleep, but f() is declared #[\\Steins\\Effect('io')] \
+         — sleep exceeds the envelope"
+    );
+    let pure = "<?php\n#[\\Steins\\Pure]\nfunction f(): void { usleep(10); }\n";
+    assert_eq!(
+        one(pure).message,
+        "usleep() has effect sleep, but f() is declared #[\\Steins\\Pure]"
+    );
+    one("<?php\n#[\\Steins\\Effect('io.db')]\nfunction f(): void { sleep(1); }\n");
+    let own = "<?php\n#[\\Steins\\Effect('sleep')]\nfunction f(): void { sleep(1); usleep(1); }\n";
+    assert_eq!(effects(own).len(), 0, "the sleep envelope admits both");
+    assert_eq!(unknown_labels(own).len(), 0, "sleep is a registered label");
+}
+
+/// The retired `io.output.header` is an unknown label naming its replacement.
+#[test]
+fn the_retired_header_spelling_names_writes_global_headers() {
+    let src = "<?php\n#[\\Steins\\Effect('io.output.header')]\nfunction f(): void { header('X: 1'); }\n";
+    let u = unknown_labels(src);
+    assert_eq!(u.len(), 1, "{u:#?}");
+    assert!(u[0].message.contains("so write writes-global.headers"), "{}", u[0].message);
 }
 
 /// `output` → `io.output` is Levenshtein 3, past the suggestion cap, so no
@@ -520,7 +602,7 @@ fn the_retired_output_spelling_is_an_unknown_label_carrying_its_migration() {
     assert_eq!(
         u[0].message,
         "unknown effect label 'output' in #[\\Steins\\Effect] on f() — 'output' was retired, so \
-         write io.output.buffer for echo-shaped code, io.output.header for header()/setcookie(), \
+         write io.output.buffer for echo-shaped code, writes-global.headers for header()/setcookie(), \
          or the umbrella io.output"
     );
     // The unknown label still reads as an envelope, so echo is also reported.
@@ -585,7 +667,7 @@ fn private_label_is_unknown_for_now() {
 #[test]
 fn registry_roots_produce_no_unknown_label() {
     for label in [
-        "io.output", "io.output.buffer", "io.output.header", "io.output.stdout",
+        "io.output", "io.output.buffer", "writes-global.headers", "sleep", "io.output.stdout",
         "io.output.stderr", "io.input", "io", "io.files", "io.files.read", "io.files.write",
         "io.network", "io.network.http", "io.db", "io.process", "reads-global", "writes-global",
         "nondeterministic", "nondeterministic.random", "nondeterministic.time", "exit", "mutate",
