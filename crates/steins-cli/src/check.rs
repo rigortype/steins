@@ -26,8 +26,9 @@ use std::sync::Arc;
 use steins_db::{Project, SteinsDatabase, parse as parse_tree};
 use steins_edit::{ByteSpan, Edit, EditPlan};
 use steins_infer::{
-    Diagnostic, INTERNAL_PANIC_ID, InlineOutcome, Progress, SOUND_SUBSET_NOTICE,
-    SUPPRESS_UNMATCHED_ID, SidecarFolder, apply_inline_ignores, check_project_reporting,
+    Diagnostic, FileUnit, INTERNAL_PANIC_ID, InlineOutcome, LazyTree, Progress,
+    SOUND_SUBSET_NOTICE, SUPPRESS_UNMATCHED_ID, SidecarFolder, apply_inline_ignores,
+    check_project_reporting,
 };
 use steins_syntax::SourceTree;
 
@@ -36,7 +37,7 @@ use crate::config::{
     runtime_from_config,
 };
 use crate::generation::{consume_cached_run, try_generation_check};
-use crate::policy::{Policy, Reach};
+use crate::policy::{Lineage, Policy, Reach};
 use crate::progress::progress_for;
 use crate::project::{
     BYTE_LOSSY_REASON, LoadedProject, byte_lossy_paths, collect_files, drop_byte_lossy_edits,
@@ -806,7 +807,16 @@ pub(crate) fn suppression_pipeline(
         .zip(trees.iter())
         .map(|(&sf, &t)| (sf.path(db).to_owned(), t))
         .collect();
-    suppression_over(&loaded.layout, file_pairs, findings, channels)
+    // The cold arm's class universe: the trees the pairs hold, indexed on the first
+    // `where.extends` that asks.
+    let handles: Vec<LazyTree<'_>> = trees.iter().map(|&t| LazyTree::borrowed(t)).collect();
+    let units: Vec<FileUnit<'_>> = file_pairs
+        .iter()
+        .zip(&handles)
+        .map(|((path, _), tree)| FileUnit { path, tree })
+        .collect();
+    let lineage = Lineage::cold(units);
+    suppression_over(&loaded.layout, &file_pairs, &lineage, findings, channels)
 }
 
 /// The pipeline proper, over trees the caller already holds — the seam the
@@ -814,7 +824,8 @@ pub(crate) fn suppression_pipeline(
 /// trees, so a warm run's inline scan re-parses nothing.
 pub(crate) fn suppression_over(
     layout: &steins_db::ProjectLayout,
-    file_pairs: Vec<(String, &SourceTree)>,
+    file_pairs: &[(String, &SourceTree)],
+    lineage: &Lineage<'_>,
     findings: Vec<Diagnostic>,
     channels: &Channels<'_>,
 ) -> Suppression {
@@ -838,10 +849,10 @@ pub(crate) fn suppression_over(
     findings.retain(|d| channels.surface.is_surfaced(d));
 
     // Scoped policy, third stage (ADR-0050 §6; ADR-0023).
-    let (findings, policy) = channels.policy.apply(findings, &file_pairs);
+    let (findings, policy) = channels.policy.apply(findings, file_pairs, lineage);
 
     // Inline `@steins-ignore` next (ADR-0023): suppressed findings skip the baseline.
-    let mut inline = apply_inline_ignores(findings, &file_pairs);
+    let mut inline = apply_inline_ignores(findings, file_pairs);
     // A panicked file's ignores matched nothing because its walk produced
     // nothing: not rot, so no `suppress.unmatched` for them. A misspelled id
     // (`suppress.unknown-id`) is read off the comment alone and still reports.

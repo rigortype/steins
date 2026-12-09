@@ -352,9 +352,10 @@ fn where_config_errors_and_warnings() {
         ("c-empty-seg", r#"where = { class = "App\\\\X" }"#, "empty segments never match"),
         ("c-not", r#"where = { class = "!X" }"#, "malformed pattern `!X`"),
         ("c-set", r#"where = { class = "[ab]" }"#, "malformed pattern `[ab]`"),
+        ("e-slash", r#"where = { extends = "A/B" }"#, "malformed pattern `A/B`"),
+        ("e-empty-array", "where = { extends = [] }", "want a pattern or a non-empty array"),
         ("message", r#"where = { message = "x" }"#, "message matching is not supported"),
         ("regex", r#"where = { regex = "x" }"#, "message matching is not supported"),
-        ("extends", r#"where = { extends = "X" }"#, "`extends` is not implemented yet"),
     ];
     for (tag, narrowing, want) in errors {
         let dir = workdir(tag);
