@@ -3504,8 +3504,10 @@ mod tests {
         assert_eq!(narrowed("file_put_contents", Some(Literal("php://stderr")), None), Some(vec!["io.output.stderr"]));
         assert_eq!(narrowed("file_get_contents", Some(Literal("php://input")), None), Some(vec!["io.input"]));
         assert_eq!(narrowed("file_get_contents", Some(Literal("php://stdin")), None), Some(vec!["io.input"]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("php://memory")), None), Some(vec![]));
-        assert_eq!(narrowed("file_get_contents", Some(Literal("data://text/plain,hi")), None), Some(vec![]));
+        let memory = narrowed("file_get_contents", Some(Literal("php://memory")), None);
+        assert_eq!(memory, Some(vec![]));
+        let data = narrowed("file_get_contents", Some(Literal("data://text/plain,hi")), None);
+        assert_eq!(data, Some(vec![]));
         // `php://temp` spills to a real file past its threshold.
         assert_eq!(narrowed("fopen", Some(Literal("php://temp")), Some(Literal("w"))), Some(vec!["io.files.write"]));
         assert_eq!(narrowed("fopen", Some(Literal("php://temp/maxmemory:1024")), Some(Literal("w"))), Some(vec!["io.files.write"]));
