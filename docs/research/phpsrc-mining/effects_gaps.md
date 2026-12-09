@@ -41,13 +41,13 @@ gap I propose a dot-path label in the registry's prefix-subsumption style.
 
 ```
 eval   exit   ffi
-reads-global   writes-global
-io   io.db   io.files   io.files.read   io.files.write   io.input   io.process.ipc
-     io.network   io.network.http   io.process   io.process.signal
-     io.output   io.output.buffer   io.output.header
-                 io.output.stderr   io.output.stdout
+io   io.db   io.files   io.files.read   io.files.write   io.input
+     io.network   io.network.http   io.process   io.process.ipc
+     io.process.signal   io.output   io.output.buffer   io.output.header
+                         io.output.stderr   io.output.stdout
 mutate   mutate.local
 nondeterministic   nondeterministic.random   nondeterministic.time
+reads-global   writes-global
 failure   failure.environment   failure.input   failure.resource
 ```
 
@@ -88,10 +88,11 @@ failure   failure.environment   failure.input   failure.resource
 - **Functions:** `pcntl_signal`, `pcntl_signal_dispatch`, `pcntl_alarm`,
   `pcntl_async_signals`, `pcntl_sigprocmask`, `pcntl_sigwaitinfo`, `posix_kill`.
 - **Why it matters:** registering a signal handler / sending a signal is a real
-  observable OS interaction that a `Pure` or even `io.files`-scoped envelope must
-  not silently admit. Today these are uncatalogued (→ `None` → widen), so an
-  envelope violation would be missed. A daemon/worker codebase (the kind Steins
-  targets) uses these heavily and would legitimately declare `@effects io.process.signal`.
+  observable OS interaction that a `Pure` or even `io.files`-scoped envelope
+  must not silently admit. Today these are uncatalogued (→ `None` → widen), so
+  an envelope violation would be missed. A daemon/worker codebase (the kind
+  Steins targets) uses these heavily and would legitimately declare `@effects
+  io.process.signal`.
 - **Placement:** child of `io.process` (`io.process.signal`). Prefix
   subsumption then lets a coarse `@effects io` admit it.
 
@@ -136,8 +137,8 @@ failure   failure.environment   failure.input   failure.resource
   **coloring gaps**: `effect_labels()` does not yet color any of them, so they
   widen today. Worth seeding `writes-global` on the handler-registration set.
   - Subtlety: `mt_srand` makes subsequent `rand`/`mt_rand` deterministic — it is
-    a write to the RNG state that *removes* nondeterminism. `writes-global` is the
-    honest coarse color; a finer `writes-global.rng` is not worth it.
+    a write to the RNG state that *removes* nondeterminism. `writes-global` is
+    the honest coarse color; a finer `writes-global.rng` is not worth it.
 
 ---
 
@@ -150,20 +151,24 @@ failure   failure.environment   failure.input   failure.resource
 - **`sleep`/`usleep`** are colored `io` in Steins. That is a coarse but defensible
   choice (an observable process-timing effect). No taxonomy change needed; a
   `nondeterministic.time`-adjacent reading is possible but `io` is fine.
-- **Session** (`session_start`) is genuinely composite: `io.files.write` (default
-  file handler) + `io.output.header` (Set-Cookie) + `writes-global` ($_SESSION,
-  ini). It is colored with the *set* — the first client of the header label.
-- **`fwrite`** stays `io.files.write` even though its destination may be `STDOUT`.
-  Narrowing to `io.output.stdout` is a syntactic check on a `STDOUT`/`STDERR`
-  argument, which this name-keyed table cannot see; ADR-0083 defers it.
+- **Session** (`session_start`) is genuinely composite: `io.files.write`
+  (default file handler) + `io.output.header` (Set-Cookie) + `writes-global`
+  ($_SESSION, ini). It is colored with the *set* — the first client of the
+  header label.
+- **`fwrite`** stays `io.files.write` even though its destination may be
+  `STDOUT`. Narrowing to `io.output.stdout` is a syntactic check on a
+  `STDOUT`/`STDERR` argument, which this name-keyed table cannot see; ADR-0083
+  defers it.
 
 ## Summary of proposed additions (ranked by envelope value)
 
 1. `ffi` (top-level) — unsafe native boundary; highest severity.
-2. `io.process.signal` — daemon/worker code needs it; currently silently widens.
+2. `io.process.signal` — daemon/worker code needs it; currently silently
+   widens.
 3. `output.header` — response-header policies; also unblocks honest `session_*`.
 4. `io.process.ipc` — optional; niche extensions.
 
 All four are prefix-subsumption-clean: a coarse `@effects io` admits
-`io.process.signal`/`io.process.ipc`; a coarse `@effects output` admits `output.header`; `ffi`
-sits beside `exit`/`mutate` as a deliberately top-level escape hatch.
+`io.process.signal`/`io.process.ipc`; a coarse `@effects output` admits
+`output.header`; `ffi` sits beside `exit`/`mutate` as a deliberately top-level
+escape hatch.

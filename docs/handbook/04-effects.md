@@ -95,7 +95,7 @@ function slug(string $s): string {
     return strtolower($s);
 }
 
-#[\Steins\Effect('io.files')]               // an upper bound: filesystem, nothing wider
+#[\Steins\Effect('io.files')]             // an upper bound: filesystem, nothing wider
 function readIt(): string {
     return file_get_contents('/etc/hosts');
 }
@@ -212,7 +212,7 @@ function noisy(): void {            //=> effects: {io.output.buffer, nondetermin
     $r = rand();
 }
 
-#[\Steins\Effect('io.netwrok')]        //=> ✗ effect.unknown-label
+#[\Steins\Effect('io.netwrok')]     //=> ✗ effect.unknown-label
 function typo(): void {}            //=> effects: {}
 ```
 
@@ -254,11 +254,11 @@ where its view ends.
 State the effect system does not label yet ends the view the same
 way. A `global` or `static` declaration, a superglobal such as
 `$_GET`, a static property, or a write to an object's property
-marks the body `…?` until the `reads-global`, `writes-global` and `mutate.*` labels
-are inferred, so `function f() { return $_GET['q']; }` reads
-`effects: {…?}` rather than the `{}` of a pure function. A
-constructor setting its own `$this->…` properties is creating the
-object, not changing it, and stays `{}`.
+marks the body `…?` until the `reads-global`, `writes-global` and
+`mutate.*` labels are inferred, so `function f() { return
+$_GET['q']; }` reads `effects: {…?}` rather than the `{}` of a
+pure function. A constructor setting its own `$this->…` properties
+is creating the object, not changing it, and stays `{}`.
 
 ## The four findings
 

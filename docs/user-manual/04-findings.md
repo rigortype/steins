@@ -1138,9 +1138,10 @@ Shapes that are silent, each for a reason you can check:
 - **A draw from the random number generator.** `rand();`, `mt_rand();`,
   `shuffle($a);` and `uniqid();` are silent. A discarded draw is not dead: it
   advances the seeded generator, so `mt_srand(42); rand(); mt_rand();`
-  and `mt_srand(42); mt_rand();` return different numbers. `nondeterministic.random` is
-  therefore not a discardable effect (ADR-0096 §2). `random_int(1, 10);` and
-  `random_bytes(4);` were already silent on their throw rows.
+  and `mt_srand(42); mt_rand();` return different numbers.
+  `nondeterministic.random` is therefore not a discardable effect (ADR-0096 §2).
+  `random_int(1, 10);` and `random_bytes(4);` were already silent on their throw
+  rows.
 - **A throwing callee.** `random_int(1, 10);` can raise a `ValueError`, and a
   bare call may be exactly how a program asserts something — with the throw as
   the result. Steins reads the callee's throw row, so this is answered per
