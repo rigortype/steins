@@ -22,8 +22,15 @@ use steins_catalog::{GateArg, SettingCell, effect_labels, ini_cell, setting_read
 
 use super::locale_oracle::oracle_unavailable;
 
-const READ: &str = "reads-global.encoding";
-const WRITE: &str = "writes-global.encoding";
+/// ADR-0107 S4: the `mb_*` functions and the `mbstring.*` entries are the mbstring cell, and the
+/// HTML and `iconv_*` functions and the other entries the encoding cell.
+fn cell_of_function(name: &str) -> SettingCell {
+    if name.starts_with("mb_") { SettingCell::Mbstring } else { SettingCell::Encoding }
+}
+
+fn cell_of_ini(name: &str) -> SettingCell {
+    if name.starts_with("mbstring.") { SettingCell::Mbstring } else { SettingCell::Encoding }
+}
 
 /// What the catalog says of the call a row probes.
 #[derive(Clone, Copy)]
@@ -669,25 +676,28 @@ fn catalog_reads(verdict: Verdict) -> Option<bool> {
     match verdict {
         Gate(name, args) => {
             let gate = setting_read_gate(name).unwrap_or_else(|| panic!("{name} has no gate"));
-            assert_eq!(gate.cell(), SettingCell::Encoding, "{name}");
-            assert!(effect_labels(name).is_some_and(|l| l.contains(&READ)), "{name}");
+            assert_eq!(gate.cell(), cell_of_function(name), "{name}");
+            let read = cell_of_function(name).read_label();
+            assert!(effect_labels(name).is_some_and(|l| l.contains(&read)), "{name}");
             assert_eq!(gate.positions().len(), args.len(), "{name}");
             gate.reads(args)
         }
         Ungated(name) => {
             assert!(setting_read_gate(name).is_none(), "{name} is gated");
-            assert!(effect_labels(name).is_some_and(|l| l.contains(&READ)), "{name}");
+            let read = cell_of_function(name).read_label();
+            assert!(effect_labels(name).is_some_and(|l| l.contains(&read)), "{name}");
             Some(true)
         }
         Writes(name, args) => {
-            assert!(effect_labels(name).is_some_and(|l| l.contains(&WRITE)), "{name}");
+            let write = cell_of_function(name).write_label();
+            assert!(effect_labels(name).is_some_and(|l| l.contains(&write)), "{name}");
             if let Some(gate) = setting_read_gate(name) {
                 assert!(gate.writes(args), "{name}: the write is dropped");
             }
             Some(true)
         }
         IniName(name) => {
-            assert_eq!(ini_cell(name), Some(SettingCell::Encoding), "{name}");
+            assert_eq!(ini_cell(name), Some(cell_of_ini(name)), "{name}");
             Some(true)
         }
         Unmapped(name) => {

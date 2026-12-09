@@ -54,6 +54,11 @@ fn labels(signature: &str, call: &str, expected: &[&str]) {
 const PRECISION: (&str, &str) = ("reads-global.precision", "writes-global.precision");
 const TIMEZONE: (&str, &str) = ("reads-global.timezone", "writes-global.timezone");
 const ENCODING: (&str, &str) = ("reads-global.encoding", "writes-global.encoding");
+const MBSTRING: (&str, &str) = ("reads-global.mbstring", "writes-global.mbstring");
+/// The four roots of the encoding state: their write is a write of the mbstring cell too, because
+/// `default_charset` feeds the mbstring internal encoding (ADR-0107 S4).
+const CHARSET_ROOTS: [&str; 4] =
+    ["default_charset", "internal_encoding", "input_encoding", "output_encoding"];
 const INI: (&str, &str) = ("reads-global.ini", "writes-global.ini");
 
 /// Every option name the table owns, with the cell php-src shows it feeding.
@@ -61,24 +66,24 @@ const NAMES: [(&str, (&str, &str)); 23] = [
     ("precision", PRECISION),
     ("serialize_precision", PRECISION),
     ("date.timezone", TIMEZONE),
-    // These five also reset the mb-regex encoding, which the cell holds since S6d.
+    // These five also reset the mb-regex encoding, which the mbstring cell holds.
     ("default_charset", ENCODING),
     ("internal_encoding", ENCODING),
     ("input_encoding", ENCODING),
     ("output_encoding", ENCODING),
-    ("mbstring.internal_encoding", ENCODING),
+    ("mbstring.internal_encoding", MBSTRING),
     // Every `mb_ereg*` search reads the two limits and a result changes silently under them.
-    ("mbstring.regex_retry_limit", ENCODING),
-    ("mbstring.regex_stack_limit", ENCODING),
+    ("mbstring.regex_retry_limit", MBSTRING),
+    ("mbstring.regex_stack_limit", MBSTRING),
     ("iconv.internal_encoding", ENCODING),
     ("iconv.input_encoding", ENCODING),
     ("iconv.output_encoding", ENCODING),
-    ("mbstring.language", ENCODING),
-    ("mbstring.detect_order", ENCODING),
-    ("mbstring.http_input", ENCODING),
-    ("mbstring.http_output", ENCODING),
-    ("mbstring.substitute_character", ENCODING),
-    ("mbstring.strict_detection", ENCODING),
+    ("mbstring.language", MBSTRING),
+    ("mbstring.detect_order", MBSTRING),
+    ("mbstring.http_input", MBSTRING),
+    ("mbstring.http_output", MBSTRING),
+    ("mbstring.substitute_character", MBSTRING),
+    ("mbstring.strict_detection", MBSTRING),
     ("bcmath.scale", INI),
     ("include_path", INI),
     ("error_reporting", INI),
@@ -101,10 +106,15 @@ fn ini_get_of_a_literal_name_reads_the_cell() {
 #[test]
 fn ini_set_and_alter_read_and_write_the_cell_and_restore_writes_it() {
     for (name, (read, write)) in NAMES {
-        proves("", &format!("ini_set('{name}', '1')"), &[read, write]);
-        proves("", &format!("ini_set('{name}', 1)"), &[read, write]);
-        proves("", &format!("ini_alter('{name}', '1')"), &[read, write]);
-        proves("", &format!("ini_restore('{name}')"), &[write]);
+        let (set, restore): (Vec<&str>, Vec<&str>) = if CHARSET_ROOTS.contains(&name) {
+            (vec![read, write, MBSTRING.1], vec![write, MBSTRING.1])
+        } else {
+            (vec![read, write], vec![write])
+        };
+        proves("", &format!("ini_set('{name}', '1')"), &set);
+        proves("", &format!("ini_set('{name}', 1)"), &set);
+        proves("", &format!("ini_alter('{name}', '1')"), &set);
+        proves("", &format!("ini_restore('{name}')"), &restore);
     }
     // A value shown to be no float is the call's own business and reads no other cell.
     proves("string $v", "ini_set('precision', $v)", &[PRECISION.0, PRECISION.1]);
@@ -323,6 +333,6 @@ fn the_locale_verdicts_of_s1_to_s5_are_unchanged() {
     // The zone accessors are the timezone cell's since S6b-1.
     labels("", "date_default_timezone_set('UTC')", &[TIMEZONE.1]);
     labels("", "date_default_timezone_get()", &[TIMEZONE.0]);
-    // The mb-regex encoding is the encoding cell's since S6d: `'UTF-8'` sets it.
-    labels("", "mb_regex_encoding('UTF-8')", &[ENCODING.1]);
+    // The mb-regex encoding is the mbstring cell's (ADR-0107 S4): `'UTF-8'` sets it.
+    labels("", "mb_regex_encoding('UTF-8')", &[MBSTRING.1]);
 }

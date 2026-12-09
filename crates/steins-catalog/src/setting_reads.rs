@@ -129,7 +129,11 @@ pub fn setting_read_gate(name: &str) -> Option<SettingReadGate> {
         _ if crate::preg::compiles_pattern_argument(name) => Kind::PregPattern,
         _ => {
             let gate = encoding::gate_of(&lower)?;
-            return Some(SettingReadGate { cell: SettingCell::Encoding, kind: Kind::Encoding(gate) });
+            // The `mb_*` functions read upstream's `mbstring` part; `iconv_*` and the HTML
+            // functions read `default_charset` alone (ADR-0107 S4).
+            let cell =
+                if lower.starts_with("mb_") { SettingCell::Mbstring } else { SettingCell::Encoding };
+            return Some(SettingReadGate { cell, kind: Kind::Encoding(gate) });
         }
     };
     Some(SettingReadGate { cell: SettingCell::Locale, kind })

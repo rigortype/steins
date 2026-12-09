@@ -28,40 +28,58 @@ pub enum SettingCell {
     Timezone,
     /// The process environment block: `putenv` writes it, `getenv` reads it.
     Env,
-    /// The default character set the `mb_*`, `iconv_*` and HTML functions fall back to, and the
-    /// mbstring state they read without being handed it: the mb-regex encoding, options and
-    /// syntax, the substitution character, the detect order, the language and the HTTP output
-    /// encoding and the count of illegal characters the converters have met (ADR-0101 §3.13).
+    /// The default character set the `iconv_*` and HTML functions fall back to, and the `iconv.*`
+    /// entries: `default_charset` is the root of the encoding state, and the `mb_*` functions
+    /// read it through [`Self::Mbstring`] (ADR-0101 §3.13, ADR-0107 S4).
     Encoding,
     /// The residue: an ini value no other cell owns, one name at a time (`bcmath.scale`,
     /// `include_path`, `error_reporting`).
     Ini,
+    /// The mbstring extension's state, upstream's `mbstring` part: what the `mb_*` functions read
+    /// without being handed it (the internal encoding, which `default_charset` feeds when
+    /// `mbstring.internal_encoding` is unset, the mb-regex encoding, options and syntax, the
+    /// substitution character, the detect order, the language, the HTTP output encoding) and the
+    /// count of illegal characters the converters have met (ADR-0101 §3.13). A write of
+    /// `default_charset` or one of its three aliases is a write of this cell as well as of
+    /// [`Self::Encoding`]; a write of an mbstring-only entry (`mb_internal_encoding('SJIS')`)
+    /// leaves
+    /// `default_charset`, the iconv entries and the HTML functions alone (ADR-0107 S4, A1-A7).
+    Mbstring,
 }
 
 /// Indexed by `SettingCell as usize`; the same order as the enum.
-static READ_LABELS: [&str; 6] = [
+static READ_LABELS: [&str; 7] = [
     "reads-global.locale",
     "reads-global.precision",
     "reads-global.timezone",
     "reads-global.env",
     "reads-global.encoding",
     "reads-global.ini",
+    "reads-global.mbstring",
 ];
 
 /// Indexed by `SettingCell as usize`.
-static WRITE_LABELS: [&str; 6] = [
+static WRITE_LABELS: [&str; 7] = [
     "writes-global.locale",
     "writes-global.precision",
     "writes-global.timezone",
     "writes-global.env",
     "writes-global.encoding",
     "writes-global.ini",
+    "writes-global.mbstring",
 ];
 
 impl SettingCell {
     /// Every cell, in the registry's order of introduction.
-    pub const ALL: [Self; 6] =
-        [Self::Locale, Self::Precision, Self::Timezone, Self::Env, Self::Encoding, Self::Ini];
+    pub const ALL: [Self; 7] = [
+        Self::Locale,
+        Self::Precision,
+        Self::Timezone,
+        Self::Env,
+        Self::Encoding,
+        Self::Ini,
+        Self::Mbstring,
+    ];
 
     /// The cell's name, the last segment of its labels.
     #[must_use]
@@ -73,6 +91,7 @@ impl SettingCell {
             Self::Env => "env",
             Self::Encoding => "encoding",
             Self::Ini => "ini",
+            Self::Mbstring => "mbstring",
         }
     }
 
@@ -98,49 +117,63 @@ impl SettingCell {
 /// | --- | --- | --- |
 /// | precision | `precision`, `serialize_precision` | `EG(precision)` (`smart_str_append_double`, the float-to-string conversions) and `PG(serialize_precision)` (`var_export`, `json_encode`, `serialize`, `var_dump`) |
 /// | timezone | `date.timezone` | `guess_timezone`, once no `date_default_timezone_set` has run |
-/// | encoding | `default_charset`, `internal_encoding`, `input_encoding`, `output_encoding`, `mbstring.internal_encoding`, `iconv.{internal,input,output}_encoding`, `mbstring.{language,detect_order,http_input,http_output,substitute_character,strict_detection}` | the defaults of the `mb_*`, `iconv_*` and HTML functions that take an `$encoding`, of `mb_ereg*` and `mb_split`, and of `mb_detect_encoding`, `mb_language`, `mb_http_input`, `mb_http_output` and `mb_substitute_character` |
+/// | encoding | `default_charset`, `internal_encoding`, `input_encoding`, `output_encoding`, `iconv.{internal,input,output}_encoding` | the defaults of the `iconv_*` and HTML functions that take an `$encoding`; the first four also feed the mbstring cell |
+/// | mbstring | `mbstring.{internal_encoding,language,detect_order,http_input,http_output,substitute_character,strict_detection,regex_retry_limit,regex_stack_limit}` | the defaults of the `mb_*` functions that take an `$encoding`, of `mb_ereg*` and `mb_split`, and of `mb_detect_encoding`, `mb_language`, `mb_http_input`, `mb_http_output` and `mb_substitute_character` |
 /// | ini | `bcmath.scale`, `include_path`, `error_reporting`, `max_execution_time` | `bc*` without a scale, `get_include_path`, `error_reporting()`; `set_time_limit` writes `max_execution_time` (ADR-0101 §3.16) |
 ///
-/// Five more entries feed the encoding readers and also reset the mb-regex encoding:
+/// Five entries feed the mbstring readers and also reset the mb-regex encoding:
 /// `default_charset`, `internal_encoding`, `input_encoding`, `output_encoding` and
 /// `mbstring.internal_encoding`. Rewriting any of them runs
 /// `_php_mb_ini_mbstring_internal_encoding_set` (`mbstring.c`), which calls
 /// `php_mb_regex_set_default_mbctype`, the state `mb_regex_encoding()` writes. S6-core left them
-/// on the coarse row because that state belonged to no cell; S6d puts the mb-regex state into the
-/// encoding cell (ADR-0101 §3.13), so a write of any of the five is the cell's write.
+/// on the coarse row because that state belonged to no cell; S6d put the mb-regex state into the
+/// encoding cell (ADR-0101 §3.13) and ADR-0107 S4 moved it to the mbstring cell. The root is
+/// `default_charset`, which feeds the mbstring internal encoding (`ini_set('default_charset',
+/// 'ISO-8859-1')` makes `mb_internal_encoding()` answer it and `mb_strlen("\xC3\xA9")` 2) and the
+/// iconv and HTML defaults, so a write of it or of `internal_encoding`, `input_encoding` or
+/// `output_encoding` is a write of **both** cells, while `mbstring.internal_encoding` and the
+/// other `mbstring.*` names write the mbstring cell alone (`mb_internal_encoding('SJIS')` leaves
+/// `default_charset` and `iconv_get_encoding()` at `UTF-8`) and an `iconv.*` name the encoding cell
+/// alone. A read of the four root names is a read of the encoding cell.
 ///
 /// `mbstring.encoding_translation` and `mbstring.http_output_conv_mimetypes` feed an output
 /// handler and have no reader a row names: they map to no cell and keep the coarse row.
 /// `mbstring.regex_stack_limit` and `mbstring.regex_retry_limit` are read by every `mb_ereg*`
 /// search (`_php_mb_onig_search`) and change a result silently
 /// (`mb_ereg('(a+)+c|x', str_repeat('a', 18) . 'bx')` is `true`, and `false` after
-/// `ini_set('mbstring.regex_retry_limit', '1000')`), so they map to the cell, which holds the
-/// mb-regex state. The locale and environment cells own no ini.
+/// `ini_set('mbstring.regex_retry_limit', '1000')`), so they map to the mbstring cell, which
+/// holds the mb-regex state. The locale and environment cells own no ini.
 const INI_NAMES: &[(&str, SettingCell)] = &[
     ("precision", SettingCell::Precision),
     ("serialize_precision", SettingCell::Precision),
     ("date.timezone", SettingCell::Timezone),
-    ("mbstring.regex_retry_limit", SettingCell::Encoding),
-    ("mbstring.regex_stack_limit", SettingCell::Encoding),
+    ("mbstring.regex_retry_limit", SettingCell::Mbstring),
+    ("mbstring.regex_stack_limit", SettingCell::Mbstring),
     ("default_charset", SettingCell::Encoding),
     ("internal_encoding", SettingCell::Encoding),
     ("input_encoding", SettingCell::Encoding),
     ("output_encoding", SettingCell::Encoding),
-    ("mbstring.internal_encoding", SettingCell::Encoding),
+    ("mbstring.internal_encoding", SettingCell::Mbstring),
     ("iconv.internal_encoding", SettingCell::Encoding),
     ("iconv.input_encoding", SettingCell::Encoding),
     ("iconv.output_encoding", SettingCell::Encoding),
-    ("mbstring.language", SettingCell::Encoding),
-    ("mbstring.detect_order", SettingCell::Encoding),
-    ("mbstring.http_input", SettingCell::Encoding),
-    ("mbstring.http_output", SettingCell::Encoding),
-    ("mbstring.substitute_character", SettingCell::Encoding),
-    ("mbstring.strict_detection", SettingCell::Encoding),
+    ("mbstring.language", SettingCell::Mbstring),
+    ("mbstring.detect_order", SettingCell::Mbstring),
+    ("mbstring.http_input", SettingCell::Mbstring),
+    ("mbstring.http_output", SettingCell::Mbstring),
+    ("mbstring.substitute_character", SettingCell::Mbstring),
+    ("mbstring.strict_detection", SettingCell::Mbstring),
     ("bcmath.scale", SettingCell::Ini),
     ("include_path", SettingCell::Ini),
     ("error_reporting", SettingCell::Ini),
     ("max_execution_time", SettingCell::Ini),
 ];
+
+/// The four entries that are the root of the encoding state: a write of one reaches the mbstring
+/// cell as well as the encoding cell (`ini_set('default_charset', ...)` changes `mb_strlen`'s
+/// answer, A3).
+const CHARSET_ROOTS: &[&str] =
+    &["default_charset", "internal_encoding", "input_encoding", "output_encoding"];
 
 /// The cell the ini entry `name` feeds, or `None` for a name no cell owns.
 #[must_use]
@@ -168,6 +201,10 @@ pub struct IniCall {
     pub cell: SettingCell,
     /// What the function does to it.
     pub access: IniAccess,
+    /// Whether the option is one of the four roots of the encoding state, whose write is a write
+    /// of the mbstring cell too (`default_charset`, `internal_encoding`, `input_encoding`,
+    /// `output_encoding`; ADR-0107 S4).
+    pub charset_root: bool,
 }
 
 impl IniCall {
@@ -175,6 +212,15 @@ impl IniCall {
     /// both for `ini_set`, which hands back the old value.
     #[must_use]
     pub fn labels(self) -> &'static [&'static str] {
+        if self.charset_root {
+            // `ini_get` reads the entry alone, which is the encoding cell's; a rewrite reaches the
+            // mbstring internal encoding it feeds as well.
+            return match self.access {
+                IniAccess::Get => &CHARSET_ROOT_GET,
+                IniAccess::Restore => &CHARSET_ROOT_RESTORE,
+                IniAccess::Set => &CHARSET_ROOT_SET,
+            };
+        }
         let i = self.cell as usize;
         match self.access {
             IniAccess::Get => std::slice::from_ref(&READ_LABELS[i]),
@@ -184,14 +230,24 @@ impl IniCall {
     }
 }
 
+const CHARSET_ROOT_GET: [&str; 1] = [READ_LABELS[SettingCell::Encoding as usize]];
+const CHARSET_ROOT_RESTORE: [&str; 2] =
+    [WRITE_LABELS[SettingCell::Encoding as usize], WRITE_LABELS[SettingCell::Mbstring as usize]];
+const CHARSET_ROOT_SET: [&str; 3] = [
+    READ_LABELS[SettingCell::Encoding as usize],
+    WRITE_LABELS[SettingCell::Encoding as usize],
+    WRITE_LABELS[SettingCell::Mbstring as usize],
+];
+
 /// `[read, write]` per cell, indexed by `SettingCell as usize`.
-static SET_LABELS: [[&str; 2]; 6] = [
+static SET_LABELS: [[&str; 2]; 7] = [
     [READ_LABELS[0], WRITE_LABELS[0]],
     [READ_LABELS[1], WRITE_LABELS[1]],
     [READ_LABELS[2], WRITE_LABELS[2]],
     [READ_LABELS[3], WRITE_LABELS[3]],
     [READ_LABELS[4], WRITE_LABELS[4]],
     [READ_LABELS[5], WRITE_LABELS[5]],
+    [READ_LABELS[6], WRITE_LABELS[6]],
 ];
 
 /// The ini function call `name(option, …)` of `positional` arguments, when `option` is a written
@@ -210,7 +266,7 @@ pub fn ini_call(name: &str, option: &str, positional: usize) -> Option<IniCall> 
         "ini_restore" if positional == 1 => IniAccess::Restore,
         _ => return None,
     };
-    Some(IniCall { cell, access })
+    Some(IniCall { cell, access, charset_root: CHARSET_ROOTS.contains(&option) })
 }
 
 /// The **narrowed** labels of an `ini_get`, `ini_set`, `ini_alter` or `ini_restore` call whose
@@ -249,7 +305,7 @@ mod tests {
             assert!(subsumes("writes-global", cell.write_label()), "{cell:?}");
             assert!(!subsumes("reads-global", cell.write_label()), "{cell:?}: a write is no read");
         }
-        assert_eq!(SettingCell::ALL.len(), 6);
+        assert_eq!(SettingCell::ALL.len(), 7);
     }
 
     /// A cell's labels are registered with its first coloured row (ADR-0101 §2.2): every cell has
@@ -278,21 +334,21 @@ mod tests {
     /// its ini one at a time, and the names php-src gives no reader a row names yet unmapped.
     #[test]
     fn the_ini_table_maps_the_names_php_src_feeds_a_cell() {
-        use SettingCell::{Encoding, Ini, Precision, Timezone};
+        use SettingCell::{Encoding, Ini, Mbstring, Precision, Timezone};
         for (name, cell) in [
             ("precision", Precision),
             ("serialize_precision", Precision),
             ("date.timezone", Timezone),
             ("iconv.internal_encoding", Encoding),
-            ("mbstring.language", Encoding),
-            // These five also reset the mb-regex encoding, which the cell holds since S6d.
+            ("mbstring.language", Mbstring),
+            // These five also reset the mb-regex encoding, which the mbstring cell holds.
             ("default_charset", Encoding),
             ("internal_encoding", Encoding),
             ("input_encoding", Encoding),
             ("output_encoding", Encoding),
-            ("mbstring.internal_encoding", Encoding),
-            ("mbstring.regex_retry_limit", Encoding),
-            ("mbstring.regex_stack_limit", Encoding),
+            ("mbstring.internal_encoding", Mbstring),
+            ("mbstring.regex_retry_limit", Mbstring),
+            ("mbstring.regex_stack_limit", Mbstring),
             ("bcmath.scale", Ini),
             ("include_path", Ini),
             ("error_reporting", Ini),
@@ -324,7 +380,8 @@ mod tests {
         assert_eq!(narrowed("ini_set", "precision", 2), both(SettingCell::Precision));
         assert_eq!(narrowed("ini_alter", "serialize_precision", 2), both(SettingCell::Precision));
         assert_eq!(narrowed("ini_restore", "date.timezone", 1), write(SettingCell::Timezone));
-        assert_eq!(narrowed("INI_SET", "mbstring.language", 2), both(SettingCell::Encoding));
+        assert_eq!(narrowed("INI_SET", "mbstring.language", 2), both(SettingCell::Mbstring));
+        assert_eq!(narrowed("ini_set", "iconv.output_encoding", 2), both(SettingCell::Encoding));
         assert_eq!(narrowed("ini_get", "include_path", 1), read(SettingCell::Ini));
         // The wrong arity raises before an entry is touched; a named or spread list has none.
         for (name, n) in [("ini_get", 0), ("ini_get", 2), ("ini_set", 1), ("ini_set", 3),
@@ -334,8 +391,33 @@ mod tests {
         }
         // An unmapped name keeps the coarse row, and so does a name that is no ini function.
         assert_eq!(narrowed("ini_set", "display_errors", 2), None);
-        assert_eq!(narrowed("ini_set", "default_charset", 2), both(SettingCell::Encoding));
-        assert_eq!(narrowed("ini_get", "mbstring.internal_encoding", 1), read(SettingCell::Encoding));
+        let mb_ini = narrowed("ini_get", "mbstring.internal_encoding", 1);
+        assert_eq!(mb_ini, read(SettingCell::Mbstring));
+        // The four roots of the encoding state write the mbstring cell beside their own, and
+        // read only their own (ADR-0107 S4; A1-A4).
+        let enc = SettingCell::Encoding;
+        let mb = SettingCell::Mbstring;
+        for root in ["default_charset", "internal_encoding", "input_encoding", "output_encoding"] {
+            assert_eq!(narrowed("ini_get", root, 1), read(enc), "{root}");
+            assert_eq!(
+                narrowed("ini_set", root, 2),
+                Some(vec![enc.read_label(), enc.write_label(), mb.write_label()]),
+                "{root}"
+            );
+            assert_eq!(
+                narrowed("ini_alter", root, 2),
+                narrowed("ini_set", root, 2),
+                "{root}"
+            );
+            assert_eq!(
+                narrowed("ini_restore", root, 1),
+                Some(vec![enc.write_label(), mb.write_label()]),
+                "{root}"
+            );
+        }
+        // An mbstring-only name leaves the encoding cell alone (A7), an iconv name the mbstring.
+        assert_eq!(narrowed("ini_restore", "mbstring.internal_encoding", 1), write(mb));
+        assert_eq!(narrowed("ini_restore", "iconv.input_encoding", 1), write(enc));
         assert_eq!(narrowed("ini_get_all", "precision", 1), None);
         assert_eq!(narrowed("putenv", "precision", 1), None);
     }
