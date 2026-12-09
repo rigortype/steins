@@ -49,10 +49,16 @@ use crate::{
 ///
 /// Each member is a judgment call, and so is each exclusion:
 ///
-/// * `global.read` / `nondet.random` / `nondet.time` — reading a value and then
-///   throwing it away changes nothing. `rand();` is the case the curated boolean
-///   structurally could not express: `rand` is impure, never foldable, and
-///   discarding its result is still dead code.
+/// * `global.read` / `nondet.time` — reading a value and then throwing it away
+///   changes nothing. `time();` is the case the curated boolean structurally
+///   could not express: `time` is impure and never foldable, and discarding its
+///   result is still dead code.
+/// * `nondet.random` is **excluded** (amended 2026-12-09): a draw from the
+///   seedable generator advances the state a later `mt_rand()` reads, so
+///   `mt_srand(42); rand(); mt_rand()` is not `mt_srand(42); mt_rand()`.
+///   Throwing the answer away does *not* leave the world as it was. A
+///   CSPRNG-only carve-out (`random_int`, `random_bytes`) would buy nothing:
+///   both carry a throw row and decline earlier.
 /// * `io.fs.read` — declines to count the atime a read updates. A filesystem
 ///   read performed for its timestamp is a program nobody writes. The label is
 ///   **policy-reserved and inert in this slice**: it is only ever minted by
@@ -62,7 +68,7 @@ use crate::{
 ///   advances its position, so `fgets($h);` is how a program skips a line.
 /// * `mutate.local` is **excluded**: `sort($rows);` is *called* for the
 ///   caller-visible mutation, and its return value is the thing nobody wants.
-const DISCARDABLE: &[&str] = &["global.read", "nondet.random", "nondet.time", "io.fs.read"];
+const DISCARDABLE: &[&str] = &["global.read", "nondet.time", "io.fs.read"];
 
 /// Names the catalog colours pure and the argument bar would admit, refused
 /// here because a literal call to them can still **raise an engine diagnostic
@@ -133,16 +139,6 @@ const STRING_LITERAL_ONLY: &[&str] = &[
     "ctype_alnum", "ctype_alpha", "ctype_cntrl", "ctype_graph", "ctype_lower", "ctype_print",
     "ctype_punct", "ctype_space", "ctype_upper",
 ];
-
-/// Names whose admitted argument counts are not an interval, so the engine's
-/// `params_required`..`params.len()` reading admits a count the call refuses.
-/// `rand()` takes exactly zero or exactly two arguments — `rand(1)` is an
-/// `ArgumentCountError` raised from inside the call — and reflection, which
-/// `param_facts` is mined from, can only say "0 required of 2" for it.
-/// `mt_rand` has the same shape and needs no row: its `ValueError` throw row
-/// declines the name earlier. The arity checker is silent on `rand(1)` too,
-/// so the co-fire rule does not catch it.
-const ARITY_SETS: &[(&str, &[usize])] = &[("rand", &[0, 2])];
 
 /// The ids a checker that ran on this same call emits when it has **proven the
 /// call throws** or otherwise cannot be the no-op line: a `TypeError` on an
@@ -242,8 +238,8 @@ fn builtin_does_nothing(name: &str, positional: usize) -> bool {
     // A by-ref out-parameter row means the call writes through an argument, the
     // very thing `mutate.local`'s exclusion is about — and whether it wrote is
     // conditional on what this call site passed, which is a question the catalog
-    // row alone does not answer. Decline the whole name: `shuffle($rows);` has a
-    // discardable colour (`nondet.random`) and is written for the write.
+    // row alone does not answer. Decline the whole name: `shuffle($rows);` is
+    // written for the write.
     if steins_catalog::out_params(name).is_some() {
         return false;
     }
@@ -283,8 +279,7 @@ fn builtin_does_nothing(name: &str, positional: usize) -> bool {
 ///
 /// Every argument must be a **flat literal** — a scalar, or an array literal of
 /// scalars — spelled positionally, with no spread and no name; the count must
-/// lie inside the arity the engine reports, and inside [`ARITY_SETS`] where the
-/// engine's interval is wider than the call's; no position passed may be one
+/// lie inside the arity the engine reports; no position passed may be one
 /// that takes a callback; and each literal must be **exactly** of a type the
 /// parameter declares, `null` only where the parameter is nullable. Exactness is
 /// what rules out both halves of a coercion: a `TypeError` under
@@ -318,12 +313,6 @@ fn literal_call_shape(name: &str, call: &CallExpr) -> bool {
     let n = call.args.len();
     let variadic = facts.variadic.first().copied();
     if n < facts.params_required || (variadic.is_none() && n > facts.params.len()) {
-        return false;
-    }
-    // A count inside the interval can still be one the call refuses.
-    if let Some((_, counts)) = ARITY_SETS.iter().find(|(row, _)| *row == name)
-        && !counts.contains(&n)
-    {
         return false;
     }
     call.args.iter().enumerate().all(|(i, arg)| {
@@ -394,7 +383,7 @@ fn literal_exactly_of(declared: &str, v: &ArgValue) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ARITY_SETS, REFUSED_ON_LITERALS, builtin_does_nothing, discardable, literal_exactly_of,
+        REFUSED_ON_LITERALS, builtin_does_nothing, discardable, literal_exactly_of,
     };
     use steins_domain::PhpStr;
     use steins_syntax::ArgValue;
@@ -432,26 +421,6 @@ mod tests {
                 "{name} declines on its throw row"
             );
             assert!(!builtin_does_nothing(name, 1), "{name} must be refused");
-        }
-    }
-
-    /// An arity-set row earns its place the same way: the name must be one the
-    /// rest of the predicate would judge, and the set must lie inside the
-    /// interval the engine's table reports — a count outside it is declined
-    /// already, and a set equal to the whole interval says nothing.
-    #[test]
-    fn every_arity_set_row_refines_an_interval_the_rest_would_admit() {
-        for (name, counts) in ARITY_SETS {
-            assert!(
-                counts.iter().all(|&n| builtin_does_nothing(name, n)),
-                "{name} declines before arity is read"
-            );
-            let facts = steins_catalog::param_facts(name)
-                .unwrap_or_else(|| panic!("{name} has no param facts"));
-            assert!(facts.variadic.is_empty(), "{name} is variadic; an interval reads it right");
-            let interval = facts.params_required..=facts.params.len();
-            assert!(counts.iter().all(|c| interval.contains(c)), "{name}: {counts:?} outside {interval:?}");
-            assert!(counts.len() < interval.clone().count(), "{name}: the set is the whole interval");
         }
     }
 

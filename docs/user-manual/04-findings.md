@@ -1098,8 +1098,7 @@ of "side-effect-free functions" anywhere in Steins — and the things that must
 hold are spelled out in
 [ADR-0096](../adr/0096-discardable-effects-and-dead-statements.md): the callee
 is one of PHP's own functions with an effect summary the catalog has, every
-effect it proves is a discardable read (`global.read`, `nondet.random`,
-`nondet.time`), it has no throw row, and every argument is a literal of exactly
+effect it proves is a discardable read (`global.read`, `nondet.time`), it has no throw row, and every argument is a literal of exactly
 the type the parameter declares.
 
 ```php
@@ -1110,7 +1109,7 @@ declare(strict_types=1);
 function summarize(string $line): int
 {
     strlen('x');
-    rand();
+    time();
 
     return strlen($line);
 }
@@ -1119,14 +1118,13 @@ function summarize(string $line): int
 ```
 $ steins check src/summarize.php
 src/summarize.php:7:5: error[statement.no-effect]: `strlen()` has no effect anything can observe and its result is unused — the statement does nothing
-src/summarize.php:8:5: error[statement.no-effect]: `rand()` has no effect anything can observe and its result is unused — the statement does nothing
+src/summarize.php:8:5: error[statement.no-effect]: `time()` has no effect anything can observe and its result is unused — the statement does nothing
 ```
 
-`rand();` is the line worth looking at. It is *impure* — it advances the random
-number generator — so a tool that gates this family on a per-function
-"has side effects" boolean must stay silent on it. Steins knows *which* effect
-it is, and advancing the RNG and then throwing the number away is dead code all
-the same.
+`time();` is the line worth looking at. It is *impure* — it reads the clock —
+so a tool that gates this family on a per-function "has side effects" boolean
+must stay silent on it. Steins knows *which* effect it is, and reading the clock
+and then throwing the value away is dead code all the same.
 
 The literal-argument bar is the other line worth looking at. `strlen('x');`
 reports and `strlen($line);` does not, and the difference is not caution: the
@@ -1137,6 +1135,12 @@ happens at the call.
 
 Shapes that are silent, each for a reason you can check:
 
+- **A draw from the random number generator.** `rand();`, `mt_rand();`,
+  `shuffle($a);` and `uniqid();` are silent. A discarded draw is not dead: it
+  advances the seeded generator, so `mt_srand(42); rand(); mt_rand();`
+  and `mt_srand(42); mt_rand();` return different numbers. `nondet.random` is
+  therefore not a discardable effect (ADR-0096 §2). `random_int(1, 10);` and
+  `random_bytes(4);` were already silent on their throw rows.
 - **A throwing callee.** `random_int(1, 10);` can raise a `ValueError`, and a
   bare call may be exactly how a program asserts something — with the throw as
   the result. Steins reads the callee's throw row, so this is answered per

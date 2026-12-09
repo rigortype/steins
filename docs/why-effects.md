@@ -162,9 +162,9 @@ the world?"*; the
 asks *"may two identical calls be treated as one — and does this call
 invalidate other memory?"*; and the must-use question (PHP 8.5's
 `#[\NoDiscard]`) asks *"is discarding the result a bug?"*. One bit answers
-all of them at once, so it can satisfy none of them precisely. `rand()` must
+all of them at once, so it can satisfy none of them precisely. `time()` must
 be marked side-effectful so its results are not collapsed — which then stops
-the no-effect rule from flagging a bare `rand();`, a statement that provably
+the no-effect rule from flagging a bare `time();`, a statement that provably
 changes nothing. `file_get_contents()` wants the bit clear so discarded reads
 are caught — until someone posts an HTTP request through it
 ([phpstan#8440](https://github.com/phpstan/phpstan/issues/8440), patched by
@@ -176,14 +176,14 @@ must-use arrived as its own request
 ([phpstan#12738](https://github.com/phpstan/phpstan/issues/12738)) because it
 never was an effect question.
 
-Labels decompose the bit. Read-shaped effects — `global.read`, `nondet.*`,
+Labels decompose the bit. Read-shaped effects — `global.read`, `nondet.time`,
 `io.fs.read` — change nothing a caller can observe, so a call whose proven
 effects stay inside that set and whose throw set is empty is a dead statement
 when its result is unused: derivable, no annotation. Steins reports it as
 `statement.no-effect` — for a catalogued builtin over the literal arguments
 its catalog was calibrated on; a project callee is silent. `nondet.random`
-forbids collapsing two calls into one without making a bare `rand();`
-meaningful.
+forbids collapsing two calls into one, and a bare `rand();` is meaningful too:
+the draw advances the seeded generator, so it is not in the discardable set.
 `clearstatcache()` is `global.write` — exactly what stat-derived memory
 depends on. And `#[\NoDiscard]` shrinks to the one quadrant that genuinely
 needs a declaration: effectful calls whose result is still the point
