@@ -61,11 +61,11 @@ io   io.db   io.files   io.files.read   io.files.write   io.input
 sleep
 nondeterministic   nondeterministic.random   nondeterministic.time
 reads-global   reads-global.locale   reads-global.precision
-     reads-global.timezone   reads-global.encoding   reads-global.env
-     reads-global.ini
+     reads-global.timezone   reads-global.encoding   reads-global.mbstring
+     reads-global.env   reads-global.ini
 writes-global   writes-global.locale   writes-global.precision
-     writes-global.timezone   writes-global.encoding   writes-global.env
-     writes-global.headers   writes-global.ini
+     writes-global.timezone   writes-global.encoding   writes-global.mbstring
+     writes-global.env   writes-global.headers   writes-global.ini
 writes-this   writes-args
 failure   failure.environment   failure.input   failure.resource
 ```

@@ -85,10 +85,11 @@ ffi
 reads-global   writes-global
      reads-global   reads-global.locale   reads-global.precision
                            reads-global.timezone reads-global.encoding
-                           reads-global.env reads-global.ini
+                           reads-global.mbstring reads-global.env reads-global.ini
      writes-global  writes-global.locale  writes-global.precision
                            writes-global.timezone  writes-global.encoding
-                           writes-global.env writes-global.headers writes-global.ini
+                           writes-global.mbstring writes-global.env
+                           writes-global.headers writes-global.ini
 io   io.db   io.files   io.files.read   io.files.write   io.input   io.process.ipc
      io.network  io.network.http   io.process   io.process.signal
      io.output   io.output.buffer   io.output.stderr   io.output.stdout
