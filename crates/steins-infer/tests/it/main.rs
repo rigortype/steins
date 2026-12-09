@@ -61,6 +61,7 @@ mod declared_effects;
 mod declared_parameter_seed;
 mod declared_property_lane;
 mod declared_receiver_guards;
+mod declared_receiver_hook_widening;
 mod declared_receiver_intersections;
 mod declared_receiver_negative_guards;
 mod declared_return_floor;

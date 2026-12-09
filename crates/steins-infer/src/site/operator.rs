@@ -24,7 +24,6 @@
 //! use: [`drops`] answers whether the value a frame releases may run a destructor.
 
 mod chain;
-#[cfg(test)]
 pub(crate) use chain::may_stand_in;
 mod coerce;
 mod drops;
