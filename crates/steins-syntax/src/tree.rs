@@ -5,10 +5,8 @@
 
 use std::sync::Arc;
 
-use mago_allocator::LocalArena;
-use mago_database::file::FileId;
 use mago_span::HasSpan;
-use mago_syntax::cst::{Access, ArrayElement, Expression, Node, Statement};
+use mago_syntax::cst::{Access, ArrayElement, Expression, Node, Program, Statement};
 
 use crate::ast::{
     AnonClassEdge, ArrayLiteralSite, CallExpr, ClassAliasEdge, ClassDecl, Comment, DynamismKind,
@@ -183,10 +181,18 @@ impl SourceTree {
         let _memo = crate::memo::Scope::enter();
         // The file's loss map (issue #927), active for the lowering below.
         let lossy = utf8_loss::Scope::enter(loss);
-        let arena = LocalArena::new();
-        let file_id = FileId::new(b"<steins>");
-        let program = mago_syntax::parser::parse_file_content(&arena, file_id, source.as_bytes());
+        crate::short_tags::with_program(source.as_bytes(), |program| {
+            Self::lower_program(program, source, guard, &lossy)
+        })
+    }
 
+    /// [`Self::lower`] over the program [`with_program`] chose, inside its scopes.
+    fn lower_program(
+        program: &Program<'_>,
+        source: &Arc<str>,
+        guard: stack_guard::Scope,
+        lossy: &utf8_loss::Scope,
+    ) -> Self {
         // File-level `use` imports binding `Steins\Pure`/`Steins\Effect` to a local name, so
         // `#[Pure]`/aliased `#[P]`/`#[Effect(...)]` attributes are recognized.
         let aliases = collect_steins_aliases(&Node::Program(program));
