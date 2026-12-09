@@ -68,7 +68,7 @@ use crate::{
 };
 use crate::absence::{check_undefined_class_const, check_undefined_property};
 use crate::arg_check::{is_type_error, object_world_guard_blind};
-use crate::value_tops::resolve_native_value;
+use crate::value_tops::{enforced_top_spelling, resolve_native_value, return_top_rejects};
 use crate::by_value::{arg_is_by_value, by_value_survivors};
 use crate::contract::accepts;
 use crate::cx::Cx;
@@ -421,7 +421,17 @@ pub(crate) fn check_return_value(
         && is_type_error(cx, ret, lit)
         && !object_world_guard_blind(descent.is_some(), ret, lit)
     {
-        out.push(cx.return_diagnostic(span.start, lit, ret, display));
+        out.push(cx.return_diagnostic(span.start, lit, &ret.render(), display));
+        native_fired = true;
+    }
+    // The enforced top (`: array` / `: object` / `: iterable`) is judged by the table
+    // its argument twin uses. Plain pass only (`w.ret_top` is unset in a descent), and
+    // a `Verified` value only, as above.
+    if let Some((top, display)) = w.ret_top
+        && let Some((lit, Stratum::Verified)) = ret_resolved.as_ref()
+        && return_top_rejects(cx, folder, *top, lit)
+    {
+        out.push(cx.return_diagnostic(span.start, lit, enforced_top_spelling(*top), display));
         native_fired = true;
     }
     if !native_fired

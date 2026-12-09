@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 use steins_domain::{Fact, Key, Val};
 use steins_phpdoc::Type as PType;
 use steins_syntax::{
-    ArgValue, CallExpr, Callee, CondExpr, NameRef, NativeType, OperandSpan, RefKind, Scope,
-    ScopeOwner, Span, Stmt, StmtKind,
+    ArgValue, CallExpr, Callee, CondExpr, EnforcedTop, NameRef, NativeType, OperandSpan, RefKind,
+    Scope, ScopeOwner, Span, Stmt, StmtKind,
 };
 
 use crate::fold::Folder;
@@ -140,6 +140,10 @@ pub(crate) fn analyze_scope(
     // per-scope finding.
     let ret_info: Option<(&NativeType, String)> =
         if descent.is_none() { cx.scope_return(scope) } else { None };
+    // The enforced top of a bare `: array` / `: object` / `: iterable`, which lowers to
+    // no native type and so is never in `ret_info`; the same plain-pass restriction.
+    let ret_top: Option<(EnforcedTop, String)> =
+        if descent.is_none() { cx.scope_return_top_named(scope) } else { None };
     // Same restriction for the `@return` phpdoc envelope; skipped where the native
     // return check already fired (no double-report).
     let ret_phpdoc: Option<(PType, String)> =
@@ -173,6 +177,7 @@ pub(crate) fn analyze_scope(
         enclosing_class,
         this_exact: this_exact.as_deref(),
         ret_info: &ret_info,
+        ret_top: &ret_top,
         ret_phpdoc: &ret_phpdoc,
         dead: std::cell::RefCell::new(Vec::new()),
         uncovered_matches: std::cell::RefCell::new(Vec::new()),
@@ -457,6 +462,9 @@ pub(crate) struct WalkCx<'a, 'w> {
     pub(crate) enclosing_class: Option<&'w str>,
     pub(crate) this_exact: Option<&'w str>,
     pub(crate) ret_info: &'w Option<(&'a NativeType, String)>,
+    /// The enforced top of the owner's return hint and the owner's display name; set
+    /// only in the plain per-scope pass, like [`Self::ret_info`].
+    pub(crate) ret_top: &'w Option<(EnforcedTop, String)>,
     pub(crate) ret_phpdoc: &'w Option<(PType, String)>,
     /// Proven-dead statement spans discovered during this walk. Only the plain
     /// per-scope walk's regions are universal truths — a binding descent's dead

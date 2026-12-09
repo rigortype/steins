@@ -1814,14 +1814,14 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// Build a `type.return-mismatch` diagnostic. `display` is the owning
-    /// function/method name (`f`, `Foo::bar`); `mode` is governed by the owning
-    /// file's `declare(strict_types=1)` — the file this `Cx` points at.
+    /// Build a `type.return-mismatch` diagnostic. `ret` is the declared type as spelled;
+    /// `display` is the owning function/method name (`f`, `Foo::bar`); `mode` is governed
+    /// by the owning file's `declare(strict_types=1)` — the file this `Cx` points at.
     pub(crate) fn return_diagnostic(
         &self,
         offset: u32,
         value: &ArgValue,
-        ret: &NativeType,
+        ret: &str,
         display: &str,
     ) -> Diagnostic {
         let pos = self.tree().position(offset);
@@ -1829,7 +1829,7 @@ impl<'a> Cx<'a> {
         let message = format!(
             "return {} cannot become {} (return type of {}()) — proven TypeError ({} mode)",
             value.render(),
-            ret.render(),
+            ret,
             display,
             mode,
         );
@@ -2077,6 +2077,29 @@ impl<'a> Cx<'a> {
             Some(RetHintKind::Top(top)) => Some(top),
             _ => None,
         }
+    }
+
+    /// [`Cx::scope_return_top`] with the display name a message gives the owner, spelled
+    /// as [`Cx::scope_return`] spells it. `None` where the owner's declaration cannot be
+    /// found (a top-level scope, or an FQN two declarations share), as there.
+    pub(crate) fn scope_return_top_named(&self, scope: &Scope) -> Option<(EnforcedTop, String)> {
+        let top = self.scope_return_top(scope)?;
+        let name = match &scope.owner {
+            ScopeOwner::TopLevel => return None,
+            ScopeOwner::Function { fqn, .. } => self.scope_function(fqn)?.name.clone(),
+            ScopeOwner::Method { class, method } | ScopeOwner::TraitMethod { class, method } => {
+                let cd =
+                    self.tree().classes().iter().find(|c| c.fqn.eq_ignore_ascii_case(class))?;
+                let m = cd.methods.iter().find(|m| m.name.eq_ignore_ascii_case(method))?;
+                self.member_display(scope, cd, &m.name)
+            }
+            ScopeOwner::Closure { .. } => "closure".to_owned(),
+            ScopeOwner::PropertyHook { class, property, hook } => {
+                format!("{class}::${property}::{}", hook.as_str())
+            }
+            ScopeOwner::AnonMethod { method, .. } => format!("class@anonymous::{method}"),
+        };
+        Some((top, name))
     }
 
     /// The `@return` phpdoc envelope and display name of a scope's owning
