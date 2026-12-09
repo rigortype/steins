@@ -62,7 +62,7 @@ fn findings(files: &[(&str, &str)]) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
         .collect();
     let project = Project::new(&db, inputs, ProjectLayout::fallback(), PluginFacts::none());
     check_project(&db, project, &mut Boot)
@@ -80,7 +80,7 @@ fn findings_with_layout(files: &[(&str, &str)], layout: ProjectLayout) -> Vec<Di
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
         .collect();
     let project = Project::new(&db, inputs, layout, PluginFacts::none());
     check_project(&db, project, &mut Boot)

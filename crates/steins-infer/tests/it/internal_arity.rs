@@ -640,7 +640,7 @@ fn live_findings(src: &str, folder: &mut SidecarFolder, t: PhpTarget) -> Vec<Dia
     .with_php_target(Some(t));
     let layout = ProjectLayout::new(std::path::PathBuf::from("/proj"), vec![root]);
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), format!("<?php\n{src}\n"));
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), format!("<?php\n{src}\n").into());
     let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
     steins_infer::check_project_with_runtime(&db, project, folder, true)
         .into_iter()

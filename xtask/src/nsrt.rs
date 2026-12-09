@@ -203,7 +203,7 @@ fn run_on_worker(dir_arg: Option<&str>) -> Result<(), String> {
 
         // Each file is its own single-file project (a standalone universe).
         let db = SteinsDatabase::default();
-        let input = SourceFile::new(&db, name.clone(), text);
+        let input = SourceFile::new(&db, name.clone(), text.into());
         let project = Project::new(&db, vec![input], steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());
         let observations = collect_assert_types(&db, project, &mut folder);
         for obs in observations {

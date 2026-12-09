@@ -166,7 +166,7 @@ impl OpenArtifact {
 fn deferred_tree(
     open: &Arc<OpenArtifact>,
     path: &str,
-    text: &Arc<String>,
+    text: &Arc<str>,
     loss: Option<&Arc<Utf8Loss>>,
 ) -> LazyTree<'static> {
     let open = Arc::clone(open);
@@ -186,7 +186,7 @@ fn deferred_tree(
             let mut reader = open.reader.lock().expect("the artifact lock is never poisoned");
             open.trace.read_tree(&mut reader, &path)
         };
-        decoded.unwrap_or_else(|_| SourceTree::parse_with_loss(&text, loss.as_deref()))
+        decoded.unwrap_or_else(|_| SourceTree::parse_shared(&text, loss.as_deref()))
     })
 }
 
@@ -200,7 +200,7 @@ pub(super) struct Captured {
     pub(super) plans: Vec<Plan>,
     /// Diagnostic path → the file's text, shared with the deferred tree
     /// handles that fall back to re-parsing it.
-    pub(super) texts: HashMap<String, Arc<String>>,
+    pub(super) texts: HashMap<String, Arc<str>>,
     /// Diagnostic path → what the decode replaced, for each file that was **not valid
     /// UTF-8** (issue #927) and no other: the parse reads a literal's and a name's real
     /// bytes through it. Rare, so the map is nearly always empty.
@@ -236,7 +236,7 @@ pub(super) fn capture(
     // (The per-file hashes are wanted for their own reason: issue #489 slice B
     // needs to know which files of a *changed* package actually changed, which
     // the package-level fingerprint cannot say.)
-    let mut texts: HashMap<String, Arc<String>> = HashMap::with_capacity(diag.len());
+    let mut texts: HashMap<String, Arc<str>> = HashMap::with_capacity(diag.len());
     let mut losses: HashMap<String, Arc<Utf8Loss>> = HashMap::new();
     let mut contents: Vec<Option<Fingerprint>> = std::iter::repeat_n(None, diag.len()).collect();
     for (name, slots) in groups {
@@ -815,11 +815,11 @@ fn build_shard(plan: &Plan, facts: &[Option<FileFacts>]) -> PackageShard {
 /// bytes are not valid UTF-8, what the decode replaced, kept in `losses` (issue #927).
 ///
 /// The text is `String::from_utf8_lossy(&bytes)` byte for byte — the spelling `steins-cli`'s
-/// cold path produces (`project.rs`) — and a valid UTF-8 source file, the ordinary case,
-/// takes the buffer the capture already allocated instead of copying the universe a second
-/// time ([`decode_source`] says so).
+/// cold path produces (`project.rs`) — held as one `Arc<str>` that the tree, the salsa input
+/// and the CLI's map share (issue #890). The decode's buffer is copied into it once, and
+/// freed, so the copy is transient for one file at a time.
 fn keep_text(
-    texts: &mut HashMap<String, Arc<String>>,
+    texts: &mut HashMap<String, Arc<str>>,
     losses: &mut HashMap<String, Arc<Utf8Loss>>,
     path: &str,
     bytes: Vec<u8>,
@@ -828,14 +828,14 @@ fn keep_text(
     if let Some(loss) = loss {
         losses.insert(path.to_owned(), Arc::new(loss));
     }
-    texts.insert(path.to_owned(), Arc::new(text));
+    texts.insert(path.to_owned(), Arc::from(text));
 }
 
 /// Parse one captured file, reading its loss map when it has one.
 fn parse_slot(
     path: &str,
-    texts: &HashMap<String, Arc<String>>,
+    texts: &HashMap<String, Arc<str>>,
     losses: &HashMap<String, Arc<Utf8Loss>>,
 ) -> SourceTree {
-    SourceTree::parse_with_loss(&texts[path], losses.get(path).map(|l| &**l))
+    SourceTree::parse_shared(&texts[path], losses.get(path).map(|l| &**l))
 }

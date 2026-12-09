@@ -523,7 +523,7 @@ fn project_summary(files: &[(&str, &str)], at: usize, symbol: &str) -> EffectSum
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(path, text)| SourceFile::new(&db, (*path).to_owned(), (*text).to_owned()))
+        .map(|(path, text)| SourceFile::new(&db, (*path).to_owned(), (*text).into()))
         .collect();
     let layout = steins_db::ProjectLayout::fallback();
     let project = Project::new(&db, inputs.clone(), layout, steins_db::PluginFacts::none());

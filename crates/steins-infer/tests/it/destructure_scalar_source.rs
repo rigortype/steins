@@ -71,7 +71,7 @@ fn require(raw: &str, floor: (u16, u16), ceiling: Option<(u16, u16)>) -> PhpTarg
 /// The `offset.*` proof findings of `src` under `layout` on a sidecar at `minor`.
 fn offsets(src: &str, minor: Option<(u16, u16)>, layout: ProjectLayout) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
     check_project_with_runtime(&db, project, &mut Sidecar { minor }, true)
         .into_iter()
@@ -285,7 +285,7 @@ fn an_object_source_is_out_of_scope_and_silent() {
 fn the_warning_handler_null_posture_still_silences_the_warning() {
     let db = SteinsDatabase::default();
     let src = body("$v = 42; [$x] = $v;");
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src);
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project =
         Project::new(&db, vec![file], layout_with(None), steins_db::PluginFacts::none());
     let ds = check_project_with_runtime(&db, project, &mut Sidecar { minor: Some(V85) }, false);

@@ -320,7 +320,7 @@ fn effect_under_telemetry(src: &str) -> Vec<Diagnostic> {
         .collect();
     let policy = EffectsPolicy::new(vec!["telemetry".to_owned()], attribution);
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "test.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "test.php".to_owned(), src.into());
     let project = Project::builder(vec![file], ProjectLayout::fallback(), PluginFacts::none())
         .effects(policy)
         .new(&db);
@@ -370,7 +370,7 @@ fn an_interop_bound_the_policy_tolerates_is_discharged() {
     assert_eq!(effect(&src).len(), 1, "with no policy the bound exceeds Pure");
     let policy = EffectsPolicy::new(vec!["io.db".to_owned()], Vec::new());
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "test.php".to_owned(), src);
+    let file = SourceFile::new(&db, "test.php".to_owned(), src.into());
     let project = Project::builder(vec![file], ProjectLayout::fallback(), PluginFacts::none())
         .effects(policy)
         .new(&db);

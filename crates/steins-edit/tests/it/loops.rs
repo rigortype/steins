@@ -26,7 +26,7 @@ fn plan_with(files: &[(&str, &str)], options: LoopToArrayMapOptions) -> Transfor
     let db = steins_db::SteinsDatabase::default();
     let inputs: Vec<steins_db::SourceFile> = files
         .iter()
-        .map(|(p, t)| steins_db::SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| steins_db::SourceFile::new(&db, (*p).to_owned(), (*t).into()))
         .collect();
     let project = steins_db::Project::new(
         &db,

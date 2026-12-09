@@ -12,7 +12,7 @@ fn findings(files: &[(&str, &str)]) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
         .collect();
     let project = Project::new(&db, inputs, steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());
     check_project(&db, project, &mut NoFold)
@@ -214,9 +214,8 @@ fn annotate_project_shows_cross_file_finding() {
     let lib = SourceFile::new(
         &db,
         "lib.php".to_owned(),
-        "<?php\nfunction render(int $w): int { return $w; }\n".to_owned(),
-    );
-    let main = SourceFile::new(&db, "main.php".to_owned(), "<?php\nrender(\"abc\");\n".to_owned());
+        "<?php\nfunction render(int $w): int { return $w; }\n".into());
+    let main = SourceFile::new(&db, "main.php".to_owned(), "<?php\nrender(\"abc\");\n".into());
     let project = Project::new(&db, vec![lib, main], steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());
 
     let facts = annotate_project(&db, project, main, &mut NoFold);
@@ -235,7 +234,7 @@ fn duplicate_summaries(files: &[(&str, &str)]) -> Vec<Vec<steins_infer::LineFact
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
         .collect();
     let project = Project::new(&db, inputs.clone(), steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());
     for &file in &inputs {
@@ -290,11 +289,11 @@ fn summaries_for_many_files_equal_the_per_file_summaries() {
     ];
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
         .collect();
     let project = Project::new(&db, inputs.clone(), steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());
     // A file the project does not hold has no summaries, as it never had.
-    let stranger = SourceFile::new(&db, "other.php".to_owned(), "<?php\nfunction z() {}\n".to_owned());
+    let stranger = SourceFile::new(&db, "other.php".to_owned(), "<?php\nfunction z() {}\n".into());
     let mut targets = inputs.clone();
     targets.push(stranger);
     // A target named twice answers twice, the same both times.

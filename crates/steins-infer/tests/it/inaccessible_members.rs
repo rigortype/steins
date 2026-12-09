@@ -1083,7 +1083,7 @@ fn property_under(src: &str, floor: (u16, u16), ceiling: Option<(u16, u16)>) -> 
     }));
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![root]);
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![file], layout, PluginFacts::none());
     check_project_with_runtime(&db, project, &mut NoFold, true)
         .into_iter()

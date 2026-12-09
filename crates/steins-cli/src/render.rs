@@ -31,6 +31,7 @@
 //! construction; `tests/it/format_recorded.rs` pins that against recorded output.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use steins_infer::{Diagnostic, Layer};
 
@@ -97,7 +98,7 @@ pub struct CheckReport<'a> {
     /// The analyzed sources by diagnostic path. SARIF's `partialFingerprints`
     /// reads them for the ADR-0022 baseline hash (ADR-0054 §2); the other three
     /// formats do not consult them.
-    pub texts: &'a HashMap<String, String>,
+    pub texts: &'a HashMap<String, Arc<str>>,
 }
 
 /// Render `report` in `format`. The returned `String` is the command's entire

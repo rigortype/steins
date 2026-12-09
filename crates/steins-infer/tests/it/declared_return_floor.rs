@@ -117,7 +117,7 @@ fn dump_call_under_target(call: &str, target: Option<PhpTarget>) -> String {
     let db = SteinsDatabase::default();
     let src =
         format!("<?php\nfunction f(string $s, int $n): void {{ \\PHPStan\\dumpType({call}); }}\n");
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src);
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
     check_project_with_runtime(&db, project, &mut NoFold, true)
         .into_iter()

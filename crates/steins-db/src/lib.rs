@@ -54,8 +54,9 @@ pub trait Db: salsa::Database {}
 pub struct SourceFile {
     #[returns(deref)]
     pub path: String,
-    #[returns(deref)]
-    pub text: String,
+    /// Shared (issue #890): the CLI's text map and the parsed tree name this allocation too.
+    #[returns(ref)]
+    pub text: Arc<str>,
     #[default]
     #[returns(ref)]
     pub loss: Option<Arc<Utf8Loss>>,
@@ -65,7 +66,7 @@ pub struct SourceFile {
 /// re-parsing only happens when the file text changes.
 #[salsa::tracked]
 pub fn parse(db: &dyn Db, file: SourceFile) -> SourceTree {
-    SourceTree::parse_with_loss(file.text(db), file.loss(db).as_deref())
+    SourceTree::parse_shared(file.text(db), file.loss(db).as_deref())
 }
 
 /// The per-file index of user-defined function declarations. A separate query
@@ -398,7 +399,7 @@ mod shard_oracle {
         let db = SteinsDatabase::default();
         let inputs: Vec<SourceFile> = fixture()
             .iter()
-            .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+            .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
             .collect();
         let project = Project::new(&db, inputs, ProjectLayout::fallback(), PluginFacts::none());
         let via_shards = project_index(&db, project);

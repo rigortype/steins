@@ -24,7 +24,7 @@ const FILES: &[(&str, &str)] = &[
 fn project(db: &SteinsDatabase) -> Project {
     let inputs: Vec<SourceFile> = FILES
         .iter()
-        .map(|(p, t)| SourceFile::new(db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| SourceFile::new(db, (*p).to_owned(), (*t).into()))
         .collect();
     Project::new(db, inputs, steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none())
 }

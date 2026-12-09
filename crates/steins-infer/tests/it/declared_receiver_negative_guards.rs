@@ -53,7 +53,7 @@ fn check_files(files: &[(&str, &str)]) -> Vec<String> {
     let db = SteinsDatabase::default();
     let sources = files
         .iter()
-        .map(|(name, src)| SourceFile::new(&db, format!("/proj/{name}"), (*src).to_owned()))
+        .map(|(name, src)| SourceFile::new(&db, format!("/proj/{name}"), (*src).into()))
         .collect();
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![]);
     let project = Project::new(&db, sources, layout, steins_db::PluginFacts::none());
@@ -236,7 +236,7 @@ fn a_failed_guard_on_an_alias_name_decides_no_later_test() {
                function f(Base $x): void { if (!$x instanceof \\AP4\\Shim) { if ($x instanceof Sub) { \\PHPStan\\dumpType($x); } } }\n\
                function g(Base $x): void { if (!$x instanceof Sub) { if ($x instanceof \\AP4\\Shim) { \\PHPStan\\dumpType($x); } } }\n";
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![]);
     let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
     let dumps: Vec<u32> =

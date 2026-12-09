@@ -366,7 +366,7 @@ fn project(files: &[(&str, &str)]) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
         .collect();
     let project = Project::new(&db, inputs, ProjectLayout::fallback(), PluginFacts::none());
     check_project(&db, project, &mut NoFold)

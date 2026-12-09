@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use steins_db::{Project, ProjectLayout, SourceFile, SteinsDatabase};
 use steins_edit::{
@@ -154,7 +155,7 @@ pub(crate) fn run_transform(args: &[String]) -> ExitCode {
 
 /// `--apply`'s write, once the post-check has passed: every edited file, then
 /// every new one. A write failure stops it, exit 1.
-fn write_plan(report: &TransformReport, texts: &HashMap<String, String>) -> ExitCode {
+fn write_plan(report: &TransformReport, texts: &HashMap<String, Arc<str>>) -> ExitCode {
     let mut written = 0usize;
     for path in report.plan.edited_paths() {
         let Some(original) = texts.get(path) else { continue };
@@ -272,7 +273,7 @@ impl TransformKind {
 pub(crate) struct TransformRun {
     pub(crate) report: TransformReport,
     pub(crate) postcheck: PostCheck,
-    pub(crate) texts: HashMap<String, String>,
+    pub(crate) texts: HashMap<String, Arc<str>>,
     /// Human notices to report on the way out: vouch-file problems and
     /// no-op vouch entries (ADR-0046 §2).
     pub(crate) notices: Vec<String>,
@@ -419,7 +420,7 @@ pub(crate) fn post_check(
     db: &SteinsDatabase,
     project: Project,
     plan: &EditPlan,
-    texts: &HashMap<String, String>,
+    texts: &HashMap<String, Arc<str>>,
     surface: PostCheckSurface,
 ) -> PostCheck {
     if plan.is_empty() {
@@ -446,7 +447,7 @@ pub(crate) fn post_check(
     for (path, original) in texts {
         let updated = plan.apply_file(path, original);
         let loss = losses.get(path.as_str()).cloned();
-        einputs.push(source_input(&edb, path.clone(), updated, loss));
+        einputs.push(source_input(&edb, path.clone(), updated.into(), loss));
     }
     // Must classify vendor the same way, or before/after measures layout, not the edit.
     let eproject =
@@ -490,7 +491,7 @@ fn filtered_diagnostics(
 fn print_transform_text(
     report: &TransformReport,
     postcheck: &PostCheck,
-    texts: &HashMap<String, String>,
+    texts: &HashMap<String, Arc<str>>,
     action: &str,
 ) {
     for path in report.plan.edited_paths() {
@@ -622,7 +623,7 @@ mod tests {
         const LIB: &str = "<?php\nclass P {\n    /**\n     * @throws \\JsonException\n     */\n    public function m(): void {}\n}\nclass C extends P {\n    public function m(): void { throw new \\RuntimeException(\"x\"); }\n}\n";
 
         let db = SteinsDatabase::default();
-        let input = SourceFile::new(&db, "lib.php".to_owned(), LIB.to_owned());
+        let input = SourceFile::new(&db, "lib.php".to_owned(), LIB.into());
         let project =
             Project::new(&db, vec![input], ProjectLayout::fallback(), PluginFacts::none());
         let report = plan_throws_envelope(&db, project, None);
@@ -631,8 +632,8 @@ mod tests {
             "the seed itself must be planned, or the test proves nothing: {:#?}",
             report.refusals
         );
-        let texts: HashMap<String, String> =
-            [("lib.php".to_owned(), LIB.to_owned())].into_iter().collect();
+        let texts: HashMap<String, Arc<str>> =
+            [("lib.php".to_owned(), LIB.into())].into_iter().collect();
 
         let broad = post_check(&db, project, &report.plan, &texts, PostCheckSurface::Everything);
         assert!(

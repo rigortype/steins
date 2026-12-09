@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use steins_db::{EffectsPolicy, PluginFacts, Project, ProjectLayout, SourceFile, SteinsDatabase};
 use steins_infer::{
@@ -180,7 +181,7 @@ fn load_annotate_project(
     let mut target: Option<SourceFile> = None;
     for fp in &project_files {
         let (content, loss) = if fp.canonicalize().map(|c| c == canon_target).unwrap_or(false) {
-            (text.to_owned(), None)
+            (Arc::from(text), None)
         } else {
             match read_source(fp) {
                 Ok(read) => read,
@@ -204,7 +205,7 @@ fn load_annotate_project(
             (project, target_file)
         }
         None => {
-            let input = SourceFile::new(db, path.to_string_lossy().into_owned(), text.to_owned());
+            let input = SourceFile::new(db, path.to_string_lossy().into_owned(), text.into());
             let project =
                 Project::new(db, vec![input], ProjectLayout::fallback(), PluginFacts::none());
             (project, input)

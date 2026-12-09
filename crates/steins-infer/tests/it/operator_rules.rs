@@ -1110,7 +1110,7 @@ fn s6_an_inherited_destructor_crosses_files() {
     ];
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(path, text)| SourceFile::new(&db, (*path).to_owned(), (*text).to_owned()))
+        .map(|(path, text)| SourceFile::new(&db, (*path).to_owned(), (*text).into()))
         .collect();
     let layout = steins_db::ProjectLayout::fallback();
     let project = Project::new(&db, inputs.clone(), layout, steins_db::PluginFacts::none());
@@ -1355,7 +1355,7 @@ fn s6c_a_trait_is_resolved_across_files() {
     let answer = |files: &[(&str, &str)], at: usize, symbol: &str| {
         let inputs: Vec<SourceFile> = files
             .iter()
-            .map(|(path, text)| SourceFile::new(&db, (*path).to_owned(), (*text).to_owned()))
+            .map(|(path, text)| SourceFile::new(&db, (*path).to_owned(), (*text).into()))
             .collect();
         let layout = steins_db::ProjectLayout::fallback();
         let project = Project::new(&db, inputs.clone(), layout, steins_db::PluginFacts::none());
@@ -1469,7 +1469,7 @@ fn s6c_an_unseen_name_resolves_once_a_file_declares_it() {
     let answer = |files: &[(&str, &str)], at: usize, symbol: &str| {
         let inputs: Vec<SourceFile> = files
             .iter()
-            .map(|(path, text)| SourceFile::new(&db, (*path).to_owned(), (*text).to_owned()))
+            .map(|(path, text)| SourceFile::new(&db, (*path).to_owned(), (*text).into()))
             .collect();
         let layout = steins_db::ProjectLayout::fallback();
         let project = Project::new(&db, inputs.clone(), layout, steins_db::PluginFacts::none());
