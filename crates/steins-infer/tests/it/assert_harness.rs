@@ -14,7 +14,7 @@ use steins_syntax::SourceTree;
 /// Run the harness over one source file (a single-file project, the nsrt shape).
 fn observations(src: &str) -> Vec<AssertObservation> {
     let db = SteinsDatabase::default();
-    let input = SourceFile::new(&db, "t.php".to_owned(), src.to_owned());
+    let input = SourceFile::new(&db, "t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![input], ProjectLayout::fallback(), PluginFacts::none());
     collect_assert_types(&db, project, &mut NoFold)
 }

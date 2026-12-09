@@ -40,7 +40,7 @@ impl Folder for Boot {
 
 fn check(src: &str) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![]);
     let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
     check_project_with_postures(&db, project, &mut Boot, true, FinalKeyword::Enforced)

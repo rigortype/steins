@@ -93,7 +93,7 @@ fn count_package(dir: &std::path::Path) -> (HashMap<String, u64>, usize) {
             let text = std::fs::read(f)
                 .map(|b| String::from_utf8_lossy(&b).into_owned())
                 .unwrap_or_default();
-            SourceFile::new(&db, f.to_string_lossy().into_owned(), text)
+            SourceFile::new(&db, f.to_string_lossy().into_owned(), text.into())
         })
         .collect();
     let project = Project::new(&db, inputs.clone(), steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());

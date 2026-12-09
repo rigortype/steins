@@ -252,7 +252,7 @@ fn project_of(files: &[(&str, &str)], id: &str) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
         .collect();
     let project = Project::new(&db, inputs, ProjectLayout::fallback(), PluginFacts::none());
     check_project(&db, project, &mut Boot::ready())
@@ -474,7 +474,7 @@ fn run_under(src: &str, target: PhpTarget, boot: &mut dyn Folder) -> Vec<Diagnos
     .with_php_target(Some(target));
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![root]);
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![file], layout, PluginFacts::none());
     check_project(&db, project, boot)
         .into_iter()

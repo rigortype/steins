@@ -19,7 +19,7 @@ use steins_syntax::SourceTree;
 /// Every diagnostic a one-file project earns under `policy`.
 fn check(src: &str, policy: EffectsPolicy) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "test.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "test.php".to_owned(), src.into());
     let project = Project::builder(vec![file], ProjectLayout::fallback(), PluginFacts::none())
         .effects(policy)
         .new(&db);
@@ -46,7 +46,7 @@ fn summary(src: &str, symbol: &str) -> EffectSummary {
 /// two ADR-0084 §4 surfaces, read off one project so a drift between them fails here.
 fn rendered(src: &str, symbol: &str, policy: EffectsPolicy) -> (EffectSummary, String) {
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "test.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "test.php".to_owned(), src.into());
     let project = Project::builder(vec![file], ProjectLayout::fallback(), PluginFacts::none())
         .effects(policy)
         .new(&db);

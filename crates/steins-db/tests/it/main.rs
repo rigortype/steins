@@ -4,3 +4,4 @@ mod class_alias;
 mod exact_fit;
 mod partition;
 mod persist_perf;
+mod shared_text;

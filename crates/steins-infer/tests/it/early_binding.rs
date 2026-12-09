@@ -50,8 +50,8 @@ fn run(src: &str) -> Vec<Diagnostic> {
 fn run_two(a: &str, b: &str) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
     let files = vec![
-        SourceFile::new(&db, "/proj/a.php".to_owned(), a.to_owned()),
-        SourceFile::new(&db, "/proj/b.php".to_owned(), b.to_owned()),
+        SourceFile::new(&db, "/proj/a.php".to_owned(), a.into()),
+        SourceFile::new(&db, "/proj/b.php".to_owned(), b.into()),
     ];
     let project = Project::new(&db, files, ProjectLayout::fallback(), PluginFacts::none());
     check_project_with_runtime(&db, project, &mut Boot { engine: ENGINE }, true)

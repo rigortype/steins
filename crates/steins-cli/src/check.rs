@@ -21,6 +21,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use steins_db::{Project, SteinsDatabase, parse as parse_tree};
 use steins_edit::{ByteSpan, Edit, EditPlan};
@@ -518,7 +519,7 @@ fn apply_fixes(
     db: &SteinsDatabase,
     project: Project,
     displayed: &[Diagnostic],
-    texts: &HashMap<String, String>,
+    texts: &HashMap<String, Arc<str>>,
 ) -> FixRun {
     let none = FixRun { applied: false, files_written: 0, refusal: None, skipped: Vec::new() };
     let fixes: Vec<&steins_infer::Fix> = displayed.iter().filter_map(|d| d.fix.as_ref()).collect();
@@ -593,7 +594,7 @@ fn write_fixes(
     db: &SteinsDatabase,
     project: Project,
     plan: &EditPlan,
-    texts: &HashMap<String, String>,
+    texts: &HashMap<String, Arc<str>>,
 ) -> FixRun {
     // Post-check gate (ADR-0034 point 3a): refuses the write if any id's count
     // rises. Broad surface — a fix-it must not move the contract layer.
@@ -656,7 +657,7 @@ fn write_fixes(
 fn write_baseline(
     file: &Path,
     findings: &[Diagnostic],
-    texts: &HashMap<String, String>,
+    texts: &HashMap<String, Arc<str>>,
     surface: &profile::Surface,
 ) -> ExitCode {
     let dir = baseline::base_dir(file);
@@ -703,7 +704,7 @@ fn write_baseline(
 fn baseline_channel(
     file: Option<&Path>,
     kept: Vec<Diagnostic>,
-    texts: &HashMap<String, String>,
+    texts: &HashMap<String, Arc<str>>,
     surface: &profile::Surface,
     panicked: &[String],
 ) -> (Vec<Diagnostic>, usize, usize, Option<String>) {
@@ -724,7 +725,7 @@ fn match_baseline(
     file: &Path,
     text: &str,
     findings: Vec<Diagnostic>,
-    texts: &HashMap<String, String>,
+    texts: &HashMap<String, Arc<str>>,
     surface: &profile::Surface,
     panicked: &[String],
 ) -> (Vec<Diagnostic>, usize, usize, Option<String>) {
@@ -891,15 +892,15 @@ mod tests {
         let db = SteinsDatabase::default();
         let src = "<?php\nfunction width(int $w): int { return $w; }\nwidth(5);\n";
         let path = "steins-checkfix-gate-unit.php".to_owned();
-        let input = SourceFile::new(&db, path.clone(), src.to_owned());
+        let input = SourceFile::new(&db, path.clone(), src.into());
         let project = Project::new(
             &db,
             vec![input],
             ProjectLayout::fallback(),
             steins_db::PluginFacts::default(),
         );
-        let mut texts: HashMap<String, String> = HashMap::new();
-        texts.insert(path.clone(), src.to_owned());
+        let mut texts: HashMap<String, Arc<str>> = HashMap::new();
+        texts.insert(path.clone(), src.into());
 
         // `width(5);` → `width("abc");`: byte 55..56 holds the `5`.
         let displayed = vec![Diagnostic {
@@ -941,15 +942,15 @@ mod tests {
         let db = SteinsDatabase::default();
         let src = "<?php\n$x = 1;\n";
         let read = "steins-checkfix-unread-unit-read.php".to_owned();
-        let input = SourceFile::new(&db, read.clone(), src.to_owned());
+        let input = SourceFile::new(&db, read.clone(), src.into());
         let project = Project::new(
             &db,
             vec![input],
             ProjectLayout::fallback(),
             steins_db::PluginFacts::default(),
         );
-        let mut texts: HashMap<String, String> = HashMap::new();
-        texts.insert(read, src.to_owned());
+        let mut texts: HashMap<String, Arc<str>> = HashMap::new();
+        texts.insert(read, src.into());
 
         // Targets a path the project never read; the guard, not the post-check, stops it.
         let unread = "steins-checkfix-unread-unit-missing.php".to_owned();

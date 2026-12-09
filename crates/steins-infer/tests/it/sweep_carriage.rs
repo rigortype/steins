@@ -9,7 +9,7 @@ use steins_infer::promote::{FreeFnSweep, MethodSweep, sweep_free_functions, swee
 fn free_sweep(files: &[(&str, &str)]) -> FreeFnSweep {
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> =
-        files.iter().map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned())).collect();
+        files.iter().map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into())).collect();
     let project = Project::new(&db, inputs, steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());
     sweep_free_functions(&db, project)
 }
@@ -17,7 +17,7 @@ fn free_sweep(files: &[(&str, &str)]) -> FreeFnSweep {
 fn method_sweep(files: &[(&str, &str)]) -> MethodSweep {
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> =
-        files.iter().map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned())).collect();
+        files.iter().map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into())).collect();
     let project = Project::new(&db, inputs, steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());
     sweep_methods(&db, project)
 }

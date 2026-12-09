@@ -46,7 +46,7 @@ fn region(source: &str) -> RegionPurity {
     let start = source.find("// region-start").expect("no start marker") as u32;
     let end = source.find("// region-end").expect("no end marker") as u32;
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "lib.php".to_owned(), source.to_owned());
+    let file = SourceFile::new(&db, "lib.php".to_owned(), source.into());
     let project = Project::new(&db, vec![file], ProjectLayout::fallback(), PluginFacts::none());
     let mut answers = region_purity_project(&db, project, &[("lib.php".to_owned(), start, end)]);
     answers.pop().expect("one answer per region")

@@ -66,6 +66,7 @@
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
@@ -236,7 +237,7 @@ struct StoredPlan {
     plan: EditPlan,
     /// Each analyzed file's exact bytes when the plan was computed — a byte
     /// span is only meaningful against the text it was measured in.
-    texts: HashMap<String, String>,
+    texts: HashMap<String, Arc<str>>,
     /// The paths the plan was made over — re-analyzed at apply time so the
     /// post-check measures the project, not a snapshot.
     paths: Vec<String>,
@@ -612,8 +613,8 @@ fn tool_apply_plan(session: &mut Session, args: &Value) -> Result<Reply, ToolErr
         let bytes = std::fs::read(path).map_err(|e| {
             ToolError::new("plan-target-unreadable", format!("cannot re-read {path}: {e}"))
         })?;
-        let current = String::from_utf8_lossy(&bytes).into_owned();
-        if &current != planned {
+        let current = String::from_utf8_lossy(&bytes);
+        if *current != **planned {
             return Err(ToolError::new(
                 "tree-changed-since-plan",
                 format!(

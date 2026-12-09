@@ -60,7 +60,7 @@ fn diagnostics_under(
     .with_php_target(target);
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![root]);
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
     check_project_with_os(&db, project, &mut NoFold, true, FinalKeyword::Enforced, os)
         .into_iter()
@@ -90,7 +90,7 @@ fn dump_under(expr: &str, target: Option<PhpTarget>, os: Option<OsFamily>) -> St
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![root]);
     let db = SteinsDatabase::default();
     let src = format!("<?php\n\\PHPStan\\dumpType({expr});\n");
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src);
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
     check_project_with_os(&db, project, &mut NoFold, true, FinalKeyword::Enforced, os)
         .into_iter()
@@ -460,18 +460,15 @@ fn a_cross_file_project_constant_stops_the_walk() {
     let decl = SourceFile::new(
         &db,
         "/proj/a.php".to_owned(),
-        "<?php\nnamespace App;\nconst SORT_REGULAR = 99;\n".to_owned(),
-    );
+        "<?php\nnamespace App;\nconst SORT_REGULAR = 99;\n".into());
     let read = SourceFile::new(
         &db,
         "/proj/b.php".to_owned(),
-        "<?php\nnamespace App;\n\\PHPStan\\dumpType(SORT_REGULAR);\n".to_owned(),
-    );
+        "<?php\nnamespace App;\n\\PHPStan\\dumpType(SORT_REGULAR);\n".into());
     let elsewhere = SourceFile::new(
         &db,
         "/proj/c.php".to_owned(),
-        "<?php\nnamespace Other;\n\\PHPStan\\dumpType(SORT_REGULAR);\n".to_owned(),
-    );
+        "<?php\nnamespace Other;\n\\PHPStan\\dumpType(SORT_REGULAR);\n".into());
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![]);
     let project = Project::new(
         &db,

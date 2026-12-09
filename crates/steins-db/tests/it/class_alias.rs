@@ -32,7 +32,7 @@ fn resolve(files: &[(&str, &str)], fqn: &str) -> Resolve {
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> = files
         .iter()
-        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+        .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
         .collect();
     let project = Project::new(&db, inputs, steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());
     project_index(&db, project).resolve_class(fqn)

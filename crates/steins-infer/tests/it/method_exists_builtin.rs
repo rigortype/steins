@@ -240,7 +240,7 @@ fn live_declaring(target: Option<PhpTarget>, unreadable: bool, class: &str, m: &
     .with_php_target_unreadable(unreadable);
     let layout = ProjectLayout::new(PathBuf::from("/proj"), vec![root]);
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src);
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![file], layout, PluginFacts::none());
     let found = check_project(&db, project, &mut Mock);
     found.iter().filter(|d| d.id == DEBUG_TYPE_ID).count()

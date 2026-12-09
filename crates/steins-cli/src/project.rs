@@ -69,9 +69,9 @@ pub(crate) fn collect_sources(roots: &[PathBuf]) -> Sources {
 /// loader goes through, so a file is decoded the one way wherever it is read.
 pub(crate) fn read_source(
     path: &Path,
-) -> std::io::Result<(String, Option<Arc<Utf8Loss>>)> {
+) -> std::io::Result<(Arc<str>, Option<Arc<Utf8Loss>>)> {
     let (text, loss) = decode_source(std::fs::read(path)?);
-    Ok((text, loss.map(Arc::new)))
+    Ok((Arc::from(text), loss.map(Arc::new)))
 }
 
 /// The salsa input for one source file read through [`read_source`]: the loss map rides on
@@ -79,7 +79,7 @@ pub(crate) fn read_source(
 pub(crate) fn source_input(
     db: &SteinsDatabase,
     path: String,
-    text: String,
+    text: Arc<str>,
     loss: Option<Arc<Utf8Loss>>,
 ) -> SourceFile {
     SourceFile::builder(path, text).loss(loss).new(db)
@@ -166,8 +166,9 @@ pub(crate) struct LoadedProject {
     pub(crate) db: SteinsDatabase,
     pub(crate) project: Project,
     pub(crate) inputs: Vec<SourceFile>,
-    /// Each file's contents by diagnostic path (ADR-0022 baseline hash, splices).
-    pub(crate) texts: HashMap<String, String>,
+    /// Each file's contents by diagnostic path (ADR-0022 baseline hash, splices). The very
+    /// allocation the salsa input and the parsed tree hold (issue #890).
+    pub(crate) texts: HashMap<String, Arc<str>>,
     pub(crate) layout: ProjectLayout,
 }
 
@@ -182,7 +183,7 @@ pub(crate) fn load_project(
 ) -> LoadedProject {
     let db = SteinsDatabase::default();
     let mut inputs: Vec<SourceFile> = Vec::new();
-    let mut texts: HashMap<String, String> = HashMap::new();
+    let mut texts: HashMap<String, Arc<str>> = HashMap::new();
     for file_path in files {
         let (text, loss) = match read_source(file_path) {
             Ok(read) => read,
@@ -192,7 +193,7 @@ pub(crate) fn load_project(
             }
         };
         let path = file_path.to_string_lossy().into_owned();
-        texts.insert(path.clone(), text.clone());
+        texts.insert(path.clone(), Arc::clone(&text));
         inputs.push(source_input(&db, path, text, loss));
     }
     let layout = resolve_layout(paths);
@@ -224,16 +225,16 @@ pub(crate) fn load_project(
 /// `entries` must be in the orchestrator's universe-slot order, so the salsa
 /// project and the generation analysis agree on file identity.
 pub(crate) fn assemble_loaded(
-    entries: Vec<(String, String, Option<Arc<Utf8Loss>>)>,
+    entries: Vec<(String, Arc<str>, Option<Arc<Utf8Loss>>)>,
     layout: ProjectLayout,
     plugins: PluginFacts,
     effects: EffectsPolicy,
 ) -> LoadedProject {
     let db = SteinsDatabase::default();
     let mut inputs: Vec<SourceFile> = Vec::with_capacity(entries.len());
-    let mut texts: HashMap<String, String> = HashMap::with_capacity(entries.len());
+    let mut texts: HashMap<String, Arc<str>> = HashMap::with_capacity(entries.len());
     for (path, text, loss) in entries {
-        texts.insert(path.clone(), text.clone());
+        texts.insert(path.clone(), Arc::clone(&text));
         inputs.push(source_input(&db, path, text, loss));
     }
     let project =
@@ -267,3 +268,31 @@ fn attribution_notices(db: &SteinsDatabase, project: Project) -> Vec<String> {
     })
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The CLI's text map, the salsa input and the parsed tree hold one allocation per file
+    /// (issue #890): a second copy of the universe's source was 22% of the live heap.
+    #[test]
+    fn a_files_text_is_held_once_by_the_map_the_input_and_the_tree() {
+        let dir = std::env::temp_dir().join(format!("steins-text-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the scratch directory is creatable");
+        let file = dir.join("a.php");
+        std::fs::write(&file, "<?php\nfunction a() { return 1; }\n").expect("the file is writable");
+
+        let paths = [dir.to_string_lossy().into_owned()];
+        let loaded =
+            load_project(std::slice::from_ref(&file), &paths, None, EffectsPolicy::default());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let path = file.to_string_lossy().into_owned();
+        let mapped = loaded.texts.get(&path).expect("the file was read");
+        let input = loaded.inputs[0].text(&loaded.db);
+        assert!(Arc::ptr_eq(mapped, input), "the map and the input hold separate copies");
+        let tree = steins_db::parse(&loaded.db, loaded.inputs[0]);
+        let held = tree.source_from(0).expect("the tree holds the text");
+        assert!(std::ptr::eq(held, &**mapped), "the tree holds a copy of the text");
+    }
+}

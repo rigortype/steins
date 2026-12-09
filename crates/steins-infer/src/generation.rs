@@ -259,7 +259,7 @@ pub struct GenerationOutcome {
     /// Diagnostic path → the file's text, handed back by the capture that
     /// hashed it (issue #521), so "what was analyzed" and "what was
     /// fingerprinted" are the same bytes by construction.
-    pub texts: HashMap<String, String>,
+    pub texts: HashMap<String, Arc<str>>,
     /// Diagnostic path → what the decode replaced, for the files whose bytes were **not
     /// valid UTF-8** (issue #927) and only those: `texts` holds their U+FFFD decode, and
     /// the salsa view over it needs this to read their real bytes.
@@ -864,14 +864,9 @@ fn report(
         analysis;
     GenerationOutcome {
         findings,
-        // Every deferred handle is dropped with `lazy` below, so the texts come
-        // back without a copy in the ordinary case.
-        texts: texts
-            .into_iter()
-            .map(|(path, text)| {
-                (path, Arc::try_unwrap(text).unwrap_or_else(|shared| (*shared).clone()))
-            })
-            .collect(),
+        // Shared with every deferred handle and the salsa input the caller builds: one
+        // allocation per file (issue #890).
+        texts,
         losses,
         trees: diag.into_iter().zip(lazy).collect(),
         attribution_notices,

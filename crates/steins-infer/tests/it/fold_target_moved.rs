@@ -175,7 +175,7 @@ fn reports_in_project(src: &str, version: &'static str, target: Declared) -> Vec
     .with_php_target(t);
     let layout = ProjectLayout::new(std::path::PathBuf::from("/proj"), vec![root]);
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
     let found = steins_infer::check_project_with_runtime(&db, project, &mut folder, true);
     let mut lines: Vec<u32> = found
@@ -331,7 +331,8 @@ function h(): int { if (trim(\"\\f\") === '') { return 'y'; } return 1; }
 ";
     let db = SteinsDatabase::default();
     let files = ["sub1", "sub2"].map(|d| {
-        SourceFile::new(&db, format!("/proj/{d}/a.php"), src.replace("g()", &format!("g_{d}()")))
+        let text = src.replace("g()", &format!("g_{d}()"));
+        SourceFile::new(&db, format!("/proj/{d}/a.php"), text.into())
     });
     let project = Project::new(&db, files.to_vec(), layout, steins_db::PluginFacts::none());
     let found = steins_infer::check_project_with_runtime(&db, project, &mut folder, true);

@@ -92,7 +92,7 @@ fn run_declared(
     let db = SteinsDatabase::default();
     let handles: Vec<SourceFile> = files
         .iter()
-        .map(|(path, src)| SourceFile::new(&db, format!("/proj/{path}"), (*src).to_owned()))
+        .map(|(path, src)| SourceFile::new(&db, format!("/proj/{path}"), (*src).into()))
         .collect();
     let project = Project::new(&db, handles, layout, steins_db::PluginFacts::none());
     let mut engine = Engine { minor, target: declared };

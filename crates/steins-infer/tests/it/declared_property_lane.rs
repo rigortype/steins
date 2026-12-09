@@ -464,7 +464,7 @@ fn promote_records_no_argument_value_for_a_declared_property_read() {
 fn method_sweep(files: &[(&str, &str)]) -> MethodSweep {
     let db = SteinsDatabase::default();
     let inputs: Vec<SourceFile> =
-        files.iter().map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned())).collect();
+        files.iter().map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into())).collect();
     let project = Project::new(
         &db,
         inputs,

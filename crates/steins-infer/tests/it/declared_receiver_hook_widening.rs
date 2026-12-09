@@ -15,7 +15,7 @@ fn findings_in(sources: &[&str]) -> Vec<Diagnostic> {
     let inputs = sources
         .iter()
         .enumerate()
-        .map(|(i, src)| SourceFile::new(&db, format!("f{i}.php"), (*src).to_owned()))
+        .map(|(i, src)| SourceFile::new(&db, format!("f{i}.php"), (*src).into()))
         .collect();
     let project = Project::new(
         &db,

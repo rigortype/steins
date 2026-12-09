@@ -333,7 +333,7 @@ fn check_with_folder(
     };
 
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, SNIPPET_PATH.to_owned(), source.to_owned());
+    let file = SourceFile::new(&db, SNIPPET_PATH.to_owned(), source.into());
     let project = Project::new(&db, vec![file], ProjectLayout::fallback(), PluginFacts::none());
     // `warning_handler_abort = true` is the CLI DEFAULT (ADR-0049 §7): only
     // `[runtime] warning-handler = "null"` opts out, and a browser snippet has
@@ -451,7 +451,7 @@ fn annotate_impl(source: &str) -> serde_json::Value {
 /// [`check_with_folder`].
 fn annotate_with_folder(source: &str, folder: &mut dyn Folder) -> serde_json::Value {
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, SNIPPET_PATH.to_owned(), source.to_owned());
+    let file = SourceFile::new(&db, SNIPPET_PATH.to_owned(), source.into());
     let project = Project::new(&db, vec![file], ProjectLayout::fallback(), PluginFacts::none());
     let facts = annotate_project(&db, project, file, folder);
 

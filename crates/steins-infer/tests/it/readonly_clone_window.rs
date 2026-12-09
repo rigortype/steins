@@ -18,7 +18,7 @@ fn reassigned(src: &str) -> Vec<Diagnostic> {
 
 fn reassigned_under(src: &str, layout: ProjectLayout) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
-    let input = SourceFile::new(&db, "/proj/main.php".to_owned(), src.to_owned());
+    let input = SourceFile::new(&db, "/proj/main.php".to_owned(), src.into());
     let project = Project::new(&db, vec![input], layout, steins_db::PluginFacts::none());
     check_project(&db, project, &mut NoFold)
         .into_iter()

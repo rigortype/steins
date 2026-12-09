@@ -316,8 +316,8 @@ fn the_outcome_texts_are_the_files_on_disk() {
         assert_eq!(outcome.texts.len(), expected.len(), "{temperature}: extra or missing texts");
         for (path, text) in &expected {
             assert_eq!(
-                outcome.texts.get(path),
-                Some(text),
+                outcome.texts.get(path).map(|t| &**t),
+                Some(text.as_str()),
                 "{temperature}: the text for {path} is not the file on disk"
             );
         }

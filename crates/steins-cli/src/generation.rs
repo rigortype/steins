@@ -137,11 +137,11 @@ pub(crate) fn try_generation_check(
     notices.extend(runtime_warnings.iter().cloned());
 
     // The salsa view over the same sealed texts, in the same slot order.
-    let entries: Vec<(String, String, Option<Arc<Utf8Loss>>)> = outcome
+    let entries: Vec<(String, Arc<str>, Option<Arc<Utf8Loss>>)> = outcome
         .trees
         .iter()
         .map(|(path, _)| {
-            let text = outcome.texts.get(path).cloned().unwrap_or_default();
+            let text = outcome.texts.get(path).map(Arc::clone).unwrap_or_default();
             (path.clone(), text, outcome.losses.get(path).cloned())
         })
         .collect();

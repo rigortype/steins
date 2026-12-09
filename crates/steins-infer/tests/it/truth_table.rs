@@ -370,7 +370,7 @@ fn routes_through_salsa_and_memoizes() {
     use steins_db::{SourceFile, SteinsDatabase};
     let db = SteinsDatabase::default();
     let src = "<?php function width(int $w): int { return $w; }\nwidth(\"abc\");".to_owned();
-    let file = SourceFile::new(&db, "mem.php".to_owned(), src);
+    let file = SourceFile::new(&db, "mem.php".to_owned(), src.into());
     let first = steins_infer::diagnostics(&db, file).clone();
     let second = steins_infer::diagnostics(&db, file).clone();
     assert_eq!(first.len(), 1);

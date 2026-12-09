@@ -3,6 +3,8 @@
 //! the CST to the private lowering modules. [`Lowered`] is the file-wide walk's
 //! hand-off into `parse`.
 
+use std::sync::Arc;
+
 use mago_allocator::LocalArena;
 use mago_database::file::FileId;
 use mago_span::HasSpan;
@@ -121,7 +123,10 @@ pub struct SourceTree {
     /// methods, closures, arrow functions and property hooks (issue #1035). See
     /// [`SourceTree::in_function_like`].
     function_like: Vec<(u32, u32)>,
-    text: String,
+    /// The file's source text, shared with whoever read it (issue #890): the CLI's map and the
+    /// salsa input hold the same allocation, so a file's text is resident once.
+    #[cfg_attr(feature = "persist", serde(with = "shared_text"))]
+    text: Arc<str>,
 }
 
 impl SourceTree {
@@ -141,6 +146,32 @@ impl SourceTree {
     /// [`SourceTree::parse`].
     #[must_use]
     pub fn parse_with_loss(source: &str, loss: Option<&Utf8Loss>) -> Self {
+        Self::parse_shared(&Arc::from(source), loss)
+    }
+
+    /// [`SourceTree::parse_with_loss`] over text another owner already holds: the tree keeps
+    /// a handle to `source` rather than a copy of it (issue #890), so a file's text stays one
+    /// allocation however many of the CLI's map, the salsa input and the tree name it.
+    #[must_use]
+    pub fn parse_shared(source: &Arc<str>, loss: Option<&Utf8Loss>) -> Self {
+        let tree = Self::lower(source, loss);
+        // Lowering pushes into its vectors one element at a time, and the unused
+        // capacity was nearly half of the heap of a resident universe (issue #890). A
+        // deep clone allocates each `Vec` and `String` at its length, a field added
+        // later included; `steins-db`'s `exact_fit` test measures the result.
+        //
+        // Made here, after `lower` returned, so the Mago CST arena (the largest single
+        // allocation of a large file's parse) is already freed: the copy and the arena are
+        // never live together.
+        //
+        // Not under a stack budget: the clone recurses once per level of the tree,
+        // outside the guard, and can go deeper than the guarded walk did. A budget is
+        // set where the stack cannot grow, and one file is resident there (wasm).
+        if stack_guard::budget() == 0 { tree.clone() } else { tree }
+    }
+
+    /// Parse and lower `source`, leaving every `Vec` at the capacity lowering grew it to.
+    fn lower(source: &Arc<str>, loss: Option<&Utf8Loss>) -> Self {
         // The lowering walkers recurse once per CST node, so expression depth is a stack
         // cost. Headroom is bought at the entry point where possible (issue #246, guard off);
         // the wasm playground (fixed-size shadow stack) keeps the guard, appending a refusal
@@ -289,7 +320,7 @@ impl SourceTree {
         crate::lower_globals::collect_function_ranges(&Node::Program(program), true, &mut function_like);
         function_like.sort_unstable();
 
-        let tree = Self {
+        Self {
             strict_types: lowered.strict_types,
             functions: lowered.functions,
             classes,
@@ -321,17 +352,8 @@ impl SourceTree {
             line_starts: line_starts(source),
             names_lossy,
             function_like,
-            text: source.to_owned(),
-        };
-        // Lowering pushes into its vectors one element at a time, and the unused
-        // capacity was nearly half of the heap of a resident universe (issue #890). A
-        // deep clone allocates each `Vec` and `String` at its length, a field added
-        // later included; `steins-db`'s `exact_fit` test measures the result.
-        //
-        // Not under a stack budget: the clone recurses once per level of the tree,
-        // outside the guard, and can go deeper than the guarded walk did. A budget is
-        // set where the stack cannot grow, and one file is resident there (wasm).
-        if stack_guard::budget() == 0 { tree.clone() } else { tree }
+            text: Arc::clone(source),
+        }
     }
 
     /// Whether byte `offset` lies inside a function, method, closure, arrow function or
@@ -920,3 +942,24 @@ impl PropertyWrites {
     }
 }
 // end member absence (ADR-0078, issue #197)
+
+/// `Arc<str>` as the string it holds, so a persisted tree's bytes are the bytes a `String`
+/// field wrote: the wire format is unchanged by sharing the text in memory (issue #890).
+#[cfg(feature = "persist")]
+mod shared_text {
+    use std::sync::Arc;
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        text: &Arc<str>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(text)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<str>, D::Error> {
+        let text: String = serde::Deserialize::deserialize(deserializer)?;
+        Ok(Arc::from(text))
+    }
+}

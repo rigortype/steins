@@ -1260,7 +1260,7 @@ mod tests {
         let db = SteinsDatabase::default();
         let files: Vec<SourceFile> = fixture()
             .iter()
-            .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).to_owned()))
+            .map(|(p, t)| SourceFile::new(&db, (*p).to_owned(), (*t).into()))
             .collect();
         let project = Project::new(
             &db,

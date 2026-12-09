@@ -461,7 +461,7 @@ fn the_template_lookup_reaches_across_files() {
         ("main.php", "<?php\n/** @param Collection $c */\nfunction f($c): void {}\n"),
     ]
     .into_iter()
-    .map(|(p, t)| SourceFile::new(&db, p.to_owned(), t.to_owned()))
+    .map(|(p, t)| SourceFile::new(&db, p.to_owned(), t.into()))
     .collect();
     let project =
         Project::new(&db, inputs, steins_db::ProjectLayout::fallback(), steins_db::PluginFacts::none());

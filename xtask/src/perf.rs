@@ -674,7 +674,7 @@ fn cold_run(dir: &Path, posture: Posture) -> Result<ColdRun, String> {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(_) => String::new(), // unreadable → empty, as the gate reads it
         };
-        inputs.push(SourceFile::new(&db, rel, text));
+        inputs.push(SourceFile::new(&db, rel, text.into()));
     }
     // Force the parse memo in the load phase, so the analyze phase times
     // inference rather than a parse it happens to trigger first.

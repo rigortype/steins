@@ -20,7 +20,7 @@ use steins_syntax::SourceTree;
 
 fn findings(src: &str) -> Vec<Diagnostic> {
     let db = SteinsDatabase::default();
-    let input = SourceFile::new(&db, "main.php".to_owned(), src.to_owned());
+    let input = SourceFile::new(&db, "main.php".to_owned(), src.into());
     let project = Project::new(
         &db,
         vec![input],

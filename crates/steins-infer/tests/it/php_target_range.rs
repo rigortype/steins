@@ -43,7 +43,7 @@ const DECLINED: &str = "dumped type: non-empty-array{-5: 'a'|'b', ...<int, 'b'>}
 /// The dumped type of `$a` in `src` under `layout`.
 fn dump_under(layout: ProjectLayout, src: &str) -> String {
     let db = SteinsDatabase::default();
-    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.to_owned());
+    let file = SourceFile::new(&db, "/proj/t.php".to_owned(), src.into());
     let project = Project::new(&db, vec![file], layout, steins_db::PluginFacts::none());
     let ds = check_project_with_runtime(&db, project, &mut NoFold, true);
     ds.into_iter().find(|d| d.id == "debug.type").expect("one dump").message
