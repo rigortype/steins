@@ -105,6 +105,19 @@
 //! `match + equal + subsumed`, a secondary **admissible** figure. `equal` stays
 //! out of the headline too — it proves agreement both ways but reproduces the
 //! denotation, not the spelling.
+//!
+//! ## Recorded measurement (issue #895)
+//!
+//! The oracle is phpstan-src `2.4.0` (`93d6a19ab8`); measured with Steins
+//! `54c5e901`, sidecar PHP 8.6. 2,089 fixture files, 21,492 observations: 351
+//! skipped (unresolvable expected), 64 files excluded by their `// lint` gate,
+//! 21,141 measured — `match` 4,637, `unsupported` 2,775, `equal` 183,
+//! `subsumed` 428, `differ` 13,118; admissible 5,248. The same binary over
+//! the previous oracle (`55a7732`, 1,644 files, 16,333 measured) scores
+//! `match` 3,992, admissible 4,518. The move regressed no Steins answer: the
+//! 47 rows that left admissible did so because PHPStan narrowed or re-spelled
+//! the assertion, with Steins' rendering unchanged. The `55a7732` figures in
+//! the sections above are historical and stay as measured.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
