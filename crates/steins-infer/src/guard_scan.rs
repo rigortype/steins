@@ -33,7 +33,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use steins_syntax::{ArgValue, Span};
+use steins_syntax::{ArgValue, Scope, ScopeOwner, Span};
 
 use crate::cx::Cx;
 
@@ -54,6 +54,12 @@ const POISON: &[&str] = &[
     "global ",
 ];
 
+/// The builtins that read the argument frame the body was called with: the count and the
+/// values of the arguments that were **passed**, which an omitted argument's default is
+/// not. A bound default would let a path run that the omission never takes.
+const FRAME_READERS: &[&str] =
+    &["func_num_args", "func_get_args", "func_get_arg", "debug_backtrace"];
+
 /// One `$name` of a body: its name and the byte range of the `$name` token, body-relative.
 struct Occurrence {
     name: String,
@@ -69,6 +75,8 @@ pub(crate) struct BodyScan {
     /// Every plain copy `(target, source, byte of the source occurrence)`.
     copies: Vec<(String, String, usize)>,
     poisoned: bool,
+    /// The body spells a call that reads its own argument frame ([`FRAME_READERS`]).
+    reads_frame: bool,
     /// Per subject: the (at most two) occurrences of its copy group no rule admits, each
     /// with the body-relative range `[lo, hi]` of a reported use that would be exactly it.
     disallowed: RefCell<HashMap<String, Rc<Ranges>>>,
@@ -121,6 +129,38 @@ fn scan_of(cx: &Cx, body: Span) -> Option<Rc<BodyScan>> {
         .or_insert_with(|| Rc::new(BodyScan::new(text)))
         .clone();
     Some(scan)
+}
+
+/// Whether `pat` occurs in `b`, ASCII case folded: a call is case-insensitive, and a
+/// namespaced fallback (`\\func_num_args()`, `ns\\func_get_args()`) still spells the name.
+fn contains_ignore_case(b: &[u8], pat: &[u8]) -> bool {
+    b.windows(pat.len()).any(|w| w.eq_ignore_ascii_case(pat))
+}
+
+/// Whether the body of `scope` (a scope of the file `cx` is at) reads its argument frame,
+/// or cannot be located: a bound default is only sound where the callee cannot tell an
+/// omitted argument from a passed one (#1213). A function and a method are found by name;
+/// every other owner (closure, hook, trait or anonymous-class method) has no span to scan
+/// and counts as reading it.
+pub(crate) fn reads_argument_frame(cx: &Cx, scope: &Scope) -> bool {
+    let tree = cx.tree();
+    let body = match &scope.owner {
+        ScopeOwner::Function { fqn, .. } => tree
+            .functions()
+            .iter()
+            .find(|f| f.fqn.eq_ignore_ascii_case(fqn))
+            .map(|f| f.body_span),
+        ScopeOwner::Method { class, method } => tree
+            .classes()
+            .iter()
+            .filter(|c| c.fqn.eq_ignore_ascii_case(class))
+            .flat_map(|c| c.methods.iter())
+            .find(|m| m.name.eq_ignore_ascii_case(method))
+            .and_then(|m| m.body_span),
+        _ => None,
+    };
+    let Some(scan) = body.and_then(|b| scan_of(cx, b)) else { return true };
+    scan.reads_frame
 }
 
 fn is_ident(b: u8) -> bool {
@@ -246,12 +286,14 @@ impl BodyScan {
             }
         }
         let poisoned = POISON.iter().any(|p| text.contains(p));
+        let reads_frame = FRAME_READERS.iter().any(|p| contains_ignore_case(b, p.as_bytes()));
         BodyScan {
             text: text.to_owned(),
             occurrences,
             edges,
             copies,
             poisoned,
+            reads_frame,
             disallowed: RefCell::new(HashMap::new()),
         }
     }

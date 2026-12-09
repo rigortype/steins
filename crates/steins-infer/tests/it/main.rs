@@ -115,6 +115,7 @@ mod interop_envelope_lane;
 mod interop_label_vocabulary;
 mod invalid_operand;
 mod isset_value;
+mod literal_defaults;
 mod locale_cell;
 mod locale_fix;
 mod locale_readers;
