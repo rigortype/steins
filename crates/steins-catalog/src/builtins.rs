@@ -1292,6 +1292,13 @@ mod tests {
         assert_eq!(super::declared_return_changed_at("str_split"), Some((8, 2)));
         assert_eq!(super::declared_return_changed_at("gc_status"), Some((8, 3)));
         assert_eq!(super::declared_return_changed_at("session_get_cookie_params"), Some((8, 5)));
+        // #1221: the 8.6 `crypto` keys are declared optional instead, so a target below 8.6
+        // keeps the row and its true offset findings.
+        assert_eq!(super::declared_return_changed_at("stream_get_meta_data"), None);
+        let shape = super::declared_return("stream_get_meta_data").expect("the row is mined");
+        for key in ["session_reused?: bool", "early_data?: 'accepted'|'not_sent'|'rejected'"] {
+            assert!(shape.contains(key), "`{key}` missing from {shape}");
+        }
         assert_eq!(super::declared_return_changed_at("STR_SPLIT"), Some((8, 2)));
         assert_eq!(super::declared_return_changed_at("str_repeat"), None);
         assert_eq!(super::declared_return_changed_at("some_unknown_fn"), None);
