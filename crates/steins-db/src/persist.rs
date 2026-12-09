@@ -52,10 +52,11 @@
 //! without.
 
 use std::collections::BTreeMap;
+use std::io::{self, Write};
 
 use serde::{Deserialize, Serialize};
 use steins_gen::{
-    ArtifactBuilder, ArtifactReader, Generation, Miss, PackageKind, PackageName, SectionName,
+    ArtifactBuilder, ArtifactReader, Generation, Miss, PackageKind, PackageName, SectionName, Spill,
 };
 use steins_syntax::{NativeType, NsCtx, Param, SourceTree, Span};
 
@@ -301,6 +302,49 @@ pub fn payload_section_bytes(parts: &[(String, usize, Vec<u8>)]) -> Vec<u8> {
     bytes
 }
 
+/// [`payload_section_bytes`] without holding the payloads: each is written to
+/// a scratch file as it is produced, and [`Self::write_to`] frames them — the
+/// directory first, then the payloads copied out behind it — into the same
+/// bytes `payload_section_bytes` returns for the same parts in the same order.
+/// The scratch file is the price of the layout, whose directory lists every
+/// payload's length ahead of the first payload; memory holds the directory
+/// entries and the one payload in flight.
+pub struct PayloadSectionWriter {
+    spill: Spill,
+    entries: Vec<TraceEntry>,
+}
+
+impl PayloadSectionWriter {
+    /// Start a section whose payloads accumulate in `spill`.
+    #[must_use]
+    pub fn new(spill: Spill) -> Self { Self { spill, entries: Vec::new() } }
+
+    /// Append one file's payload, which may be dropped as soon as this returns.
+    pub fn push(&mut self, path: &str, slot: usize, payload: &[u8]) -> io::Result<()> {
+        self.entries.push(TraceEntry {
+            path: path.to_owned(),
+            slot,
+            offset: self.spill.len(),
+            len: payload.len() as u64,
+        });
+        self.spill.write_all(payload)
+    }
+
+    /// Write the framed section to `out`.
+    pub fn write_to(self, out: &mut dyn Write) -> io::Result<()> {
+        let directory = serde_json::to_vec(&self.entries).expect("a payload directory serializes");
+        out.write_all(&(directory.len() as u64).to_le_bytes())?;
+        out.write_all(&directory)?;
+        self.spill.copy_to(out)
+    }
+}
+
+/// The `symbols` section's bytes: the shard, serialized whole.
+#[must_use]
+pub fn symbols_bytes(shard: &PackageShard) -> Vec<u8> {
+    crate::wire::to_vec(shard).expect("a package shard serializes")
+}
+
 /// Serialize the trace section: the nested directory, then one
 /// [`SourceTree`] payload per file, in the order given. Paths must be
 /// distinct — the reader refuses a directory with a duplicate, so a builder
@@ -454,8 +498,7 @@ pub fn build_sections(
     trace: &[(String, usize, Vec<u8>)],
 ) -> ArtifactBuilder {
     let mut builder = ArtifactBuilder::new();
-    let symbols = crate::wire::to_vec(shard).expect("a package shard serializes");
-    builder.section(symbols_section(), symbols).expect("distinct section names");
+    builder.section(symbols_section(), symbols_bytes(shard)).expect("distinct section names");
     builder
         .section(contracts_section(), payload_section_bytes(contracts))
         .expect("distinct section names");
@@ -1393,6 +1436,42 @@ mod tests {
         assert_eq!(back.classes()[0].extent, tree.classes()[0].extent);
         let at = src.find("return").unwrap() as u32;
         assert_eq!(back.enclosing(at).method.map(|m| m.name.as_str()), Some("m"));
+    }
+
+    /// The streaming writer frames a section into exactly the bytes
+    /// `payload_section_bytes` returns for the same parts — empty payloads and
+    /// an empty section included — so a store written either way is the same
+    /// store (issue #1208).
+    #[test]
+    fn the_streamed_payload_section_is_byte_identical() {
+        let tmp = TempDir::new("streamed-section");
+        let tree = SourceTree::parse("<?php function ok() {}\n");
+        let cases: Vec<Vec<(String, usize, Vec<u8>)>> = vec![
+            vec![],
+            vec![("only.php".to_owned(), 3usize, Vec::new())],
+            vec![
+                ("a.php".to_owned(), 0usize, trace_payload(&tree)),
+                ("empty.php".to_owned(), 1usize, Vec::new()),
+                ("big.php".to_owned(), 2usize, vec![9u8; 150_000]),
+            ],
+        ];
+        for (n, parts) in cases.iter().enumerate() {
+            let names = [trace_section()];
+            let mut writer =
+                steins_gen::ArtifactWriter::create(&tmp.path(&format!("pkg-{n}")), &names).unwrap();
+            let mut section = PayloadSectionWriter::new(writer.spill().unwrap());
+            for (path, slot, payload) in parts {
+                section.push(path, *slot, payload).unwrap();
+            }
+            writer.write_section(|out| section.write_to(out)).unwrap();
+            writer.finish().unwrap();
+            let mut reader = open(&tmp.path(&format!("pkg-{n}")));
+            assert_eq!(
+                reader.section(&trace_section()).unwrap(),
+                payload_section_bytes(parts),
+                "case {n}"
+            );
+        }
     }
 
     /// A corrupt *payload* is a miss for that file alone: the directory still
