@@ -596,9 +596,10 @@ mod tests {
 
     #[test]
     fn new_effect_labels_are_registered_and_subsume() {
-        for label in
-            ["ffi", "io.process.signal", "io.process.ipc", "writes-global.headers", "sleep", "io.input"]
-        {
+        for label in [
+            "ffi", "io.process.signal", "io.process.ipc", "writes-global.headers", "sleep",
+            "io.input",
+        ] {
             assert!(is_known_label(label), "{label} should be a known registry label");
         }
         assert!(subsumes("io", "io.process.signal"), "coarse io admits io.process.signal");
