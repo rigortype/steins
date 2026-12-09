@@ -130,9 +130,9 @@ v0.2.0, with no aliases: `global.read` and `global.write` are `reads-global` and
 `ini_get_all` is `reads-global`); `io.fs*` is `io.files*`; `io.net*` is
 `io.network*`; `io.ipc` and `io.signal` are `io.process.ipc` and `io.process.signal`;
 `nondet*` is `nondeterministic*`; `io.output.header` is `writes-global.headers`. A declared
-`global` has no successor, because no string is a prefix of both verb roots: write `reads-global` and `writes-global`. The
-roots `global`, `nondet` and `output` stay reserved, so a plugin neither refines one nor
-claims it as a vendor root. A retired spelling in a `#[\Steins\Effect]` declaration is
+`global` has no successor, because no string is a prefix of both verb roots: write
+`reads-global` and `writes-global`. The roots `global`, `nondet` and `output` stay reserved, so a
+plugin neither refines one nor claims it as a vendor root. A retired spelling in a `#[\Steins\Effect]` declaration is
 `effect.unknown-label` naming the replacement; in `steins.toml` (`[effects] tolerated`,
 `[effects.attribution]`) it is a configuration error, exit 2; in an interop tag it reads
 as unspecified, and `effect.interop-unknown-label` names the replacement.

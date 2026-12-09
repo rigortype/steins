@@ -71,11 +71,11 @@ A Steins label is upstream's name, a child of one, or a documented extension roo
 | `output`, `output.header` (retired by ADR-0083) | guidance re-pointed | - | S1a, S2 | `output.header` and `io.output.header` point at `writes-global.headers`; `output` names it for `header()`/`setcookie()` |
 
 The core roots after the run are `eval`, `exit`, `failure`, `ffi`, `io`, `nondeterministic`,
-`reads-global`, `sleep`, `writes-args`, `writes-global` and `writes-this` (S1a and S2: `sleep` joined in S2,
-`writes-args` and `writes-this` join with S3, and `mutate` stays a root until S3). The retired roots
-`global`, `mutate` (from S3), `nondet` and `output` stay reserved: a plugin may neither refine
-one nor claim one as a vendor root (ADR-0068 §2). A label or colour a plugin manifest names under
-a retired node (`io.fs.s3`) is refused with the retirement sentence.
+`reads-global`, `sleep`, `writes-args`, `writes-global` and `writes-this` (S1a and S2: `sleep`
+joined in S2, `writes-args` and `writes-this` join with S3, and `mutate` stays a root until S3).
+The retired roots `global`, `mutate` (from S3), `nondet` and `output` stay reserved: a plugin may
+neither refine one nor claim one as a vendor root (ADR-0068 §2). A label or colour a plugin
+manifest names under a retired node (`io.fs.s3`) is refused with the retirement sentence.
 
 Sort order moves with the spelling: labels render sorted, and `reads-global.*` and `writes-*`
 now follow `nondeterministic.*`. `{global.read.setting.timezone, nondet.time}` is
