@@ -12,7 +12,8 @@ use std::collections::HashMap;
 
 use steins_contract::ContractTy;
 use steins_syntax::{
-    Arg, ArgValue, ArrayKey, ClosureRef, NormKey, Param, ParamTop, ParamTopKind, normalize_array,
+    Arg, ArgValue, ArrayKey, ClosureRef, EnforcedTop, NormKey, Param, ParamTop, ParamTopKind,
+    normalize_array,
 };
 
 use crate::absence::{callable_class_absent, callable_function_absent, callable_method_absent};
@@ -140,6 +141,35 @@ pub(crate) fn top_is_type_error(
         }
         _ => false,
     }
+}
+
+/// The keyword an [`EnforcedTop`] is written as, for a message.
+pub(crate) fn enforced_top_spelling(top: EnforcedTop) -> &'static str {
+    match top {
+        EnforcedTop::Array => "array",
+        EnforcedTop::Object => "object",
+        EnforcedTop::Iterable => "iterable",
+    }
+}
+
+/// Does returning `value` from a function whose return hint is the bare enforced top
+/// `top` provably raise a `TypeError`? The same table as the argument position
+/// ([`top_is_type_error`]) with a non-nullable top: `null` is rejected, an array or a
+/// closure is judged as it is there. A returned `callable` name never reaches this —
+/// `callable` is no [`EnforcedTop`] — so the absence legs, which need a store and a
+/// written value, are not used.
+pub(crate) fn return_top_rejects(
+    cx: &Cx,
+    folder: &mut dyn Folder,
+    top: EnforcedTop,
+    value: &ArgValue,
+) -> bool {
+    let kind = match top {
+        EnforcedTop::Array => ParamTopKind::Array,
+        EnforcedTop::Object => ParamTopKind::Object,
+        EnforcedTop::Iterable => ParamTopKind::Iterable,
+    };
+    top_is_type_error(cx, folder, ParamTop { kind, nullable: false }, value, false, None)
 }
 
 /// Whether a callable string provably names nothing PHP can call: a function, or a

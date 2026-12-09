@@ -192,6 +192,7 @@ mod resource_values;
 mod return_call_oneof;
 mod return_missing;
 mod return_summary;
+mod return_top;
 mod returned_allocation;
 mod s6_routing;
 mod same_this_descent;

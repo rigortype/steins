@@ -1586,6 +1586,23 @@ declared-return arm lane (`return_envelope_arms`). "Where A1 has nothing,
 the envelope alone is the answer" is that division of labour, not a new
 degrade rule.
 
+**Note (2026-12-09, issues #1217 and #727): the gap is closed.**
+`type.return-mismatch` now judges a returned value against the enforced top
+the walk reads from `Cx::scope_return_top_named`, through
+`top_is_type_error` with a non-nullable top: the argument twin's table
+(ADR-0043's 2026-10-11 amendment), unchanged. A `return 'x'` under
+`: array` is reported as it is under `: int`, in a function, a method (an
+enum's included), a closure, an arrow function, an abstract-parent
+override and a `get` hook. The same discipline holds: a plain pass only
+(a binding descent judges nothing, since a rebound value may sit under a
+guard the walk does not model), a `Verified` value only, and a generator
+body never (A9.7). Witness table E of #1154, 54 rows run on PHP 8.6.0,
+pins it: a closure or an enum case under `: object`, a `Generator` or an
+`ArrayIterator` under `: iterable`, `?array`, `callable`, a union and an
+unproven value stay silent. The possibly-grade sibling (a `string`
+parameter returned under `: array`) stays with #727, and a `return` that a
+`finally { return }` then discards reports as `: int` does (#1145).
+
 ### A9.5 ADR-0049 A16: the gate moved, the silence did not
 
 A16's last bullet said unrepresentable hints "lower to the same `None` an

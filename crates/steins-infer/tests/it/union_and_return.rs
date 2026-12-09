@@ -256,13 +256,14 @@ fn method_return_checked() {
 }
 
 #[test]
-fn void_never_untyped_and_nonscalar_returns_skipped() {
+fn void_never_and_untyped_returns_skipped() {
     // void is out of scope even for a value return; untyped has no type to check
-    // against; never/array are not a scalar or union — all four skip the check.
+    // against; never is no value type — all three skip the check. A bare `array` is
+    // not a scalar or union either, but its enforced top is judged (`return_top.rs`).
     assert_eq!(n("<?php function f(): void { return; }\n"), 0, "void skipped");
     assert_eq!(n("<?php function f() { return \"abc\"; }\n"), 0, "untyped skipped");
     assert_eq!(n("<?php function f(): never { throw new \\Exception(); }\n"), 0, "never skipped");
-    assert_eq!(n("<?php function f(): array { return \"abc\"; }\n"), 0, "array skipped");
+    assert_eq!(n("<?php function f(): array { return \"abc\"; }\n"), 1, "array is judged");
 }
 
 #[test]
