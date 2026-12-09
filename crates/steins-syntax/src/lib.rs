@@ -30,6 +30,7 @@ mod memo;
 mod names;
 #[cfg(feature = "persist")]
 mod persist;
+mod short_tags;
 pub mod stack_guard;
 mod tree;
 mod utf8_loss;

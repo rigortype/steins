@@ -92,7 +92,7 @@ pub(crate) fn walk(
             // `define('…PHP_VERSION_ID', …)` with a literal name (issue #29): name-only,
             // over-broad — one hit disables the version-guard fold project-wide.
             if let Expression::Identifier(id) = c.function
-                && bytes_to_string(id.last_segment()).eq_ignore_ascii_case("define")
+                && bytes_to_string(id.last_segment()).eq_ignore_ascii_case(DEFINE_FN)
                 && let Some(first) = c.argument_list.arguments.iter().next()
                 && let Expression::Literal(Literal::String(ls)) = first.value().unparenthesized()
                 && ls.value.is_some_and(|bytes| bytes_to_string(bytes).ends_with("PHP_VERSION_ID"))
@@ -102,7 +102,7 @@ pub(crate) fn walk(
             // `define('…PREG_SET_ORDER', …)` and siblings (issue #168): same name-only,
             // over-broad scan — one hit disables the engine-constant flags resolution.
             if let Expression::Identifier(id) = c.function
-                && bytes_to_string(id.last_segment()).eq_ignore_ascii_case("define")
+                && bytes_to_string(id.last_segment()).eq_ignore_ascii_case(DEFINE_FN)
                 && let Some(first) = c.argument_list.arguments.iter().next()
                 && let Expression::Literal(Literal::String(ls)) = first.value().unparenthesized()
                 && ls.value.is_some_and(|bytes| {
@@ -500,6 +500,15 @@ fn lower_concat(expr: &Expression<'_>) -> ConcatVal {
     }
 }
 
+/// The global functions recognized by name as minting a class, constant or extension at run
+/// time: [`classify_class_alias`], [`classify_define`] and [`classify_dl`] match on these, and
+/// the short-tag retry (`short_tags.rs`, issue #1234) reads the same list, so a file region
+/// that calls one is never read as inline HTML. A new name-recognized dam site goes here.
+pub(crate) const CLASS_ALIAS_FN: &str = "class_alias";
+pub(crate) const DEFINE_FN: &str = "define";
+pub(crate) const DL_FN: &str = "dl";
+pub(crate) const NAME_MINTING_FNS: [&str; 3] = [CLASS_ALIAS_FN, DEFINE_FN, DL_FN];
+
 /// Classify a `class_alias(...)` call (ADR-0049 §2): two **compile-time** class names
 /// mint an index [`ClassAliasEdge`]; a runtime-only name (variable, call, computed
 /// string) dams as [`DynamismKind::ClassAlias`]. Only the global `class_alias`
@@ -510,7 +519,7 @@ fn classify_class_alias(c: &FunctionCall<'_>, rc: &RefResolver, out: &mut Lowere
     if !matches!(id, Identifier::Local(_) | Identifier::FullyQualified(_)) {
         return;
     }
-    if !bytes_to_string(id.last_segment()).eq_ignore_ascii_case("class_alias") {
+    if !bytes_to_string(id.last_segment()).eq_ignore_ascii_case(CLASS_ALIAS_FN) {
         return;
     }
     let span = to_span(c.span());
@@ -561,7 +570,7 @@ fn classify_define(c: &FunctionCall<'_>, conditional: bool, out: &mut Lowered) {
     if !matches!(id, Identifier::Local(_) | Identifier::FullyQualified(_)) {
         return;
     }
-    if !bytes_to_string(id.last_segment()).eq_ignore_ascii_case("define") {
+    if !bytes_to_string(id.last_segment()).eq_ignore_ascii_case(DEFINE_FN) {
         return;
     }
     let span = to_span(c.span());
@@ -613,7 +622,7 @@ fn classify_dl(c: &FunctionCall<'_>, out: &mut Lowered) {
         return;
     }
     // The whole name, not its last segment: `\Other\dl()` is another function.
-    if bytes_to_string(id.value()).trim_start_matches('\\').eq_ignore_ascii_case("dl") {
+    if bytes_to_string(id.value()).trim_start_matches('\\').eq_ignore_ascii_case(DL_FN) {
         out.dynamism
             .push(DynamismSite { kind: DynamismKind::ExtensionLoad, span: to_span(c.span()) });
     }
