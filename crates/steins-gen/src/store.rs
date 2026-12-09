@@ -132,10 +132,12 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::container::{ArtifactBuilder, ArtifactReader, DecodeBudget, Miss, SCHEMA_VERSION};
+use crate::container::{
+    ArtifactBuilder, ArtifactReader, ArtifactWriter, DecodeBudget, Miss, SCHEMA_VERSION,
+};
 use crate::identity::GenerationId;
 use crate::inventory::{SourceDrift, SourceInventory};
-use crate::names::PackageName;
+use crate::names::{PackageName, SectionName};
 use crate::share::{self, ShareKind};
 
 const CURRENT: &str = "CURRENT";
@@ -320,6 +322,44 @@ impl Candidate<'_> {
     ) -> io::Result<()> {
         self.claim(package)?;
         artifact.write_to(&self.dir.join(artifact_file_name(package)))?;
+        self.packages.insert(package.clone());
+        Ok(())
+    }
+
+    /// Write one package's artifact container as its sections are produced,
+    /// instead of from a builder that holds them all: `fill` is handed the
+    /// writer for the declared `sections` and writes each in that order. The
+    /// file's bytes are those [`Self::write_artifact`] writes for the same
+    /// sections. Each package writes once, as there.
+    ///
+    /// A `fill` (or the final fsync) that fails removes the partial file and
+    /// leaves the package unclaimed, like [`Self::adopt_artifact`] on failure,
+    /// so the caller may fall back to [`Self::write_artifact`]. A package
+    /// already written, or a file already on disk under its name, is refused
+    /// before anything is created and nothing existing is touched.
+    pub fn write_artifact_streaming(
+        &mut self,
+        package: &PackageName,
+        sections: &[SectionName],
+        fill: impl FnOnce(&mut ArtifactWriter) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.claim(package)?;
+        let path = self.dir.join(artifact_file_name(package));
+        let mut writer = ArtifactWriter::create(&path, sections)?;
+        let written = match fill(&mut writer) {
+            Ok(()) => writer.finish(),
+            Err(e) => {
+                // Close before removing: an open file cannot be removed
+                // everywhere.
+                drop(writer);
+                Err(e)
+            }
+        };
+        if let Err(e) = written {
+            // Created by this call (`create` is `O_EXCL`), so ours to remove.
+            let _ = fs::remove_file(&path);
+            return Err(e);
+        }
         self.packages.insert(package.clone());
         Ok(())
     }

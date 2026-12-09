@@ -1,10 +1,12 @@
 //! The artifact container: round-trip, seeking, and the promise that every
 //! way a file can be wrong comes back as a `Miss`, never a panic.
 
+use std::io::Write;
 use std::path::PathBuf;
 
 use steins_gen::{
-    ArtifactBuilder, ArtifactReader, DecodeBudget, Miss, SCHEMA_VERSION, SectionName,
+    ArtifactBuilder, ArtifactReader, ArtifactWriter, DecodeBudget, Miss, SCHEMA_VERSION,
+    SectionName,
 };
 
 /// A throwaway directory under the OS temp dir, cleaned on drop.
@@ -252,4 +254,105 @@ fn duplicate_section_is_rejected_at_build() {
     let mut builder = ArtifactBuilder::new();
     builder.section(sec("symbols"), b"a".to_vec()).unwrap();
     assert!(builder.section(sec("symbols"), b"b".to_vec()).is_err());
+}
+
+/// The streaming writer lays down the builder's exact bytes — same header,
+/// same directory, same sections — whether a section is empty, small or big,
+/// and whether it arrives in one write or many.
+#[test]
+fn streamed_artifact_is_byte_identical_to_the_builders() {
+    let dir = TempDir::new("streamed");
+    let sections: Vec<(&str, Vec<u8>)> = vec![
+        ("symbols", b"the symbol bytes".to_vec()),
+        ("empty", Vec::new()),
+        ("summaries", (0..200_000u32).map(|i| (i % 251) as u8).collect()),
+        ("last", vec![7; 3]),
+    ];
+    let mut builder = ArtifactBuilder::new();
+    for (name, bytes) in &sections {
+        builder.section(sec(name), bytes.clone()).unwrap();
+    }
+    let built = dir.path("built.pkg");
+    builder.write_to(&built).unwrap();
+
+    let streamed = dir.path("streamed.pkg");
+    let names: Vec<SectionName> = sections.iter().map(|(n, _)| sec(n)).collect();
+    let mut writer = ArtifactWriter::create(&streamed, &names).unwrap();
+    for (_, bytes) in &sections {
+        writer
+            .write_section(|out| {
+                for chunk in bytes.chunks(4093) {
+                    out.write_all(chunk)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    writer.finish().unwrap();
+    assert_eq!(std::fs::read(&built).unwrap(), std::fs::read(&streamed).unwrap());
+}
+
+#[test]
+fn streamed_artifact_with_no_sections_matches_the_builders() {
+    let dir = TempDir::new("streamed-empty");
+    let built = dir.path("built.pkg");
+    ArtifactBuilder::new().write_to(&built).unwrap();
+    let streamed = dir.path("streamed.pkg");
+    ArtifactWriter::create(&streamed, &[]).unwrap().finish().unwrap();
+    assert_eq!(std::fs::read(&built).unwrap(), std::fs::read(&streamed).unwrap());
+}
+
+/// A writer that is short a declared section, or asked for one too many, or
+/// declared a name twice, says so instead of writing a file the reader would
+/// call corrupt.
+#[test]
+fn streamed_artifact_refuses_a_section_count_that_disagrees_with_its_names() {
+    let dir = TempDir::new("streamed-count");
+    let names = [sec("a"), sec("b")];
+    let mut short = ArtifactWriter::create(&dir.path("short.pkg"), &names).unwrap();
+    short.write_section(|out| out.write_all(b"x")).unwrap();
+    assert!(short.finish().is_err());
+
+    let mut long = ArtifactWriter::create(&dir.path("long.pkg"), &names).unwrap();
+    long.write_section(|out| out.write_all(b"x")).unwrap();
+    long.write_section(|out| out.write_all(b"y")).unwrap();
+    assert!(long.write_section(|out| out.write_all(b"z")).is_err());
+
+    let twice = ArtifactWriter::create(&dir.path("twice.pkg"), &[sec("a"), sec("a")]);
+    assert!(twice.is_err());
+}
+
+/// The name is `O_EXCL` like the builder's: a streamed write never reaches an
+/// inode that is already there.
+#[test]
+fn streamed_artifact_never_overwrites_an_existing_file() {
+    let dir = TempDir::new("streamed-excl");
+    let path = sample_artifact(&dir, "a.pkg");
+    let err = ArtifactWriter::create(&path, &[]).err().expect("the name is taken");
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+}
+
+/// A spill hands back what was written to it, in order, and leaves nothing
+/// behind whether it was read or dropped unread.
+#[test]
+fn a_spill_round_trips_and_removes_itself() {
+    let dir = TempDir::new("spill");
+    let names = [sec("a")];
+    let mut writer = ArtifactWriter::create(&dir.path("a.pkg"), &names).unwrap();
+    let mut read = writer.spill().unwrap();
+    let mut unread = writer.spill().unwrap();
+    assert!(read.is_empty());
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 253) as u8).collect();
+    read.write_all(&bytes).unwrap();
+    unread.write_all(b"never read").unwrap();
+    assert_eq!(read.len(), bytes.len() as u64);
+    let mut out = Vec::new();
+    read.copy_to(&mut out).unwrap();
+    assert_eq!(out, bytes);
+    drop(unread);
+    let left: Vec<String> = std::fs::read_dir(&dir.dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(left, ["a.pkg"]);
 }

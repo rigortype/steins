@@ -52,7 +52,8 @@ pub mod share;
 mod store;
 
 pub use container::{
-    ArtifactBuilder, ArtifactReader, DecodeBudget, DuplicateSection, Miss, SCHEMA_VERSION,
+    ArtifactBuilder, ArtifactReader, ArtifactWriter, DecodeBudget, DuplicateSection, Miss,
+    SCHEMA_VERSION, Spill,
 };
 pub use fingerprint::{FieldHasher, Fingerprint};
 pub use identity::{EnginePosture, GenerationId, GenerationInputs};
