@@ -88,11 +88,11 @@ reads-global   writes-global
                            reads-global.env reads-global.ini
      writes-global  writes-global.locale  writes-global.precision
                            writes-global.timezone  writes-global.encoding
-                           writes-global.env writes-global.ini
+                           writes-global.env writes-global.headers writes-global.ini
 io   io.db   io.files   io.files.read   io.files.write   io.input   io.process.ipc
      io.network  io.network.http   io.process   io.process.signal
-     io.output   io.output.buffer   io.output.header
-                 io.output.stderr   io.output.stdout
+     io.output   io.output.buffer   io.output.stderr   io.output.stdout
+sleep
 mutate   mutate.local
 nondeterministic   nondeterministic.random   nondeterministic.time
 ```

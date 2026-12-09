@@ -1050,8 +1050,8 @@ or more dot segments, or it is a spelling Steins retired. A one-word note —
 therefore appears in real docblocks — matches none of those and never reports,
 on any profile. That silence is a promise, not an oversight.
 
-The migration case is the one most projects meet first. `output` became
-`io.output.buffer` / `io.output.header` / `io.output` in v0.1.x, and `output` →
+The migration case is the one most projects meet first. `output` was retired
+for `io.output.buffer` / `writes-global.headers` / `io.output`, and `output` →
 `io.output` is three edits — too far for a "did you mean", which is why the
 replacement is written out instead:
 
@@ -1078,7 +1078,7 @@ final class Renderer
 
 ```
 $ steins check --profile contracts src/Renderer.php
-src/Renderer.php:8:21: error[effect.interop-unknown-label]: unknown effect label 'output' in @phpstan-impure on Renderer::render() — the whole tag reads as unspecified and bounds nothing; 'output' was retired, so write io.output.buffer for echo-shaped code, io.output.header for header()/setcookie(), or the umbrella io.output
+src/Renderer.php:8:21: error[effect.interop-unknown-label]: unknown effect label 'output' in @phpstan-impure on Renderer::render() — the whole tag reads as unspecified and bounds nothing; 'output' was retired, so write io.output.buffer for echo-shaped code, writes-global.headers for header()/setcookie(), or the umbrella io.output
 src/Renderer.php:14:21: error[effect.interop-unknown-label]: unknown effect label 'io.netwrok' in @phpstan-impure on Renderer::fetch() — the whole tag reads as unspecified and bounds nothing; did you mean 'io.network'?
 ```
 
