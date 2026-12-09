@@ -22,6 +22,7 @@ mod method_call_value;
 mod null_default;
 mod operator_sites;
 mod operator_value;
+mod partial_lowering;
 mod read_positions;
 mod relative_names;
 mod site_oracle;
