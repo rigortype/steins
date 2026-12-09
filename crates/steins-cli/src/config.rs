@@ -221,16 +221,29 @@ pub(crate) fn load_vouches(config_path: Option<&str>) -> (VouchSet, Vec<String>)
 /// The tolerated-effects policy from an already-parsed config (ADR-0084 §1).
 /// `no_tolerated` (`--no-tolerated-effects`) empties tolerance while leaving
 /// attribution in place — attribution is fact, tolerance is policy.
-pub(crate) fn effects_from_config(effects: Option<EffectsConfig>, no_tolerated: bool) -> EffectsPolicy {
+///
+/// `Err` is a configuration error (exit 2, ADR-0107): the file spells an effect label
+/// the vocabulary retired, in `tolerated` or an attribution value. Judged before the
+/// tolerance is emptied, so an audit run does not hide a stale file.
+pub(crate) fn effects_from_config(
+    effects: Option<EffectsConfig>,
+    no_tolerated: bool,
+) -> Result<EffectsPolicy, String> {
     let effects = effects.unwrap_or_default();
     let policy = EffectsPolicy::new(effects.tolerated, effects.attribution);
-    if no_tolerated { policy.without_tolerance() } else { policy }
+    let retired = policy.retired_spellings();
+    if !retired.is_empty() {
+        return Err(retired.join("\n"));
+    }
+    Ok(if no_tolerated { policy.without_tolerance() } else { policy })
 }
 
 /// [`effects_from_config`] for surfaces without an already-parsed config, as
-/// leniently as [`allow_list_from_disk`] reads the plugin allow-list.
+/// leniently as [`allow_list_from_disk`] reads the plugin allow-list: a retired
+/// spelling is kept and named by the load-time notices instead of refused.
 pub(crate) fn effects_policy_from_disk() -> EffectsPolicy {
-    effects_from_config(read_steins_config().ok().flatten().and_then(|c| c.effects), false)
+    let effects = read_steins_config().ok().flatten().and_then(|c| c.effects).unwrap_or_default();
+    EffectsPolicy::new(effects.tolerated, effects.attribution)
 }
 
 /// The `[plugins] allow` list: `Some(names)` when present (`[]` deliberately

@@ -254,6 +254,13 @@ fn load(
             refuse(format!("label '{label}' rejected (malformed)"));
             continue;
         }
+        // A retired node is reserved even for an explicitly listed plugin: a refinement of
+        // `io.fs` or a root `nondet` would be the old spelling coming back meaning something
+        // else (ADR-0107).
+        if let Some(why) = retirement_reason(label) {
+            refuse(format!("label '{label}' rejected ({why})"));
+            continue;
+        }
         if !root_allows(label, cand) {
             refuse(format!("label '{label}' rejected (outside vendor root)"));
             continue;
@@ -271,6 +278,10 @@ fn load(
                 refuse(format!("a color of '{name}' is not a string; skipped"));
                 continue;
             };
+            if let Some(why) = retirement_reason(label) {
+                refuse(format!("color '{label}' on '{name}' rejected ({why})"));
+                continue;
+            }
             if steins_catalog::is_core_label(label)
                 || accepted.iter().any(|a| a == label || steins_catalog::subsumes(a, label))
             {
@@ -295,6 +306,17 @@ fn load(
         colors.dedup();
     }
     labels.extend(accepted);
+}
+
+/// Why `label` is refused as a retired spelling, or `None` when it is not one: the retired
+/// node it names or sits under, and what to write instead (ADR-0107).
+fn retirement_reason(label: &str) -> Option<String> {
+    let r = steins_catalog::retired_label_under(label)?;
+    Some(if r.spelling == label {
+        format!("'{label}' was retired, so write {}", r.guidance)
+    } else {
+        format!("under '{}', which was retired, so write {}", r.spelling, r.guidance)
+    })
 }
 
 /// Whether `cand` may register `label` (ADR-0068 §2): a descendant of a core
@@ -494,5 +516,50 @@ mod tests {
         assert!(f.effect_labels("acme_cache_get").is_some());
         assert_eq!(f.notices().len(), 1);
         assert!(f.notices()[0].contains("not a label this plugin registers"), "{:?}", f.notices());
+    }
+
+    /// ADR-0107: after the respelling `io.fs.s3` would pass as a refinement of `io`, so a
+    /// label or a colour under a retired node is refused with the retirement sentence, for an
+    /// explicitly listed plugin as much as for a discovered one.
+    #[test]
+    fn a_label_or_colour_under_a_retired_node_is_refused() {
+        let manifest = r#"{"steins-plugin-api":1,
+            "labels":["io.fs.s3","nondet.cron","acme.cache","io.files.s3"],
+            "effects":{"acme_put":["io.fs.s3"],"acme_tick":["nondet.time"],
+                       "acme_get":["io.files.s3"]}}"#;
+        let t = Tree::new("retired-under");
+        t.install("acme/steins-plugin", PLUGIN_TYPE, Some(manifest));
+        let f = PluginFacts::discover(&t.layout(), None);
+        assert!(f.registry().is_known("acme.cache"), "the rest of the plugin still loads");
+        assert!(f.registry().is_known("io.files.s3"), "a refinement of the new spelling is fine");
+        assert!(!f.registry().is_known("io.fs.s3"));
+        assert!(!f.registry().is_known("nondet.cron"));
+        assert!(f.effect_labels("acme_put").is_none());
+        assert!(f.effect_labels("acme_tick").is_none());
+        assert!(f.effect_labels("acme_get").is_some());
+        assert_eq!(
+            f.notices(),
+            [
+                "plugin acme/steins-plugin: label 'io.fs.s3' rejected (under 'io.fs', which was \
+                 retired, so write io.files)",
+                "plugin acme/steins-plugin: label 'nondet.cron' rejected (under 'nondet', which \
+                 was retired, so write nondeterministic)",
+                "plugin acme/steins-plugin: color 'io.fs.s3' on 'acme_put' rejected (under \
+                 'io.fs', which was retired, so write io.files)",
+                "plugin acme/steins-plugin: color 'nondet.time' on 'acme_tick' rejected \
+                 ('nondet.time' was retired, so write nondeterministic.time)",
+            ]
+        );
+
+        let t = Tree::new("retired-explicit");
+        t.write(
+            "vendor/composer/installed.json",
+            r#"{"packages":[{"name":"acme/steins-plugin","type":"steins-plugin"}]}"#,
+        );
+        t.write(&format!("vendor/acme/steins-plugin/{MANIFEST_FILE}"), manifest);
+        let allow = ["acme/steins-plugin".to_owned()];
+        let f = PluginFacts::discover(&t.layout(), Some(&allow));
+        assert!(!f.registry().is_known("nondet.cron"), "an explicit listing does not reopen it");
+        assert!(!f.registry().is_known("io.fs.s3"));
     }
 }

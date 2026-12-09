@@ -365,7 +365,8 @@ pub(crate) fn analyze_check(req: &CheckRequest<'_>) -> Result<CheckOutcome, Setu
     // `[[policy]]` (ADR-0023), resolved up front: a bad entry is exit 2 too.
     let (policy, unread) =
         policy_from_config(c.paths, c.policy, c.unknown).map_err(SetupError::Config)?;
-    let effects_policy = effects_from_config(effects_cfg, req.no_tolerated_effects);
+    let effects_policy = effects_from_config(effects_cfg, req.no_tolerated_effects)
+        .map_err(SetupError::Config)?;
 
     // Active display surface (ADR-0050 §5), resolved before analysis (config
     // error fails fast, exit 2). Precedence: `--profile` > `[check] profile` > `default`.

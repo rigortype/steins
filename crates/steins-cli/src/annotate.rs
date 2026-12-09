@@ -113,7 +113,14 @@ pub(crate) fn run_annotate(args: &[String]) -> ExitCode {
     };
     let (postures, runtime_warnings) = runtime_from_config(config.runtime);
     let plugin_allow = allow_list(config.plugins);
-    let effects_policy = effects_from_config(config.effects, false);
+    // A retired effect label in `[effects]` is exit 2 here as in `check` (ADR-0107).
+    let effects_policy = match effects_from_config(config.effects, false) {
+        Ok(policy) => policy,
+        Err(e) => {
+            errln!("steins: {e}");
+            return ExitCode::from(2);
+        }
+    };
     let db = SteinsDatabase::default();
     let mut folder = if no_php { SidecarFolder::new(true) } else { SidecarFolder::enabled() };
     let (project, target_file) = load_annotate_project(
