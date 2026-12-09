@@ -7,6 +7,9 @@
 //! which writes a whole line under the stderr lock, so the walk's parallel
 //! workers never interleave inside one. Off, the handle reads no clock and
 //! writes nothing, and a run is byte-identical to one that never had the flag.
+//!
+//! `STEINS_MEMORY_REPORT=1` (`mem.rs`) also turns the channel on, and each
+//! phase line is then followed by a `steins: memory:` line.
 
 use std::time::Duration;
 
@@ -27,12 +30,22 @@ pub(crate) const SLOW_MS_ENV: &str = "STEINS_PROGRESS_SLOW_MS";
 /// The handle for one `check` run: on when `flag` is set or the environment
 /// asks, off otherwise. The environment is read here, once.
 pub(crate) fn progress_for(flag: bool) -> Progress {
-    if !flag && !std::env::var(PROGRESS_ENV).is_ok_and(|v| v == "1") {
+    // The memory report (issue #1206) rides on the phase lines, so it turns the channel on.
+    if !flag && !crate::mem::enabled() && !std::env::var(PROGRESS_ENV).is_ok_and(|v| v == "1") {
         return Progress::off();
     }
     let slow = std::env::var(SLOW_MS_ENV)
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map_or(DEFAULT_SLOW_FILE, Duration::from_millis);
-    Progress::new(|line| errln!("steins: progress: {line}"), slow)
+    Progress::new(
+        |line| {
+            errln!("steins: progress: {line}");
+            // One memory line after each phase line, none after a slow-file line.
+            if let Some((phase, _)) = line.split_once(": ").filter(|(p, _)| *p != "slow file") {
+                crate::mem::report(phase);
+            }
+        },
+        slow,
+    )
 }

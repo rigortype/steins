@@ -41,3 +41,7 @@ steins-sidecar = { path = "../steins-sidecar" }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+
+# `proc_pid_rusage` for the memory report's footprint on macOS (issue #1206).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
