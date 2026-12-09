@@ -153,6 +153,34 @@ tree is data-lossless but not uniformly traversable.
 _Avoid_: format-preserving printing (that names the harder, rejected
 tree-rendering approach)
 
+**Partial application** (PHP 8.6, #1154):
+A call of a named function written with a hole or a rest instead of every
+argument: `f(a, ?, n: ?, ...)`. It builds a closure and runs nothing; the closure takes the
+holes as parameters, in written order. `f(...)` alone is a first-class callable,
+not a partial application, and `new C(1, ?)` is not PHP. Lowered as a closure
+reference that keeps each argument slot as written; a method, static or
+closure-variable callee is not lowered.
+_Avoid_: "partial function application" in code (the RFC's title; the
+construct is not limited to function callees), "curried call" (a partial
+application fixes no left-to-right prefix)
+
+**Hole** (PHP 8.6, #1154):
+A `?` (positional) or `name: ?` (named) argument of a partial application: the
+argument the closure takes in the call's place. A trailing `...` is the **rest**,
+a hole for every parameter still unbound, and is not itself a hole.
+_Avoid_: "placeholder" (the parser's word for `?` and `...` alike), "slot" for
+the hole alone (a slot is a hole or a bound argument)
+
+**Const-receiver write**:
+An assignment to a property of an object a constant holds: `SETTINGS->id = 2;`,
+`Config::DEFAULT->name = 'x';`. Valid since PHP 8.1, where a global `const` may
+be initialised with `new`; a class constant may not be, and holds an object
+only by aliasing a global one (`const DEFAULT = SETTINGS;`). Lowered as a
+statement of its own that the walk reads as a barrier until the constant's
+class is known; a write through a local bound from the constant is a
+different statement.
+_Avoid_: "constant write" (writing the constant itself is a compile error)
+
 ### Execution & coverage
 
 **PHP sidecar**:
