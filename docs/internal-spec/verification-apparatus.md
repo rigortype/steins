@@ -174,6 +174,14 @@ This is why the grammar can be called normatively compatible rather than
 "close": compatibility is measured, not asserted. See
 [`phpdoc-grammar.md`](../type-specification/phpdoc-grammar.md).
 
+The reference is pinned to the `phpdoc-parser` that the current PHPStan release
+ships (`composer.json` holds the exact version; PHPStan 2.4.0 ships 2.6.0). To move
+the pin: `composer update` in the harness, replace
+`reference-tests/TypeParserTest.php` with the new tag's
+`tests/PHPStan/Parser/TypeParserTest.php` verbatim, run `extract-inputs.php` into
+`reference-types.txt` and re-append the hand-added rows that follow the extracted
+ones (the `unset` pins, ADR-0087), then `cargo xtask phpdoc-oracle` and `--check`.
+
 `dump.php --tags` runs one docblock tag per line through the full `PhpDocParser`
 and reports the type and the variable the tag declares (or `INVALID`). The
 `doc-tags` fixtures in `crates/steins-phpdoc/tests` hold those verdicts, and the

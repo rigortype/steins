@@ -31,6 +31,7 @@ use PHPStan\PhpDocParser\Ast\Type\NullableTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\ObjectShapeItemNode;
 use PHPStan\PhpDocParser\Ast\Type\ObjectShapeNode;
 use PHPStan\PhpDocParser\Ast\Type\OffsetAccessTypeNode;
+use PHPStan\PhpDocParser\Ast\Type\TemplateDeclarationTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\ThisTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\TypeNode;
 use PHPStan\PhpDocParser\Ast\Type\UnionTypeNode;
@@ -419,6 +420,29 @@ class TypeParserTest extends TestCase
 					new IdentifierTypeNode('string'),
 					new IdentifierTypeNode('int'),
 					new IdentifierTypeNode('float'),
+				]),
+			],
+			[
+				// "&" only means a reference where a variadic really follows it
+				'string & .5',
+				new IntersectionTypeNode([
+					new IdentifierTypeNode('string'),
+					new ConstTypeNode(new ConstExprFloatNode('.5')),
+				]),
+			],
+			[
+				'string&.5',
+				new IntersectionTypeNode([
+					new IdentifierTypeNode('string'),
+					new ConstTypeNode(new ConstExprFloatNode('.5')),
+				]),
+			],
+			[
+				'string & .5 & int',
+				new IntersectionTypeNode([
+					new IdentifierTypeNode('string'),
+					new ConstTypeNode(new ConstExprFloatNode('.5')),
+					new IdentifierTypeNode('int'),
 				]),
 			],
 			[
@@ -1041,6 +1065,52 @@ class TypeParserTest extends TestCase
 						),
 					],
 					ArrayShapeNode::KIND_NON_EMPTY_LIST,
+				),
+			],
+			[
+				'array{a: int, ...<K of key-of<Config>|int, Config[K]>}',
+				ArrayShapeNode::createUnsealed(
+					[
+						new ArrayShapeItemNode(
+							new IdentifierTypeNode('a'),
+							false,
+							new IdentifierTypeNode('int'),
+						),
+					],
+					new ArrayShapeUnsealedTypeNode(
+						new OffsetAccessTypeNode(new IdentifierTypeNode('Config'), new IdentifierTypeNode('K')),
+						new TemplateDeclarationTypeNode('K', new UnionTypeNode([
+							new GenericTypeNode(
+								new IdentifierTypeNode('key-of'),
+								[new IdentifierTypeNode('Config')],
+								[GenericTypeNode::VARIANCE_INVARIANT],
+							),
+							new IdentifierTypeNode('int'),
+						])),
+					),
+					ArrayShapeNode::KIND_ARRAY,
+				),
+			],
+			[
+				'array{...<K of int>}',
+				new ParserException(
+					'>',
+					Lexer::TOKEN_CLOSE_ANGLE_BRACKET,
+					18,
+					Lexer::TOKEN_COMMA,
+					null,
+					null,
+				),
+			],
+			[
+				'array{...<of, string>}',
+				ArrayShapeNode::createUnsealed(
+					[],
+					new ArrayShapeUnsealedTypeNode(
+						new IdentifierTypeNode('string'),
+						new IdentifierTypeNode('of'),
+					),
+					ArrayShapeNode::KIND_ARRAY,
 				),
 			],
 			[
@@ -1909,9 +1979,9 @@ class TypeParserTest extends TestCase
 			[
 				'+0x10_20|+8e+2 | -0b11',
 				new UnionTypeNode([
-					new ConstTypeNode(new ConstExprIntegerNode('+0x1020')),
+					new ConstTypeNode(new ConstExprIntegerNode('4128')),
 					new ConstTypeNode(new ConstExprFloatNode('+8e+2')),
-					new ConstTypeNode(new ConstExprIntegerNode('-0b11')),
+					new ConstTypeNode(new ConstExprIntegerNode('-3')),
 				]),
 			],
 			[
@@ -2381,6 +2451,74 @@ class TypeParserTest extends TestCase
 				),
 			],
 			[
+				'?(?Foo)',
+				new NullableTypeNode(
+					new NullableTypeNode(
+						new IdentifierTypeNode('Foo'),
+					),
+				),
+			],
+			[
+				'?(?(Foo|Bar))',
+				new NullableTypeNode(
+					new NullableTypeNode(
+						new UnionTypeNode([
+							new IdentifierTypeNode('Foo'),
+							new IdentifierTypeNode('Bar'),
+						]),
+					),
+				),
+			],
+			[
+				'Foo[?(?Bar)]',
+				new OffsetAccessTypeNode(
+					new IdentifierTypeNode('Foo'),
+					new NullableTypeNode(
+						new NullableTypeNode(
+							new IdentifierTypeNode('Bar'),
+						),
+					),
+				),
+			],
+			[
+				'((?Foo) is Bar ? true : false)',
+				new ConditionalTypeNode(
+					new NullableTypeNode(
+						new IdentifierTypeNode('Foo'),
+					),
+					new IdentifierTypeNode('Bar'),
+					new IdentifierTypeNode('true'),
+					new IdentifierTypeNode('false'),
+					false,
+				),
+			],
+			[
+				'((Foo | Bar) is Baz ? true : false)',
+				new ConditionalTypeNode(
+					new UnionTypeNode([
+						new IdentifierTypeNode('Foo'),
+						new IdentifierTypeNode('Bar'),
+					]),
+					new IdentifierTypeNode('Baz'),
+					new IdentifierTypeNode('true'),
+					new IdentifierTypeNode('false'),
+					false,
+				),
+			],
+			[
+				'((Foo & Bar) is Baz ? true : false)',
+				new ConditionalTypeNode(
+					new IntersectionTypeNode([
+						new IdentifierTypeNode('Foo'),
+						new IdentifierTypeNode('Bar'),
+					]),
+					new IdentifierTypeNode('Baz'),
+					new IdentifierTypeNode('true'),
+					new IdentifierTypeNode('false'),
+					false,
+				),
+			],
+			[
 				'(T is Foo ? true : T is Bar ? false : null)',
 				new ConditionalTypeNode(
 					new IdentifierTypeNode('T'),
@@ -2468,6 +2606,87 @@ class TypeParserTest extends TestCase
 					'>',
 					Lexer::TOKEN_CLOSE_ANGLE_BRACKET,
 					13,
+					Lexer::TOKEN_IDENTIFIER,
+					null,
+					null,
+				),
+			],
+			[
+				'class-string-map<T of Foo, T>',
+				new GenericTypeNode(
+					new IdentifierTypeNode('class-string-map'),
+					[
+						new TemplateDeclarationTypeNode('T', new IdentifierTypeNode('Foo')),
+						new IdentifierTypeNode('T'),
+					],
+					[
+						GenericTypeNode::VARIANCE_INVARIANT,
+						GenericTypeNode::VARIANCE_INVARIANT,
+					],
+				),
+			],
+			[
+				'class-string-map<T as Foo, list<T>>',
+				new GenericTypeNode(
+					new IdentifierTypeNode('class-string-map'),
+					[
+						new TemplateDeclarationTypeNode('T', new IdentifierTypeNode('Foo')),
+						new GenericTypeNode(
+							new IdentifierTypeNode('list'),
+							[new IdentifierTypeNode('T')],
+							[GenericTypeNode::VARIANCE_INVARIANT],
+						),
+					],
+					[
+						GenericTypeNode::VARIANCE_INVARIANT,
+						GenericTypeNode::VARIANCE_INVARIANT,
+					],
+				),
+			],
+			[
+				'array<
+					K of key-of<Config>|int,
+					Config[K],
+				>',
+				new GenericTypeNode(
+					new IdentifierTypeNode('array'),
+					[
+						new TemplateDeclarationTypeNode('K', new UnionTypeNode([
+							new GenericTypeNode(
+								new IdentifierTypeNode('key-of'),
+								[new IdentifierTypeNode('Config')],
+								[GenericTypeNode::VARIANCE_INVARIANT],
+							),
+							new IdentifierTypeNode('int'),
+						])),
+						new OffsetAccessTypeNode(new IdentifierTypeNode('Config'), new IdentifierTypeNode('K')),
+					],
+					[
+						GenericTypeNode::VARIANCE_INVARIANT,
+						GenericTypeNode::VARIANCE_INVARIANT,
+					],
+				),
+			],
+			[
+				'Foo<covariant of, of>',
+				new GenericTypeNode(
+					new IdentifierTypeNode('Foo'),
+					[
+						new IdentifierTypeNode('of'),
+						new IdentifierTypeNode('of'),
+					],
+					[
+						GenericTypeNode::VARIANCE_COVARIANT,
+						GenericTypeNode::VARIANCE_INVARIANT,
+					],
+				),
+			],
+			[
+				'Foo<T of>',
+				new ParserException(
+					'>',
+					Lexer::TOKEN_CLOSE_ANGLE_BRACKET,
+					8,
 					Lexer::TOKEN_IDENTIFIER,
 					null,
 					null,
