@@ -203,6 +203,53 @@ fn a_callback_call_binds_the_callee() {
     assert_eq!((b.recv, b.args), (Unplaced, Some(vec![whole(0, LOCAL)])));
 }
 
+/// The closure bindings' receivers of method `name` of the witness class `A`.
+fn rebound_closure_recvs(body: &str, name: &str) -> Vec<RefTarget> {
+    let src = format!(
+        "<?php\nfinal class B {{ public array $items = []; }}\n\
+         final class A {{\n    public array $items = [];\n    {body}\n}}\n"
+    );
+    let row = row(&src, &method("a", name));
+    row.edges
+        .iter()
+        .filter(|s| matches!(s, Sym::Closure(..)))
+        .flat_map(|s| row.bindings[s].iter().map(|b| b.recv))
+        .collect()
+}
+
+/// An aliasing construct may rebind a body-local closure's variable to a closure bound
+/// to another object, which the single-assignment scan does not see: `$f()` is unplaced.
+#[test]
+fn a_closure_an_aliasing_construct_may_rebind_is_unplaced() {
+    // A by-reference capture rebinds `$f` through `$g()` (witness w4).
+    let by_ref_use = rebound_closure_recvs(
+        "public function byRefUse(B $b): void {\n\
+             $f = function (): void { $this->items[] = 1; };\n\
+             $g = function () use (&$f, $b): void { $f = \\Closure::bind($f, $b, B::class); };\n\
+             $g();\n\
+             $f();\n\
+         }",
+        "byRefUse",
+    );
+    assert!(!by_ref_use.is_empty() && !by_ref_use.contains(&This), "{by_ref_use:?}");
+    // `extract()` rebinds it from an array (witness w5).
+    let extracted = rebound_closure_recvs(
+        "public function aliased(B $b, array $v): void {\n\
+             $f = function () { $this->items[] = 1; }; extract($v); $f();\n\
+         }",
+        "aliased",
+    );
+    assert!(!extracted.is_empty() && !extracted.contains(&This), "{extracted:?}");
+    // A reference rebinds it through its alias.
+    let referenced = rebound_closure_recvs(
+        "public function referenced(\\Closure $c): void {\n\
+             $f = function () { $this->items[] = 1; }; $r = &$f; $r = $c; $f();\n\
+         }",
+        "referenced",
+    );
+    assert!(!referenced.is_empty() && !referenced.contains(&This), "{referenced:?}");
+}
+
 /// A callback an invoker calls gets arguments of the invoker's choosing: no binding
 /// reads them, and a closure still runs on the frame's `$this`.
 #[test]
