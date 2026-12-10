@@ -3239,14 +3239,15 @@ fn bound_name(expr: &Expression<'_>) -> Option<String> {
     (name != "this" && !SUPERGLOBALS.contains(&name.as_str())).then_some(name)
 }
 
-/// The plain names an `unset(...)` under `node` unbinds, outside nested function-like
-/// bodies.
-pub(crate) fn unset_names(node: &Node<'_, '_>, out: &mut HashSet<String>) {
+/// The plain names an `unset(...)` under `node` unbinds, each with the byte offset of the
+/// `unset`, outside nested function-like bodies.
+pub(crate) fn unset_names(node: &Node<'_, '_>, out: &mut Vec<(String, u32)>) {
     match node {
         Node::Unset(u) => {
+            let at = to_span(u.span()).start;
             for value in u.values.iter() {
                 if let Expression::Variable(Variable::Direct(dv)) = value {
-                    out.insert(strip_dollar(bytes_to_string(dv.name)));
+                    out.push((strip_dollar(bytes_to_string(dv.name)), at));
                 }
             }
         }
