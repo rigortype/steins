@@ -75,7 +75,7 @@ pub(crate) struct EffectFinding {
     /// (issue #1275); `None` for every other label, and for a `writes-args` no
     /// parameter is named for. Part of `Hash`/`Eq`: one call writing two parameters is
     /// two findings, one group ([`finding_groups`] leaves it out of the key).
-    write: Option<ParamWrite>,
+    pub(crate) write: Option<ParamWrite>,
 }
 
 /// The parameter a `writes-args` finding writes ([`EffectFinding::write`]): its index in

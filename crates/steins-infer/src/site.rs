@@ -20,6 +20,8 @@
 //! throwless call, and both lanes read an operand that may reach user code, and
 //! unseen code (`eval`, an inclusion), as gaps.
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod binding_tests;
 mod contract;
 pub(crate) mod engine;
 pub(crate) mod method;
@@ -474,6 +476,26 @@ impl Binding {
             args.push((index, arg.place));
         }
         Self { recv: places.recv, args: places.args.as_ref().map(|_| args) }
+    }
+
+    /// This binding with each [`RefTarget::ParamObject`] the site recorded checked against
+    /// callee resolution: one whose parameter a call of the frame may take by reference
+    /// (`rebound`) may hold another object by the time the call runs, and is unplaced.
+    pub(crate) fn settled(mut self, rebound: impl Fn(u16) -> bool) -> Self {
+        let settle = |target: &mut RefTarget| {
+            if let RefTarget::ParamObject(param) = *target
+                && rebound(param)
+            {
+                *target = RefTarget::Unplaced;
+            }
+        };
+        settle(&mut self.recv);
+        for (_, place) in self.args.iter_mut().flatten() {
+            settle(&mut place.whole);
+            settle(&mut place.path);
+            settle(&mut place.object);
+        }
+        self
     }
 }
 
