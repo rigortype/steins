@@ -216,8 +216,9 @@ unplaced, never no label:
 | a binding of the calling frame written whole: not a by-ref parameter, not a superglobal, in a frame with no aliasing construct (`preg_match($p, $s, $matches)`, `sort($localRows)`), or a temporary no binding holds (`sort([3, 1])`, and under a path only one shown to hold no object) | none |
 | `$this->p`, `$this` itself under an offset or append (`$this[]`), by any path | `writes-this` |
 | a by-ref parameter of the enclosing function, by any path | `writes-args` |
+| a property of the object a by-value parameter holds, by any path below it (`sort($o->items)`), where no statement of the frame writes the parameter, no call of the frame may take it by reference, and the frame has no other aliasing construct (ADR-0108) | `writes-args` |
 | a superglobal, a static property (`self::$p`, `static::$p`, `Foo::$p`), or a name the frame binds with `global $v;` or `static $v;` when such statements are its only aliasing construct, by any path | `writes-global` |
-| anything else: an offset or append on a frame local or a by-value parameter (`$m[]`, `$o['k']`), a variable of a frame with another aliasing construct, a property of another object, `$$v`, a call result | none, and the gap `unplaced-write` |
+| anything else: an offset or append on a frame local or a by-value parameter (`$m[]`, `$o['k']`), a variable of a frame with another aliasing construct, a property of any other object, `$$v`, a call result | none, and the gap `unplaced-write` |
 
 A write that rebinds the calling frame's own binding carries no label at all: it
 replaces the frame's slot, which no caller holds, and an envelope constrains only what
@@ -229,21 +230,45 @@ over-approximates soundly: the label is `writes-global` though the write lands i
 local the name still was. `#[\Steins\Pure]` and a bare `@phpstan-pure` are therefore
 simply the empty envelope. A root the scan cannot place may land in the frame or in
 state a caller sees, so it is a coverage gap rather than a guess: the summary reads
-`…?`, and `effect.maybe-envelope-exceeded` names it at the `strict` floor. Every write
-the gap leaves unnamed that PHP shows a caller sees is demoted from a definite finding
-to the `strict` floor until a project callee's by-reference writes are judged at the
-call edge (#1261): a property of an object parameter (`sort($o->items)`); an element a
-by-ref `foreach` binds over `$this`'s state or a by-ref parameter (`foreach
-($this->items as &$v) sort($v);`, `foreach ($rows as &$r) sort($r);` with `&$rows`); a
-name a destructuring binds by reference from a by-ref parameter (`[&$a] = $src;`); and
-an offset or append on a by-value parameter (`preg_match($p, $s, $o[])` on an
-`ArrayAccess` `$o`). Two holes predate this and stay open at `contracts`, as silent
-there as before S3 and tracked in #1273: an offset write that lands in a reference
-element of a by-value array (`sort($rows[0])` with the caller passing `[&$x]`), and an
-offset on an `ArrayAccess` parameter (`preg_match($p, $s, $o['k'])`). S3 names both at
-`strict` as `unplaced-write`. The retired `mutate` and `mutate.local` are
+`…?`, and `effect.maybe-envelope-exceeded` names it at the `strict` floor. Three writes
+the gap leaves unnamed that PHP shows a caller sees stay demoted from a definite finding
+to the `strict` floor until a reference the frame binds is read where it must hold
+(#1261): an element a by-ref `foreach` binds over `$this`'s state or a by-ref parameter
+(`foreach ($this->items as &$v) sort($v);`, `foreach ($rows as &$r) sort($r);` with
+`&$rows`), and a name a destructuring binds by reference from a by-ref parameter
+(`[&$a] = $src;`). The rest of the gap's writes are may-writes, and the gap is their
+calibrated grade, not a demotion: an offset or append on a by-value `ArrayAccess`
+parameter (`preg_match($p, $s, $o[])`, `$o['k']`) writes the caller's object only for a
+class whose `offsetGet` returns by reference (PHP 8.6 shows an `ArrayObject` append
+writing nothing, with a notice), and an offset write into an element of a by-value array
+(`sort($rows[0])`) reaches the caller only when the caller built the array with a
+reference element (`[&$x]`). Both stay silent at `contracts` and named at `strict`
+(#1273). The retired `mutate` and `mutate.local` are
 `effect.unknown-label` with the three-way guidance and "nothing: a write into the
 function's own local is no longer an effect".
+
+A project callee's write is judged again at each call to it (ADR-0108). Its `writes-this`
+is a write to the object the call runs it on, and its `writes-args` names the parameter it
+writes and how deep: the parameter itself (`sort($a)`), through an offset or append
+(`$a['k']`), or a property of the object a by-value parameter holds (`sort($o->items)`).
+Crossing the call, the write lands where the call put that receiver or argument, placed by
+the table above, so the caller is labelled as if it had spelled the write itself:
+
+| What the call put there | The callee's write, in the caller |
+| --- | --- |
+| the caller's own variable or by-value parameter written whole (`byref($x)`), a temporary, a `new` (`new Sorted(...)`, `(new Box)->sortOwn()`, `u2(new Box)`), or nothing (an optional by-ref argument left out) | none |
+| `$this` or a property of it (`$this->helper($this->items)`, `u2($this)`, the receiver of `$this->m()`) | `writes-this` |
+| the caller's own by-ref parameter (`byref($a)` with `&$a`) | `writes-args` |
+| a by-value parameter's object, as the table above places it (`u2($p)`, `(string) $b`, `byref($o->items)`) | `writes-args` |
+| a superglobal, a static property, a `global` or `static` name (`byref($_SESSION['k'])`) | `writes-global` |
+| anything else: a local holding an object (`$b = new Box; u2($b)`), a path into a local or by-value parameter (`inner($x['k'])`), a local or by-value parameter the callee writes through a path, a spread, a callback an invoker calls with arguments of its own (`array_walk($xs, …)`), a closure an aliasing construct may rebind | none, and the gap `unplaced-write` at the call |
+
+The report names the caller's label and still the write's origin: `u2() has effect
+writes-args (via sort at line 3)`. A constructor keeps its own `writes-this`, which is
+what `$this->__construct()` and `parent::__construct()` read; only a `new` drops it.
+Summaries keep the bare label, so no `effects:` set names a parameter and the effect
+baseline keeps its version. A declaration cannot name a parameter yet, and a label
+imported from an interface envelope crosses a call unjudged (#1279).
 
 `ffi` is a deliberate top-level escape hatch beside `exit`: FFI runs arbitrary C,
 so the catalog can prove nothing about it. No plain builtin is colored `ffi`

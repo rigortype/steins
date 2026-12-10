@@ -341,9 +341,16 @@ collides with a project user function. See
 Two fixpoints run alongside the walk, over the *resolved call graph* rather than
 the trace, because they must see constructs the trace erases.
 
-**Effects** — `effects(f) = own origins ∪ ⋃ effects(callee)`, monotone to a
-fixpoint, with an exhaustiveness bit tainted by any dynamic or unresolved call.
-Origins come from the structural CST scan, not the trace.
+**Effects** — `effects(f) = own origins ∪ ⋃ judge(effects(callee), binding)`,
+monotone to a fixpoint, with an exhaustiveness bit tainted by any dynamic or
+unresolved call. Origins come from the structural CST scan, not the trace. Each
+call edge carries its **edge binding** (where the call put the callee's receiver
+and each argument, `site::Binding`), and `site::edge::judge` re-places a callee's
+`writes-this` or `writes-args` (a **written parameter**: index and depth) in the
+caller's frame by it; a write it cannot place is the caller's gap `unplaced-write`
+rather than a finding (ADR-0108). The same judgement serves the transitive report
+at a call site and the strict floor's own gaps, so the three cannot disagree. The
+loop-to-`array_map` region purity still joins callee labels unjudged.
 
 **Throws** — `throws(f) = escaping own-throws(f) ∪ ⋃ filter(throws(callee),
 caller-guards)`, the same shape, with catch-guard damming applied per origin and

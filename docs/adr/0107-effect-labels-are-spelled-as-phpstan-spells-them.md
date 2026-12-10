@@ -1,5 +1,11 @@
 # Effect labels are spelled as PHPStan 2.4 spells them
 
+> Pointer 2026-12-10, ADR-0108 (#1276): §4's by-reference bullet and §6's "until #1261" are
+> answered at the call edge. Demotion 1 (`sort($o->items)` on a never-written object parameter)
+> is `writes-args` again; demotions 2-4 wait for #1261's S3; the fifth (`preg_match($p, $s, $o[])`
+> on an `ArrayAccess` parameter) is a may-write and stays the gap. An own variable passed to a
+> project callee's by-reference parameter is no longer a finding.
+
 **Status: the core (§1) is accepted, owner-ratified 2026-12-10; the decisions of §4 are
 PENDING ratification.** Run #1254 (v0.2.0). Slice S1a (#1256) lands the respelling, the
 retired-spelling table, the configuration error and this ADR; slice S2 (#1258) lands the header

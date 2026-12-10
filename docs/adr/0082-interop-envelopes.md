@@ -5,6 +5,9 @@
 > `@phpstan-pure` is the empty envelope, with no tolerated label. A retired spelling keeps the
 > 2026-08-12 reading (unspecified, `effect.interop-unknown-label`).
 
+> Pointer 2026-12-10, ADR-0108 (#1276): §4's parameter list stays reserved; ADR-0108 names what
+> `writes-args($p)` would mean (the parameter the edge judgement reads), and the grammar is #1279.
+
 Issue #303. Status: **accepted 2026-08-11, owner-ratified** (settled in a live
 grilling session with the owner; every decision below is an owner ruling, not a
 delegated draft). **Amends ADR-0006** — the refusal of a docblock effect syntax
