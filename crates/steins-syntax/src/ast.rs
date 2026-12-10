@@ -353,16 +353,17 @@ pub enum RefTarget {
     Global,
     /// Anything the scan cannot place: a variable of a frame with another aliasing
     /// construct, an offset or append path on a by-value parameter or a frame local, a
-    /// property of an object other than `$this`, `$$v`, a call result. No label; the
-    /// call site records the gap `unplaced-write`.
+    /// property of an object other than `$this` or a [`Self::ParamObject`], `$$v`, a call
+    /// result. No label; the call site records the gap `unplaced-write`.
     Unplaced,
     /// A property of the object a by-value parameter holds, where no statement of the
     /// frame writes the parameter and the frame has no aliasing construct: the caller
     /// handed that object in, so the write is the caller's → `writes-args`. Carries the
     /// parameter's index. A site records it before callee resolution, which still rules it
-    /// out where a call of the frame may take the parameter by reference. Only an
-    /// argument's [`ArgPlace::object`] and a receiver's place answer it today (issue
-    /// #1275); appended last so no persisted variant index moves.
+    /// out where a call of the frame may take the parameter by reference. An argument's
+    /// [`ArgPlace::object`] and a receiver's place answer it (issue #1275), and so does
+    /// a by-reference write to `$p->q` or a path under it (U2, ADR-0108); appended last so
+    /// no persisted variant index moves.
     ParamObject(u16),
 }
 

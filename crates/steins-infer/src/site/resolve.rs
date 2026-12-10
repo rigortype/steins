@@ -93,8 +93,9 @@ impl<'a> Resolver<'a, '_, '_> {
         let site = self.site;
         match &site.kind {
             SiteKind::Call { name, callbacks } if callbacks.is_empty() => {
+                let targets = self.ref_targets();
                 let args = CallArgs {
-                    targets: site.ref_targets.as_deref(),
+                    targets: targets.as_deref(),
                     consts: &site.const_args,
                     shapes: site.operands.as_deref(),
                     callbacks: &[],
@@ -160,10 +161,29 @@ impl<'a> Resolver<'a, '_, '_> {
     /// `binding` with each parameter object a call of the frame may rebind unplaced
     /// ([`Binding::settled`]).
     fn settled(&self, binding: Binding) -> Binding {
+        binding.settled(|param| self.rebound(param))
+    }
+
+    /// Whether a call of the frame may take the frame's parameter `param` by reference, so
+    /// that it may hold another object by the time a later call runs.
+    fn rebound(&self, param: u16) -> bool {
         let (cx, frame) = (self.cx, self.frame);
-        binding.settled(|param| {
-            frame.params.get(usize::from(param)).is_none_or(|p| frame.rebound_by_call(cx, &p.name))
-        })
+        frame.params.get(usize::from(param)).is_none_or(|p| frame.rebound_by_call(cx, &p.name))
+    }
+
+    /// The site's by-reference argument targets with each [`RefTarget::ParamObject`] a call
+    /// of the frame may rebind unplaced, as a binding's are ([`Self::settled`]): the U2
+    /// placement of `sort($o->items)` holds only while `$o` is still the caller's object.
+    fn ref_targets(&self) -> Option<Vec<RefTarget>> {
+        let mut targets = self.site.ref_targets.clone()?;
+        for target in &mut targets {
+            if let RefTarget::ParamObject(param) = *target
+                && self.rebound(param)
+            {
+                *target = RefTarget::Unplaced;
+            }
+        }
+        Some(targets)
     }
 
     fn push(&mut self, target: Target) {
@@ -460,7 +480,8 @@ impl<'a> Resolver<'a, '_, '_> {
     /// that is not an invoker.
     fn higher_order(&mut self, name: &NameRef, callbacks: &[(usize, CallbackRef)]) {
         let site = self.site;
-        let targets = Some(site.ref_targets.as_deref().unwrap_or(&[]));
+        let settled = self.ref_targets();
+        let targets = Some(settled.as_deref().unwrap_or(&[]));
         let shapes = Some(site.operands.as_deref().unwrap_or(&[]));
         let invoker = match self.cx.resolve_function(name) {
             FnResolution::Builtin(builtin) => {

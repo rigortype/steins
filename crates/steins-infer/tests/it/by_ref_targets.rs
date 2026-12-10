@@ -4,7 +4,8 @@
 //! arity leg asks whether the argument was supplied, the target leg where its
 //! lvalue root lives. A frame-private variable written whole is no effect; `$this->p`
 //! and `$this[]` are `writes-this`; a by-ref parameter of the enclosing function
-//! `writes-args`; a superglobal, a static property, or a `global` or `static` name
+//! `writes-args`, as is a property of the object a never-written by-value parameter
+//! holds (U2, ADR-0108); a superglobal, a static property, or a `global` or `static` name
 //! `writes-global`; anything else — an offset or append on a local or by-value
 //! parameter included — no label and the gap `unplaced-write`, which only the strict
 //! floor reports.
@@ -171,12 +172,13 @@ fn u1_a_global_imported_target_is_placed_as_writes_global() {
 }
 
 #[test]
-fn u2_a_property_of_an_object_parameter_is_unplaced_until_the_call_edge_judges_it() {
-    // A true positive demoted to the strict floor until #1261.
+fn u2_a_property_of_an_object_parameter_is_writes_args() {
+    // The true positive S3 demoted to the strict floor, placed with the call edge that
+    // judges its callers (ADR-0108): the caller handed the object in.
     let src = format!(
         "<?php\n{BOX}}}\n#[\\Steins\\Pure] function foreign(Box $o): void {{ sort($o->items); }}\n"
     );
-    unplaced_only(&src);
+    exceeded_by(&src, "writes-args");
 }
 
 #[test]
@@ -290,7 +292,7 @@ fn offsets_and_appends_are_peeled_to_their_root() {
 #[test]
 fn a_root_the_scan_cannot_place_is_a_gap_and_no_label() {
     for (param, arg) in [
-        ("object $o", "$o->m"),
+        ("object $o", "$o->m->n"),
         ("", "$this->a->b"),
         ("string $n", "$$n"),
         ("", "g()['k']"),
@@ -385,11 +387,19 @@ fn table_this_under_any_path_is_writes_this() {
 
 #[test]
 fn table_another_object_s_property_is_unplaced() {
-    for (param, arg) in [("C $o", "$o->d"), ("C $o", "$o->d['k']"), ("", "$this->q->d")] {
-        unplaced_only(&pure_row(param, "", arg));
-    }
+    unplaced_only(&pure_row("", "", "$this->q->d"));
+    // A parameter the frame writes may hold another object (U2r).
+    unplaced_only(&pure_row("C $o", "$o = clone $o;", "$o->d"));
     // R4: `$x = $this` is an alias the scan does not follow.
     unplaced_only(&pure_row("", "$x = $this;", "$x->d"));
+}
+
+#[test]
+fn table_a_never_written_object_parameter_s_property_is_writes_args() {
+    // U2 (ADR-0108): the caller handed the object in.
+    for arg in ["$o->d", "$o->d['k']", "$o->d[]"] {
+        exceeded_by(&pure_row("C $o", "", arg), "writes-args");
+    }
 }
 
 #[test]

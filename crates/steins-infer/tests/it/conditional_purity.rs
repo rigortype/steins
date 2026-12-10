@@ -163,10 +163,17 @@ fn pure_unless_parameter_passed_is_a_userland_out_param_row() {
     // Passed into a root the scan cannot place: no label, and the gap says why.
     let unplaced = format!(
         "<?php\n{MATCHER}function f(object $o, string $s): bool \
-         {{ return matches('/a/', $s, $o->m); }}\n"
+         {{ $o = clone $o; return matches('/a/', $s, $o->m); }}\n"
     );
     let s = summary(&unplaced, "f");
     assert!(s.labels.is_empty() && s.gaps.contains(&"unplaced-write"), "{s:?}");
+
+    // A property of a never-written object parameter is the caller's (ADR-0108).
+    let param = format!(
+        "<?php\n{MATCHER}function f(object $o, string $s): bool \
+         {{ return matches('/a/', $s, $o->m); }}\n"
+    );
+    assert_eq!(summary(&param, "f").labels, ["writes-args"]);
 }
 
 #[test]

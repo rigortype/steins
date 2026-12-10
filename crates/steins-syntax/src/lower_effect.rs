@@ -293,7 +293,8 @@ fn const_arg_of(expr: &Expression<'_>) -> Option<CallTarget> {
 /// | `$p`, a by-reference parameter | ByRefParam: the caller's binding | ByRefParam: reached from the caller's binding |
 /// | `$this` | This (PHP refuses to rebind it) | This: its `ArrayAccess` methods |
 /// | `$this->p` | This | This (an object `p` holds, too: the residue below) |
-/// | `$o->p`, another object's property | Unplaced: the object is shared (#1261) | Unplaced |
+/// | `$o->p`, `$o` a by-value parameter no statement writes, no aliasing construct | ParamObject: the caller's object (ADR-0108) | ParamObject |
+/// | `$o->p`, any other object's property | Unplaced: the object is shared (#1261) | Unplaced |
 /// | `$this->p->q` | Unplaced: the object `p` holds is shared | Unplaced |
 /// | `Foo::$p`, `self::$p`, `static::$p` | Static: shared by every call | Static |
 /// | a superglobal, `$GLOBALS['k']` | Superglobal | Superglobal |
@@ -345,6 +346,12 @@ pub(crate) fn ref_target_at(expr: &Expression<'_>, depth: Depth, cx: &EffectScan
             }
         }
         Expression::Access(Access::Property(pa)) if is_this_expr(pa.object) => RefTarget::This,
+        // U2 (ADR-0108): a property of the object a never-written by-value parameter holds,
+        // and paths under it, is the caller's object.
+        Expression::Access(Access::Property(pa)) => match object_place(pa.object, cx) {
+            target @ RefTarget::ParamObject(_) => target,
+            _ => RefTarget::Unplaced,
+        },
         Expression::Access(Access::StaticProperty(_)) => RefTarget::Static,
         expr if is_temporary(expr) && (!peeled || object_free(expr)) => RefTarget::Local,
         _ => RefTarget::Unplaced,
