@@ -53,7 +53,7 @@ A Steins label is upstream's name, a child of one, or a documented extension roo
 | `exit`, `io`, `io.db`, `io.input`, `io.output`, `io.output.{buffer,stdout,stderr}`, `io.process` | unchanged | upstream's name, or a Steins child of it | - | - |
 | `global` (an ancestor, never an entry) | none | no single parent exists | S1a | `reads-global and writes-global (there is no single label for both)` |
 | `global.read` | `reads-global` | rename | S1a | `reads-global` |
-| `global.read.setting` | none; `ini_get_all`'s row becomes `reads-global` | parent collapsed | S1a | `reads-global, or the cells you mean: reads-global.locale, .precision, .timezone, .encoding, .env, .ini` |
+| `global.read.setting` | none; `ini_get_all`'s row becomes `reads-global` | parent collapsed | S1a | `reads-global, or the cells you mean: reads-global.locale, .precision, .timezone, .encoding, .mbstring, .env, .ini` |
 | `global.read.setting.{locale,precision,timezone,env,encoding,ini}` | `reads-global.{...}` | rename, one level flatter | S1a | `reads-global.<cell>` |
 | `global.write` | `writes-global` | rename | S1a | `writes-global` |
 | `global.write.setting` | none (no row carries it) | parent collapsed | S1a | `writes-global, or the cells you mean: writes-global.locale, ...` |

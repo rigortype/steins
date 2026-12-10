@@ -136,7 +136,7 @@ fn a_retired_spelling_in_the_effects_table_is_exit_2_with_the_retirement_sentenc
             "[effects]\ntolerated = [\"global.read.setting\"]\n",
             "steins.toml [effects] tolerated: effect label 'global.read.setting' was retired, so \
              write reads-global, or the cells you mean: reads-global.locale, .precision, \
-             .timezone, .encoding, .env, .ini",
+             .timezone, .encoding, .mbstring, .env, .ini",
         ),
         (
             "[effects]\ntolerated = [\"nondet.time\"]\n",
