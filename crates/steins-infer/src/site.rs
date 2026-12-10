@@ -444,8 +444,9 @@ pub(crate) struct Binding {
     /// | `$p->m()`, `$this->p->m()` | no edge | a declared receiver (ADR-0067) |
     /// | `self::`, `parent::`, `C::m()` | This | an instance callee forwards the frame's `$this`; a static one has none |
     /// | `new C(...)`, `new class(...) extends C {}` | Local | the object `new` made; an anonymous class's own constructor is a gap, no edge |
-    /// | `$f()` over a body-local closure | This | a closure literal is bound to the frame's `$this`, and the scan resolved it only where nothing rebinds `$f` |
-    /// | a closure an invoker (`array_map`) calls | This | an engine function never rebinds a closure |
+    /// | `$f()` over a body-local closure, in a frame with no aliasing construct | This | a closure literal is bound to the frame's `$this`, and the scan resolved it only where no direct write rebinds `$f` |
+    /// | `$f()` over a body-local closure, in an aliasing frame (`use (&$f)`, `$r = &$f`, `extract()`, `$$v`, `global`, `static`) | Unplaced | the construct may rebind `$f` to a closure bound to another object |
+    /// | a closure an invoker (`array_map`) calls | This | the closure is a literal argument, no variable an aliasing construct could rebind, and an engine function never rebinds a closure |
     /// | a closure a `@pure-unless-callable-is-impure` callee calls | Unplaced | its body may rebind it (`Closure::bind`, `->call($o)`) |
     /// | `__call` for `(new C)->missing()` | Local | as `->m()` on it |
     /// | `__call` / `__callStatic` for `C::missing()`, `parent::missing()` | This | as `C::m()` |

@@ -150,10 +150,13 @@ pub(super) fn function_call(fc: &FunctionCall<'_>, sx: &SiteScope<'_>, out: &mut
         let var = direct_var_callee(fc);
         if let Some(cbref) = var.as_ref().and_then(|v| cx.locals.get(v).cloned()) {
             // `$fn()` resolved to a body-local single-assignment closure. A closure defined
-            // in the frame runs on the frame's `$this`.
+            // in the frame runs on the frame's `$this`, unless an aliasing construct
+            // (`use (&$fn)`, `$r = &$fn`, `extract()`, `$$v`) may have rebound `$fn` to
+            // a closure bound to another object: the single assignment counts direct
+            // writes only.
             let recv = match cbref {
-                CallbackRef::Closure(_) => RefTarget::This,
-                CallbackRef::Named(_) => RefTarget::Unplaced,
+                CallbackRef::Closure(_) if !cx.frame_aliased => RefTarget::This,
+                CallbackRef::Closure(_) | CallbackRef::Named(_) => RefTarget::Unplaced,
             };
             let mut site = sx.site(to_span(fc.span()), SiteKind::Callback { cbref });
             site.args = coerce::call_args(&fc.argument_list, sx);
