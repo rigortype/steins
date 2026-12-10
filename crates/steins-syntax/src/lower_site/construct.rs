@@ -6,9 +6,10 @@ use mago_syntax::cst::{Match, MatchArm, Node, Variable};
 
 use super::{SiteScope, scan_sites};
 use crate::ast::{
-    ConstructKind, ExitKeyword, IncludeKeyword, OutputKeyword, SiteKind, SiteOrigin, StateConstruct,
+    ConstArgs, ConstructKind, ExitKeyword, IncludeKeyword, OutputKeyword, SiteKind, SiteOrigin,
+    StateConstruct,
 };
-use crate::lower_effect::{is_superglobal, property_write_span};
+use crate::lower_effect::{is_superglobal, promoted_reference_spans, property_write_span};
 use crate::to_span;
 
 /// A `match` with no `default` arm, which can raise `\UnhandledMatchError`
@@ -85,6 +86,28 @@ fn state(node: &Node<'_, '_>, sx: &SiteScope<'_>, out: &mut Vec<SiteOrigin>) -> 
         }
     }
     false
+}
+
+/// A constructor's by-reference promoted parameters, each a
+/// [`StateConstruct::PropertyWrite`] at the parameter: it binds the property's slot to the
+/// caller's variable before the body runs (ADR-0108 §4).
+pub(crate) fn promoted_reference_sites(
+    params: &mago_syntax::cst::FunctionLikeParameterList<'_>,
+) -> Vec<SiteOrigin> {
+    let kind = SiteKind::Construct(ConstructKind::State(StateConstruct::PropertyWrite));
+    promoted_reference_spans(params)
+        .into_iter()
+        .map(|span| SiteOrigin {
+            span: to_span(span),
+            kind: kind.clone(),
+            guards: Vec::new(),
+            operands: None,
+            ref_targets: None,
+            const_args: ConstArgs::default(),
+            args: Vec::new(),
+            places: None,
+        })
+        .collect()
 }
 
 /// Append a [`StateConstruct`] site at `span`.

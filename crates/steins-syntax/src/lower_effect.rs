@@ -1069,66 +1069,123 @@ pub(crate) fn is_superglobal(name: &[u8]) -> bool {
 /// includes a by-reference `foreach` over a property, whose elements the loop
 /// variable aliases.
 ///
-/// `constructor` is ADR-0055's constructor-creation exemption (point 13, #313),
-/// applied to **exhaustiveness only**: inside a `__construct` body, a write whose
-/// base is literally `$this` is initialization rather than state the call
-/// changes, so it records nothing. It mirrors the exclusion PHPStan's
-/// `ClassMethodHandler` makes for a property assignment in the declaring class's
-/// constructor, and so covers exactly the writes PHPStan reports there as a
-/// property assignment — an assignment of any operator, `++`/`--`, a write or
-/// `unset` through an offset, a destructuring or `foreach` target, and a
-/// `foreach` by reference over the property, which PHPStan reports nothing for.
-/// Two `$this` writes stay recorded, because PHPStan reports each under another
-/// identifier its constructor exclusion does not reach: `unset($this->p)`
-/// (`propertyUnset`) and a `&` binding of `$this->p` (`propertyAssignByRef`).
-/// So is `$self = $this; $self->p = …` (the base is not literally `$this`), a
-/// write to another object's property, and a `$this` write in a closure or arrow
-/// function defined in the constructor, which can run after construction.
+/// `constructor` is ADR-0055's constructor-creation exemption (point 13, #313) as ADR-0108
+/// §4 narrows it, applied to **exhaustiveness only**: inside a `__construct` body, a write
+/// that replaces or rearranges a slot of `$this` whole is initialization of an object no
+/// caller held, so it records nothing. The call edge drops a fresh object's whole-property
+/// writes on the same ground ([`crate::ast::RefTarget::Fresh`]), so the exemption covers
+/// exactly what leaves the slot its own and nothing that could make it the caller's:
+///
+/// | form, base literally `$this`, in a constructor | recorded |
+/// |---|---|
+/// | `$this->p = v`, `op=`, `??=`, `++`/`--` | no: the slot's own value |
+/// | `foreach (.. as $this->p)`, `[$this->a, $this->b] = v`, by value | no |
+/// | `$this->p[] = v`, one append straight on the property | no: the slot's own array |
+/// | `$this->p = &$x`, `$this->p['k'] = &$x`, `[&$this->p] = v`, `foreach (.. as &$this->p)` | yes: binds the slot |
+/// | `$this->p['k'] = v`, `op=`, `++`, `$this->p['k'][] = v` | yes: may write through a reference element |
+/// | `foreach ($this->p as &$v)`, `$r = &$this->p` | yes: aliases the slot or its elements |
+/// | `unset($this->p)`, `unset($this->p['k'])` | yes |
+///
+/// A by-reference promoted parameter binds its slot before the first statement
+/// ([`promoted_reference_spans`]). `$self = $this; $self->p = …` (the base is not
+/// literally `$this`), a write to another object's property, and a `$this` write in a
+/// closure or arrow function defined in the constructor, which can run after
+/// construction, stay recorded.
 pub(crate) fn property_write_span(node: &Node<'_, '_>, constructor: bool) -> Option<mago_span::Span> {
-    let written = |e: &Expression<'_>, exempt: bool| writes_property(e, exempt).then(|| e.span());
+    let written = |e: &Expression<'_>, exempt: Exempt| writes_property(e, exempt).then(|| e.span());
+    let slot = if constructor { Exempt::Slot } else { Exempt::None };
     match node {
-        Node::Assignment(a) => written(a.lhs, constructor),
+        Node::Assignment(a) => {
+            let binds = matches!(
+                a.rhs.unparenthesized(),
+                Expression::UnaryPrefix(u) if matches!(u.operator, UnaryPrefixOperator::Reference(_))
+            );
+            let exempt = match (constructor, binds) {
+                (true, false) if a.operator.is_assign() => Exempt::SlotOrAppend,
+                (true, false) => Exempt::Slot,
+                _ => Exempt::None,
+            };
+            written(a.lhs, exempt)
+        }
         Node::UnaryPrefix(u) => match u.operator {
             UnaryPrefixOperator::PreIncrement(_) | UnaryPrefixOperator::PreDecrement(_) => {
-                written(u.operand, constructor)
+                written(u.operand, slot)
             }
-            UnaryPrefixOperator::Reference(_) => written(u.operand, false),
+            UnaryPrefixOperator::Reference(_) => written(u.operand, Exempt::None),
             _ => None,
         },
         // `$x++` / `$x--`, the only postfix operators, write their operand.
-        Node::UnaryPostfix(u) => written(u.operand, constructor),
-        // Unsetting a whole property is never exempt; unsetting through an offset is.
-        Node::Unset(u) => u.values.iter().find_map(|v| {
-            let whole = matches!(v.unparenthesized(), Expression::Access(Access::Property(_)));
-            written(v, constructor && !whole)
-        }),
+        Node::UnaryPostfix(u) => written(u.operand, slot),
+        // An `unset` is never exempt: a whole property leaves the slot undefined, and an
+        // offset may write through a reference element below it.
+        Node::Unset(u) => u.values.iter().find_map(|v| written(v, Exempt::None)),
         Node::Foreach(fe) => {
             let target = &fe.target;
-            let aliased =
-                if target.value().is_reference() { written(fe.expression, constructor) } else { None };
+            let by_ref = target.value().is_reference();
+            let aliased = if by_ref { written(fe.expression, Exempt::None) } else { None };
+            let value = if by_ref { Exempt::None } else { slot };
             aliased
-                .or_else(|| target.key().and_then(|k| written(k, constructor)))
-                .or_else(|| written(target.value(), constructor))
+                .or_else(|| target.key().and_then(|k| written(k, slot)))
+                .or_else(|| written(target.value(), value))
         }
         _ => None,
     }
+}
+
+/// The spans of a constructor's by-reference promoted parameters (ADR-0108 §4): each binds
+/// its property's slot to the caller's variable before the first statement runs, as
+/// `$this->p = &$p` would, so each is a [`crate::ast::StateConstruct::PropertyWrite`].
+pub(crate) fn promoted_reference_spans(
+    params: &mago_syntax::cst::FunctionLikeParameterList<'_>,
+) -> Vec<mago_span::Span> {
+    params
+        .parameters
+        .iter()
+        .filter(|p| p.is_promoted_property() && p.is_reference())
+        .map(HasSpan::span)
+        .collect()
+}
+
+/// Which writes through `$this` a constructor's [`property_write_span`] leaves
+/// unrecorded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Exempt {
+    /// None: every property write is recorded.
+    None,
+    /// `$this->p` written whole.
+    Slot,
+    /// `$this->p` written whole, or one append straight on it (`$this->p[] = v`).
+    SlotOrAppend,
 }
 
 /// Whether an lvalue's write lands in an instance property. Offsets peel down to
 /// the base written through (`$o->p[] = …` and `$o->p['k'] = …` write `$o->p`),
 /// a property access there is the write (`$a[0]->p = …` included), and a
 /// destructuring pattern asks each of its targets. An offset's *index* is a read.
-/// `exempt_this` exempts a property whose object is literally `$this` — the
-/// constructor exemption of [`property_write_span`], decided per target.
-fn writes_property(lvalue: &Expression<'_>, exempt_this: bool) -> bool {
-    let each = |element: &ArrayElement<'_>| element_writes_property(element, exempt_this);
-    let mut cur = lvalue.unparenthesized();
+/// `exempt` leaves out the constructor's own slot writes of [`property_write_span`],
+/// decided per target: only `$this->p` itself, and under [`Exempt::SlotOrAppend`] one
+/// append on it, never a path through it.
+fn writes_property(lvalue: &Expression<'_>, exempt: Exempt) -> bool {
+    let each = |element: &ArrayElement<'_>| element_writes_property(element, exempt);
+    let this_slot = |e: &Expression<'_>| {
+        matches!(e.unparenthesized(), Expression::Access(Access::Property(pa)) if is_this_expr(pa.object))
+    };
+    let top = lvalue.unparenthesized();
+    if exempt != Exempt::None && this_slot(top) {
+        return false;
+    }
+    if exempt == Exempt::SlotOrAppend
+        && let Expression::ArrayAppend(ap) = top
+        && this_slot(ap.array)
+    {
+        return false;
+    }
+    let mut cur = top;
     loop {
         cur = match cur {
             Expression::ArrayAccess(aa) => aa.array.unparenthesized(),
             Expression::ArrayAppend(ap) => ap.array.unparenthesized(),
-            Expression::Access(Access::Property(pa)) => return !(exempt_this && is_this_expr(pa.object)),
-            Expression::Access(Access::NullSafeProperty(_)) => return true,
+            Expression::Access(Access::Property(_) | Access::NullSafeProperty(_)) => return true,
             Expression::Array(a) => return a.elements.iter().any(each),
             Expression::LegacyArray(a) => return a.elements.iter().any(each),
             Expression::List(l) => return l.elements.iter().any(each),
@@ -1137,11 +1194,13 @@ fn writes_property(lvalue: &Expression<'_>, exempt_this: bool) -> bool {
     }
 }
 
-/// [`writes_property`] for one destructuring target; a key is a read.
-fn element_writes_property(element: &ArrayElement<'_>, exempt_this: bool) -> bool {
+/// [`writes_property`] for one destructuring target; a key is a read, and a target a
+/// destructuring binds by reference (`[&$this->p] = $src`) is never exempt.
+fn element_writes_property(element: &ArrayElement<'_>, exempt: Exempt) -> bool {
+    let slot = if exempt == Exempt::None { Exempt::None } else { Exempt::Slot };
     match element {
-        ArrayElement::KeyValue(kv) => writes_property(kv.value, exempt_this),
-        ArrayElement::Value(v) => writes_property(v.value, exempt_this),
+        ArrayElement::KeyValue(kv) => writes_property(kv.value, slot),
+        ArrayElement::Value(v) => writes_property(v.value, slot),
         ArrayElement::Variadic(_) | ArrayElement::Missing(_) => false,
     }
 }

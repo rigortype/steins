@@ -1029,9 +1029,10 @@ fn scans_structural_state_constructs() {
     assert_eq!(states("$x = $o->p; $a[$o->p] = 1; foreach ($o->p as $v) {}"), vec![]);
 }
 
-/// ADR-0055's constructor-creation exemption (#313), for exhaustiveness only: a
-/// `__construct` body's write whose base is literally `$this` records nothing,
-/// where PHPStan's constructor exclusion reaches it; every other write stays.
+/// ADR-0055's constructor-creation exemption (#313) as ADR-0108 §4 narrows it, for
+/// exhaustiveness only: a `__construct` body's write that replaces or rearranges a slot of
+/// literally `$this` whole records nothing; a binding of the slot, a write through an offset
+/// of it and a by-reference `foreach` over it stay, as does every other write.
 #[test]
 fn a_constructor_initializing_this_records_no_property_write() {
     use steins_syntax::StateConstruct as S;
@@ -1061,11 +1062,8 @@ fn a_constructor_initializing_this_records_no_property_write() {
         "$this->p++;",
         "--$this->p;",
         "$this->q[] = 1;",
-        "$this->q['k'] = 1;",
-        "unset($this->q['k']);",
         "[$this->p, $x] = $a;",
         "foreach ($a as $this->p) {}",
-        "foreach ($this->q as &$v) { $v = 0; }",
     ] {
         assert_eq!(writes("__construct", init), Vec::<String>::new(), "{init}");
         assert_eq!(writes("__CONSTRUCT", init), Vec::<String>::new(), "{init}, any case");
@@ -1078,9 +1076,33 @@ fn a_constructor_initializing_this_records_no_property_write() {
         ("unset($this->p);", "$this->p"),
         ("$r = &$this->p;", "$this->p"),
         ("[$this->p, $o->p] = $a;", "[$this->p, $o->p]"),
+        ("$this->p = &$o;", "$this->p"),
+        ("$this->q['k'] = &$o;", "$this->q['k']"),
+        ("$this->q['k'] = 1;", "$this->q['k']"),
+        ("$this->q['k'] += 1;", "$this->q['k']"),
+        ("$this->q['k']++;", "$this->q['k']"),
+        ("$this->q['k'][] = 1;", "$this->q['k'][]"),
+        ("$this->q[] += 1;", "$this->q[]"),
+        ("unset($this->q['k']);", "$this->q['k']"),
+        ("[$this->q['k']] = $a;", "[$this->q['k']]"),
+        ("foreach ($this->q as &$v) { $v = 0; }", "$this->q"),
+        ("foreach ($a as &$this->p) {}", "$this->p"),
     ] {
         assert_eq!(writes("__construct", write), [lvalue], "{write}");
     }
+    // A by-reference promoted parameter binds its slot before the body runs.
+    let src = "<?php class C { public function __construct(public array &$p, public array $q) {} }";
+    let tree = SourceTree::parse(src);
+    let promoted: Vec<&str> = derive_effect_origins(&tree.classes()[0].methods[0].sites)
+        .iter()
+        .filter_map(|o| match o {
+            EffectOrigin::State { construct: S::PropertyWrite, span } => {
+                Some(&src[span.start as usize..span.end as usize])
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(promoted, ["public array &$p"]);
     let src = "<?php class C { public $p; public function __construct() { $f = function () { $this->p = 1; }; $f(); } }";
     let tree = SourceTree::parse(src);
     let closure_writes = tree.scopes().iter().any(|s| {
