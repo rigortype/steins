@@ -406,19 +406,17 @@ fn a_spread_argument_list_is_the_gap() {
 }
 
 #[test]
-fn every_argument_bound_to_a_variadic_parameter_is_judged() {
+fn a_write_below_a_variadic_parameter_names_no_argument() {
     let lib = "/** @param list<int> ...$xs */\n\
         function each_first(array &...$xs): void { sort($xs[0]); }\n";
-    // A path write through the variadic array lands in one of the arguments: a by-ref
-    // parameter among them is the caller's, and a local through a path is the gap.
+    // A path write through the variadic array lands in an argument at an index the
+    // finding does not carry: the gap, never a definite finding, even with a by-ref
+    // parameter among the arguments (ADR-0108 §2).
     let src = format!(
         "<?php\n{lib}#[\\Steins\\Pure] function f(array &$a, array $b): void \
          {{ each_first($b, $a); }}\n"
     );
-    let found = exceeded(&src);
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert!(found[0].message.contains("has effect writes-args"), "{found:#?}");
-    assert_eq!(unplaced(&src).len(), 1, "{:#?}", unplaced(&src));
+    unplaced_only(&src);
 }
 
 #[test]

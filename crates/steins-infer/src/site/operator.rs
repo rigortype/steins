@@ -192,14 +192,14 @@ struct Operator<'a, 'f> {
 
 /// Where a write to the `$this` of a method the engine runs on an operand lands in the
 /// calling frame (issue #1275), from what the lowering named the operand's class by:
-/// `$this` is the frame's own; `new Foo` (the one class-name operand) is an object
-/// nothing held before; a never-written by-value parameter holds the caller's object;
+/// `$this` is the frame's own; `new Foo` (the one class-name operand) is the fresh object
+/// a `new` made ([`RefTarget::Fresh`]); a never-written by-value parameter holds the caller's object;
 /// anything else is unplaced. A never-written name is the lowering's
 /// ([`EffectRecv::Var`]), or the resolver's for a parameter no call rebinds.
 fn receiver_place(frame: &Frame<'_>, receiver: Option<&EffectRecv>) -> RefTarget {
     match receiver {
         Some(EffectRecv::This) => RefTarget::This,
-        Some(EffectRecv::ClassName(_)) => RefTarget::Local,
+        Some(EffectRecv::ClassName(_)) => RefTarget::Fresh,
         Some(EffectRecv::Var(name)) => frame
             .params
             .iter()

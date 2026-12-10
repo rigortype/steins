@@ -55,7 +55,7 @@ use super::{
 use crate::Sym;
 use crate::cx::Cx;
 use crate::project::{FnResolution, Site};
-use crate::purity::{DeclaredBound, ParamWrite, resolve_declared_bound};
+use crate::purity::{DeclaredBound, WriteAt, resolve_declared_bound};
 use crate::throws::last_segment;
 
 /// Resolve one site for a lane: what runs there, what it may reach, and why the
@@ -250,7 +250,7 @@ impl<'a> Resolver<'a, '_, '_> {
         &mut self,
         builtin: &str,
         spelled: &str,
-        (labels, writes): (Vec<&'static str>, Vec<ParamWrite>),
+        (labels, writes): (Vec<&'static str>, Vec<WriteAt>),
         throws: &'static [&'static str],
     ) {
         if labels.is_empty() && throws.is_empty() {
@@ -407,7 +407,7 @@ impl<'a> Resolver<'a, '_, '_> {
         if let Some(gap) = setting::ini_value_read(read, builtin, value, &mut labels) {
             self.gap(gap);
         }
-        let writes = engine::out_param_writes(builtin, args.targets, self.site.places.as_ref());
+        let writes = engine::out_write_ats(builtin, args.targets, self.site.places.as_ref());
         self.writing_hit(builtin, name.simple(), (labels, writes), &[]);
         let reach =
             builtin_reach(self.cx, self.frame, builtin, (args.shapes, Some(args.consts)), &[]);
@@ -517,7 +517,7 @@ impl<'a> Resolver<'a, '_, '_> {
             {
                 self.gap(gap);
             }
-            let writes = engine::out_param_writes(&builtin, targets, site.places.as_ref());
+            let writes = engine::out_write_ats(&builtin, targets, site.places.as_ref());
             self.writing_hit(&builtin, name.simple(), (labels, writes), &[]);
         } else {
             let call = Some((site.ref_targets.as_ref().map(Vec::len), &site.const_args));

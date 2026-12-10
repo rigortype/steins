@@ -156,9 +156,11 @@ impl<'a> Operator<'a, '_> {
         if bound.exact && (!chain.closed || chain.hooks(None)) {
             return self.gap();
         }
-        // `__clone`, and `clone with`'s `__set`, run on the copy, not on the operand: an
-        // object the expression made, which nothing held before it.
-        let operand = std::mem::replace(&mut self.recv, RefTarget::Local);
+        // `__clone`, and `clone with`'s `__set`, run on the copy, not on the operand. The
+        // copy shares the original's reference slots and reference elements, and whatever
+        // bound them need not be a callee of this frame, so no row the frame inherits
+        // vouches for it: the receiver is unplaced (ADR-0108 §4).
+        let operand = std::mem::replace(&mut self.recv, RefTarget::Unplaced);
         self.optional(bound, &chain, "__clone");
         if self.construct == C::CloneWith {
             self.optional(bound, &chain, "__set");

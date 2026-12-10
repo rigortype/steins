@@ -72,26 +72,29 @@ pub(crate) struct EffectFinding {
     /// leg 2 of the discharge rule a *must* over paths rather than a may: the
     /// copies are all present, and [`finding_groups`] quantifies over them.
     attributed: BTreeSet<String>,
-    /// Which of the unit's parameters a `writes-args` finding writes, and how deep
-    /// (issue #1275); `None` for every other label, and for a `writes-args` no
-    /// parameter is named for. Part of `Hash`/`Eq`: one call writing two parameters is
-    /// two findings, one group ([`finding_groups`] leaves it out of the key). A copy
-    /// crossing an edge into a caller names the caller's parameter the edge's binding
-    /// places it in ([`edge::judge`], ADR-0108), since the callee's index means nothing
-    /// there.
-    pub(crate) write: Option<ParamWrite>,
+    /// Where a write finding lands in the unit's frame (issue #1275, ADR-0108 §2): for
+    /// `writes-args` the parameter and how deep, for `writes-this` how deep below
+    /// `$this`; `None` for every other label, and for a write no depth is known for (an
+    /// engine method's row), which the call edge reads as [`Depth::Deep`]. Part of
+    /// `Hash`/`Eq`: one call writing two parameters is two findings, one group
+    /// ([`finding_groups`] leaves it out of the key). A copy crossing an edge into a
+    /// caller names where the edge's binding places it in the caller's frame
+    /// ([`edge::judge`]), since the callee's index means nothing there.
+    pub(crate) write: Option<WriteAt>,
 }
 
-/// The parameter a `writes-args` finding writes ([`EffectFinding::write`]): its index in
-/// the unit's parameter list, and how far below the parameter the write reaches.
+/// Where a write finding lands ([`EffectFinding::write`]): for `writes-args` the index of
+/// the parameter in the unit's parameter list, `None` for `writes-this`; and how far below
+/// the parameter, or below `$this`, the write reaches (`Object` or `Deep` for
+/// `writes-this`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(
     not(target_arch = "wasm32"),
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields)
 )]
-pub(crate) struct ParamWrite {
-    pub(crate) param: u16,
+pub(crate) struct WriteAt {
+    pub(crate) param: Option<u16>,
     pub(crate) depth: Depth,
 }
 
@@ -113,7 +116,7 @@ impl EffectFinding {
 
     /// This finding re-placed in a caller's frame (ADR-0108): the label and parameter the
     /// call edge names for it, with its origin, line, path and attribution kept.
-    pub(crate) fn placed(&self, label: &str, write: Option<ParamWrite>) -> Self {
+    pub(crate) fn placed(&self, label: &str, write: Option<WriteAt>) -> Self {
         Self { label: label.to_owned(), write, ..self.clone() }
     }
 }
@@ -525,13 +528,19 @@ fn hit_findings(cx: &Cx, span: Span, hit: &Hit, policy: &EffectsPolicy) -> Vec<E
         let (origin, path) = (hit.origin.clone(), cx.path().to_owned());
         let finding = EffectFinding::direct((*label).to_owned(), origin, line, path)
             .attributed_by(&attributed);
-        // A `writes-args` through by-ref arguments is one finding per parameter written.
-        if *label == "writes-args" && !hit.writes.is_empty() {
-            findings.extend(
-                hit.writes.iter().map(|&w| EffectFinding { write: Some(w), ..finding.clone() }),
-            );
-        } else {
+        // A write through by-ref arguments is one finding per place written: a
+        // `writes-args` per parameter, a `writes-this` per depth.
+        let placed: Vec<WriteAt> = (hit.writes.iter().copied())
+            .filter(|w| match *label {
+                "writes-args" => w.param.is_some(),
+                "writes-this" => w.param.is_none(),
+                _ => false,
+            })
+            .collect();
+        if placed.is_empty() {
             findings.push(finding);
+        } else {
+            findings.extend(placed.into_iter().map(|w| EffectFinding { write: Some(w), ..finding.clone() }));
         }
     }
     findings
@@ -1552,12 +1561,13 @@ fn report_site(
                 emit_transitive(out, cx, edge, effects, span.start, display, bound);
             }
             Target::Engine(hit) => {
-                let mut written = false;
+                let mut written: Vec<String> = Vec::new();
                 for f in hit_findings(cx, span, hit, bound.policy) {
-                    // One diagnostic for the label: a write to two parameters is one effect.
-                    if f.write.is_some() && std::mem::replace(&mut written, true) {
+                    // One diagnostic for the label: a write to two places is one effect.
+                    if written.contains(&f.label) {
                         continue;
                     }
+                    written.push(f.label.clone());
                     if bound.reports(&f) {
                         let prefix = format!("{} has effect {}", hit.shown(), f.label);
                         let mut diag =

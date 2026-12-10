@@ -5,8 +5,8 @@
 use steins_phpdoc::{TagKind, scan_docblock};
 
 use super::GapKind;
-use super::engine::{by_ref_label, param_write};
-use crate::purity::ParamWrite;
+use super::engine::{by_ref_label, write_at};
+use crate::purity::WriteAt;
 
 /// A function's declared **conditional-purity** contracts (ADR-0063 §2 decision 2),
 /// resolved from parameter names to positional indices.
@@ -77,8 +77,8 @@ pub(super) struct UserCallEffects {
     /// leg, resolved against the argument's lvalue root exactly as a catalog
     /// out-param row would be.
     pub(super) labels: Vec<&'static str>,
-    /// The frame parameters that leg writes ([`param_write`], issue #1275).
-    pub(super) writes: Vec<ParamWrite>,
+    /// The frame parameters that leg writes ([`write_at`], issue #1275).
+    pub(super) writes: Vec<WriteAt>,
     /// The gap of a passed argument whose root the scan could not place
     /// ([`GapKind::UnplacedWrite`]).
     pub(super) gap: Option<GapKind>,
@@ -128,7 +128,7 @@ pub(super) fn eval_conditional_purity(
             Ok(_) => {}
             Err(kind) => gap = Some(kind),
         }
-        if let Some(write) = param_write(target, p, places)
+        if let Some(write) = write_at(target, p, places)
             && !writes.contains(&write)
         {
             writes.push(write);
