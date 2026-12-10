@@ -18,6 +18,7 @@ mod construct;
 mod derive;
 mod drops;
 mod operator;
+mod param_write;
 mod throw;
 
 use mago_syntax::cst::Node;
@@ -75,6 +76,7 @@ pub(crate) fn scan_owner_sites(node: &Node<'_, '_>, cx: &EffectScanCx, out: &mut
 /// whose sites are their own owner's.
 fn scan_sites(node: &Node<'_, '_>, sx: &SiteScope<'_>, out: &mut Vec<SiteOrigin>) {
     drops::visit(node, sx, out);
+    param_write::visit(node, sx, out);
     match node {
         Node::FunctionCall(fc) => {
             call::function_call(fc, sx, out);

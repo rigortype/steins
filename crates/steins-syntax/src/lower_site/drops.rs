@@ -75,6 +75,9 @@ pub(crate) struct DropSubject {
 #[derive(Debug, Default)]
 pub(crate) struct DropSubjects {
     vars: BTreeMap<String, DropSubject>,
+    /// The frame's by-reference parameters, read in the same pass over the frame for the
+    /// writes through their names ([`super::param_write`]).
+    pub(super) by_ref: super::param_write::ByRefNames,
     /// The starts of the plain `$this->p = …` writes of a constructor body that are
     /// the first thing to touch `p` there ([`C::DropPropInit`]).
     init_writes: Vec<u32>,
@@ -280,9 +283,10 @@ impl HintClasses {
 /// initialize a property.
 pub(crate) fn subjects<'a, 'arena: 'a>(
     params: &FunctionLikeParameterList<'_>,
-    body: impl Iterator<Item = Node<'a, 'arena>>,
+    body: impl Iterator<Item = Node<'a, 'arena>> + Clone,
     constructor: bool,
 ) -> DropSubjects {
+    let by_ref = super::param_write::ByRefNames::new(params, body.clone());
     let mut walk = collect::Collect::new(constructor);
     for p in params.parameters.iter() {
         let name = strip_dollar(bytes_to_string(p.variable.name));
@@ -299,7 +303,7 @@ pub(crate) fn subjects<'a, 'arena: 'a>(
     for node in body {
         walk.visit(&node);
     }
-    walk.finish()
+    DropSubjects { by_ref, ..walk.finish() }
 }
 
 /// A drop site at `span`.

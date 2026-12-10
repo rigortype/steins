@@ -71,6 +71,9 @@ fn effect_construct(construct: &ConstructKind, span: crate::ast::Span) -> Option
         ConstructKind::Eval => EffectOrigin::Eval { span },
         ConstructKind::Include(keyword) => EffectOrigin::Include { keyword: *keyword, span },
         ConstructKind::State(construct) => EffectOrigin::State { construct: *construct, span },
+        &ConstructKind::ParamWrite { form, place, depth } => {
+            EffectOrigin::ParamWrite { form, place, depth, span }
+        }
         ConstructKind::MatchNoDefault => return None,
     })
 }
