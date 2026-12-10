@@ -187,13 +187,16 @@ arguments its catalog was calibrated on; a project callee is silent.
 not in the discardable set. `clearstatcache()` is `writes-global` — exactly what
 stat-derived memory depends on. And `#[\NoDiscard]` shrinks to the one quadrant
 that genuinely needs a declaration: effectful calls whose result is still the
-point (`fopen()`). The engine-facing halves are recorded as informative sections
-in [the interop spec](type-specification/phpdoc-effects-interop.md), and the
+point (`fopen()`), and Steins reports a discarded call to one as
+`statement.result-discarded`. The engine-facing halves are recorded as
+informative sections in
+[the interop spec](type-specification/phpdoc-effects-interop.md), and the
 argument-dependent narrowing that resolves the `file_get_contents` case is
 implemented: a literal `'/config'` is `io.files.read`; an unprovable target
 stays `io`. The same narrowing runs on the return-mode dumpers: `print_r($x,
-true)` and `var_export($x, true)` write to no output channel, so they no longer
-break a purity envelope.
+true)` and `var_export($x, true)` write to no output channel, so they
+break a purity envelope only by reading the `precision` setting, which they do
+when the value they render holds a float.
 
 ## Transport facts and semantic facts
 
