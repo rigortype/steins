@@ -29,8 +29,10 @@ use crate::lower_expr::{
 };
 use crate::lower_globals::push_lvalue_globals;
 use crate::lower_scope::{arrow_def_offset, closure_def_offset};
+use crate::lower_presence::subtree_has_goto;
 use crate::lower_stmt::{
-    collect_assign_writes, collect_call_vars, collect_direct_vars, node_poisons, scan_opaque,
+    RefBinding, collect_assign_writes, collect_call_vars, collect_direct_vars, node_poisons,
+    ref_bindings_of, scan_opaque, unset_names,
 };
 use crate::names::name_ref;
 use crate::utf8_loss;
@@ -298,9 +300,13 @@ fn const_arg_of(expr: &Expression<'_>) -> Option<CallTarget> {
 /// | `$this->p->q` | Unplaced: the object `p` holds is shared | Unplaced |
 /// | `Foo::$p`, `self::$p`, `static::$p` | Static: shared by every call | Static |
 /// | a superglobal, `$GLOBALS['k']` | Superglobal | Superglobal |
-/// | a `global` or `static` name, the sole aliasing kind | Global: the shared cell | Global |
-/// | a name, frame with another aliasing construct | Unplaced: any name may be rebound | Unplaced |
-/// | a by-ref param the frame also binds that way | Unplaced: statement order decides | Unplaced |
+/// | a `global` or `static` name, a frame whose aliasing constructs are those and the bindings below | Global: the shared cell | Global |
+/// | `$v` bound by `foreach (E as [$k =>] &$v)`, `[&$v] = E;`, `['k' => &$v] = E;`, where it holds | `E[k]`'s place: [`ref_target_at`] of `E` at Path | the same |
+/// | `$v` bound by `$v = &E;`, where it holds | `E`'s place | `E[k]`'s place |
+/// | a bound `$v` where its binding need not hold, or bound twice, `unset`, a by-ref param, a `global`/`static` name, bound to a bound name's root | Unplaced: the binding met depends on the path taken | Unplaced |
+/// | any other name of a frame binding a name as above | as in a frame with no aliasing construct | the same |
+/// | any other name of a frame with another aliasing construct, or with only `global`/`static` | Unplaced: any name may be rebound | Unplaced |
+/// | a by-ref param the frame also binds with `global` or `static` | Unplaced: statement order decides | Unplaced |
 /// | `$$v`, `${expr}` | Unplaced (the frame is aliasing, too) | Unplaced |
 /// | a call or method-call result | Unplaced: it may return a reference | Unplaced |
 /// | a temporary ([`is_temporary`]) | Local: no binding holds it | Local if [`object_free`], else Unplaced |
@@ -310,6 +316,25 @@ fn const_arg_of(expr: &Expression<'_>) -> Option<CallTarget> {
 /// `$this->p[…]` and `Foo::$p[…]`: an `ArrayAccess` object the property holds is
 /// written, which other holders may share; the label names the state the path starts
 /// from, and the offset itself is the `operator-array-access` gap.
+///
+/// **A name the frame binds by reference** (issue #1277, ADR-0108 §5) is read where its
+/// binding must hold: inside the `foreach` body, or in the statements after a binding
+/// statement of the frame's own list (one in a branch or a loop is "another aliasing
+/// construct"). A frame with a `goto` reads no binding. The region × form × depth table,
+/// with `E` = `$this->rows` (each cell a test in `steins-infer`'s `ref_bindings.rs`):
+///
+/// | form | region | `$v` | `$v[0]` | `$v->p` |
+/// |---|---|---|---|---|
+/// | `foreach (E as &$v)`, `foreach (E as $k => &$v)` | the body, a branch in it | This | This | Unplaced: the object an element holds is shared |
+/// | the same | after the loop, before it, the other branch of an `if` around it | Unplaced | Unplaced | Unplaced |
+/// | `$v = &E;` | a later statement, a branch in one | This | This | Unplaced ([`object_place`] of `E`) |
+/// | `[&$v] = E;`, `['k' => &$v] = E;` | a later statement, a branch in one | This | This | Unplaced |
+/// | any statement form | an earlier statement | Unplaced | Unplaced | Unplaced |
+///
+/// The depth a write through a bound name reaches below `E`'s root composes the name's
+/// own depth below that root with the write's below the name, as a call edge composes an
+/// argument's ([`placed_depth`]): `sort($v)` over `foreach ($rows as &$v)` writes
+/// `$rows` at `Path`.
 ///
 /// [`ref_target_at`] asks the same table one or two depths further down (issue #1275).
 fn ref_target_of_arg(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarget {
@@ -341,6 +366,14 @@ pub(crate) fn ref_target_at(expr: &Expression<'_>, depth: Depth, cx: &EffectScan
             let name = strip_dollar(bytes_to_string(dv.name));
             if name == "this" {
                 return RefTarget::This;
+            }
+            // A name the frame binds by reference (issue #1277), where the binding holds.
+            if let Some(bound) = cx.bound.get(&name) {
+                return match bound.at(to_span(dv.span()).start) {
+                    Some((place, _)) if peeled => place.path,
+                    Some((place, _)) => place.whole,
+                    None => RefTarget::Unplaced,
+                };
             }
             match variable_target(&name, cx) {
                 RefTarget::Local if peeled => RefTarget::Unplaced,
@@ -382,6 +415,10 @@ pub(crate) fn object_place(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarge
             let name = strip_dollar(bytes_to_string(dv.name));
             if name == "this" {
                 return RefTarget::This;
+            }
+            if let Some(bound) = cx.bound.get(&name) {
+                let place = bound.at(to_span(dv.span()).start);
+                return place.map_or(RefTarget::Unplaced, |(place, _)| place.object);
             }
             match cx.value_params.get(&name) {
                 Some(&index) if cx.bindings.unrebound_param(&name) => {
@@ -446,7 +483,47 @@ pub(crate) fn placed_arg(
         path: ref_target_at(expr, Depth::Path, cx),
         object: ref_target_at(expr, Depth::Object, cx),
     };
-    PlacedArg { name, depth: written_depth(expr), place }
+    PlacedArg { name, depth: placed_depth(expr, cx), place }
+}
+
+/// [`written_depth`] measured from the root the write lands in: below a name the frame
+/// binds by reference, where the binding holds, from the root of what it is bound to
+/// ([`EffectScanCx::bound`]), composed as a call edge composes an argument's depth with
+/// its callee's (`compose` in `steins-infer`'s `site/edge.rs`).
+fn placed_depth(expr: &Expression<'_>, cx: &EffectScanCx) -> Depth {
+    let depth = written_depth(expr);
+    let Some(Expression::Variable(Variable::Direct(dv))) = root_of(expr) else { return depth };
+    let name = strip_dollar(bytes_to_string(dv.name));
+    match cx.bound.get(&name).and_then(|bound| bound.at(to_span(dv.span()).start)) {
+        Some((_, base)) => compose(base, depth),
+        None => depth,
+    }
+}
+
+/// The depth below a root of a write `inner` below an expression that itself reaches
+/// `outer` below that root: the table `compose` in `steins-infer`'s `site/edge.rs` reads
+/// at a call edge (ADR-0108 §2).
+const fn compose(outer: Depth, inner: Depth) -> Depth {
+    match (outer, inner) {
+        (Depth::Whole, depth) | (depth, Depth::Whole) => depth,
+        (Depth::Path, Depth::Path) => Depth::Path,
+        _ => Depth::Deep,
+    }
+}
+
+/// The expression an lvalue is rooted at: offsets, appends and property fetches peeled.
+fn root_of<'a, 'arena>(expr: &'a Expression<'arena>) -> Option<&'a Expression<'arena>> {
+    let mut cur = expr.unparenthesized();
+    loop {
+        cur = match cur {
+            Expression::ArrayAccess(aa) => aa.array.unparenthesized(),
+            Expression::ArrayAppend(aa) => aa.array.unparenthesized(),
+            Expression::Access(Access::Property(pa)) => pa.object.unparenthesized(),
+            Expression::Access(Access::NullSafeProperty(pa)) => pa.object.unparenthesized(),
+            Expression::Variable(Variable::Direct(_)) => return Some(cur),
+            _ => return None,
+        };
+    }
 }
 
 /// Whether a by-reference argument with this root is a **temporary**: a value no
@@ -499,11 +576,36 @@ fn variable_target(name: &str, cx: &EffectScanCx) -> RefTarget {
     }
     // In an aliased frame no name is provably frame-private (`$a = &$b`, `extract()`,
     // `$$v` can rebind anything); proving *which* names survive is a dataflow question
-    // this structural scan doesn't ask (ADR-0001 give-up discipline). The one exception:
-    // a frame whose only such constructs are `global $name;` and `static $name;` writes
-    // the shared cell through such a name, or the local it was before the statement
-    // ran, so `writes-global` covers it.
-    if shared == Some(true) { RefTarget::Global } else { RefTarget::Unplaced }
+    // this structural scan doesn't ask (ADR-0001 give-up discipline). The exceptions are
+    // the frames whose only such constructs are `global $name;`, `static $name;` and the
+    // reference bindings [`EffectScanCx::bound`] reads: such a name writes the shared
+    // cell, or the local it was before the statement ran, so `writes-global` covers it;
+    // and where the frame binds some name by reference, every name neither imported nor
+    // bound is placed as in a frame with no aliasing construct (issue #1277).
+    match shared {
+        Some(true) => RefTarget::Global,
+        Some(false) if cx.binds_refs => RefTarget::Local,
+        _ => RefTarget::Unplaced,
+    }
+}
+
+/// A name the frame binds by reference ([`EffectScanCx::bound`]).
+#[derive(Debug, Clone, Copy)]
+struct BoundName {
+    /// Where the binding must hold ([`RefBinding::holds`]).
+    holds: Span,
+    /// Where a write to the name lands while it holds, at each depth below the name, and
+    /// how deep below that root the name itself is; `None` where the name is unplaced
+    /// everywhere.
+    place: Option<(ArgPlace, Depth)>,
+}
+
+impl BoundName {
+    /// The place of an occurrence of the name at byte offset `at`: `None` outside the
+    /// region the binding must hold in.
+    fn at(self, at: u32) -> Option<(ArgPlace, Depth)> {
+        self.place.filter(|_| self.holds.start <= at && at < self.holds.end)
+    }
 }
 
 /// The per-frame context the site scan consults: the ADR-0033
@@ -519,9 +621,15 @@ pub(crate) struct EffectScanCx {
     /// the caller's while the frame never writes the name ([`object_place`]).
     value_params: HashMap<String, u16>,
     /// The names the frame binds to shared state with `global` or `static`, when such
-    /// statements of plain names are the frame's only give-up constructs
-    /// ([`shared_names`]); `None` otherwise.
+    /// statements of plain names and the reference bindings of [`Self::bound`] are the
+    /// frame's only give-up constructs ([`frame_refs`]); `None` otherwise.
     shared_names: Option<HashSet<String>>,
+    /// The names such a frame binds by reference (issue #1277): placed at the root of what
+    /// they are bound to where the binding must hold, and unplaced elsewhere.
+    bound: HashMap<String, BoundName>,
+    /// Whether such a frame binds any name by reference: its other names are then placed
+    /// as in a frame with no aliasing construct.
+    binds_refs: bool,
     /// Whether the frame carries any construct defeating "this name is frame-private"
     /// — `global`, `static`, `$$v`, `extract`/`compact`, `eval`, `include`, a reference
     /// assignment, or by-ref `use (&$x)`. Exactly the ADR-0001 give-up list ([`scan_opaque`]).
@@ -572,6 +680,8 @@ impl EffectScanCx {
             byref_params,
             value_params,
             shared_names: None,
+            bound: HashMap::new(),
+            binds_refs: false,
             frame_aliased,
             writes,
             constructor: false,
@@ -598,16 +708,77 @@ impl EffectScanCx {
         self
     }
 
-    /// Record the names an aliased frame binds with `global` or `static`
-    /// ([`shared_names`]). A frame that is not aliased has nothing to place this way.
+    /// Record the names an aliased frame binds with `global` or `static`, and those it
+    /// binds by reference ([`frame_refs`]). A frame that is not aliased has nothing to
+    /// place this way.
     pub(crate) fn importing<'a, 'arena: 'a>(
         mut self,
         statements: impl Iterator<Item = &'a Statement<'arena>>,
     ) -> Self {
-        if self.frame_aliased {
-            self.shared_names = shared_names(statements);
+        if !self.frame_aliased {
+            return self;
+        }
+        let statements: Vec<_> = statements.collect();
+        if let Some(refs) = frame_refs(&statements) {
+            self.shared_names = Some(refs.shared);
+            self.binds_refs = !refs.bindings.is_empty();
+            self.bound = self.bound_names(&refs.bindings, &refs.unset);
         }
         self
+    }
+
+    /// Place every name `bindings` bind (issue #1277): at the root of what it is bound to,
+    /// one offset below it for an element binding, where the binding holds. A name is
+    /// unplaced everywhere when two constructs bind it, an `unset` unbinds it, it is a
+    /// by-reference parameter or a `global`/`static` name, or what it is bound to is
+    /// rooted at a bound name: in each the binding a write meets depends on the path taken.
+    fn bound_names(
+        &self,
+        bindings: &[RefBinding<'_, '_>],
+        unset: &HashSet<String>,
+    ) -> HashMap<String, BoundName> {
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for b in bindings {
+            *count.entry(b.name.as_str()).or_default() += 1;
+        }
+        let root_bound = |b: &RefBinding<'_, '_>| match root_of(b.source) {
+            Some(Expression::Variable(Variable::Direct(dv))) => {
+                count.contains_key(strip_dollar(bytes_to_string(dv.name)).as_str())
+            }
+            _ => false,
+        };
+        let shared = self.shared_names.as_ref();
+        bindings
+            .iter()
+            .map(|b| {
+                let unplaced = count[b.name.as_str()] > 1
+                    || unset.contains(&b.name)
+                    || self.byref_params.contains_key(&b.name)
+                    || shared.is_some_and(|names| names.contains(&b.name))
+                    || root_bound(b);
+                let place = (!unplaced).then(|| self.binding_place(b));
+                (b.name.clone(), BoundName { holds: b.holds, place })
+            })
+            .collect()
+    }
+
+    /// Where a write to the name `b` binds lands while it holds, at each depth below the
+    /// name, and how deep below that root the name itself is: `$v = &E` is `E`, an element
+    /// binding is one offset below `E`, and the object an element holds is shared.
+    fn binding_place(&self, b: &RefBinding<'_, '_>) -> (ArgPlace, Depth) {
+        let source = b.source;
+        if b.element {
+            let at = ref_target_at(source, Depth::Path, self);
+            let place = ArgPlace { whole: at, path: at, object: RefTarget::Unplaced };
+            (place, compose(written_depth(source), Depth::Path))
+        } else {
+            let place = ArgPlace {
+                whole: ref_target_at(source, Depth::Whole, self),
+                path: ref_target_at(source, Depth::Path, self),
+                object: object_place(source, self),
+            };
+            (place, written_depth(source))
+        }
     }
 
     /// Record the frame's return type ([`Self::returns`]) from its declaration.
@@ -838,38 +1009,66 @@ where
     statements.into_iter().any(|s| node_poisons(&Node::Statement(s)))
 }
 
-/// The names a frame's `global` and `static` statements bind to shared state, when those
-/// statements are the frame's **only** ADR-0001 give-up constructs and each names plain
-/// variables (`global $a, $b;`, `static $seen = [];`). `None` when any other construct is
-/// there, a `global $$v`, or no construct at all. Under that condition no name but such a
-/// one can be rebound, and such a one is bound to the shared cell or, before its statement
-/// runs, to the frame.
-pub(crate) fn shared_names<'a, 'arena>(
-    statements: impl Iterator<Item = &'a Statement<'arena>>,
-) -> Option<HashSet<String>>
-where
-    'arena: 'a,
-{
-    let mut names = HashSet::new();
+/// What a frame binds that write placement reads ([`frame_refs`]).
+pub(crate) struct FrameRefs<'a, 'arena> {
+    /// The plain names its `global` and `static` statements bind to shared state.
+    pub(crate) shared: HashSet<String>,
+    /// Its reference bindings ([`ref_bindings_of`]).
+    pub(crate) bindings: Vec<RefBinding<'a, 'arena>>,
+    /// The plain names an `unset` of the frame unbinds, when it binds any by reference.
+    pub(crate) unset: HashSet<String>,
+}
+
+/// What a frame binds, when its `global` and `static` statements of plain variables
+/// (`global $a, $b;`, `static $seen = [];`) and the reference bindings
+/// [`ref_bindings_of`] reads are its **only** ADR-0001 give-up constructs (issue #1277).
+/// `None` when any other construct is there (an array literal's `['k' => &$x]`,
+/// `$this->r = &$x`, `use (&$x)`, a binding nested in a branch or a loop, `extract()`,
+/// `$$v`, ...), a `global $$v`, a `goto` beside a reference binding, or no construct at
+/// all. Under that condition no name but a `global`/`static` or bound one can be rebound;
+/// a `global`/`static` one is bound to the shared cell or, before its statement runs, to
+/// the frame, and a bound one is placed where its binding must hold.
+pub(crate) fn frame_refs<'a, 'arena: 'a>(
+    statements: &[&'a Statement<'arena>],
+) -> Option<FrameRefs<'a, 'arena>> {
+    let mut bindings = Vec::new();
+    for s in statements {
+        ref_bindings_of(s, &mut bindings);
+    }
+    let recognised: HashSet<Span> = bindings.iter().map(|b| b.site).collect();
+    let mut shared = HashSet::new();
     let mut any = false;
     for s in statements {
         let node = Node::Statement(s);
         let mut sites = Vec::new();
         scan_opaque(&node, &mut sites, false);
-        let shared = |c| matches!(c, OpaqueConstruct::Global | OpaqueConstruct::StaticVar);
-        if sites.iter().any(|site| !shared(site.construct)) {
-            return None;
+        let mut spans = HashSet::new();
+        for site in &sites {
+            match site.construct {
+                OpaqueConstruct::Global | OpaqueConstruct::StaticVar => {
+                    spans.insert(site.span);
+                }
+                OpaqueConstruct::ReferenceAssign | OpaqueConstruct::ReferenceBinding
+                    if recognised.contains(&site.span) => {}
+                _ => return None,
+            }
         }
-        if sites.is_empty() {
-            continue;
-        }
-        any = true;
-        let spans: HashSet<_> = sites.iter().map(|site| site.span).collect();
-        if !collect_shared_names(&node, &spans, &mut names) {
+        any |= !sites.is_empty();
+        if !spans.is_empty() && !collect_shared_names(&node, &spans, &mut shared) {
             return None;
         }
     }
-    any.then_some(names)
+    let mut unset = HashSet::new();
+    if !bindings.is_empty() {
+        // A `goto` can enter a region past its binding, or re-enter code before it.
+        if statements.iter().any(|s| subtree_has_goto(&Node::Statement(s))) {
+            return None;
+        }
+        for s in statements {
+            unset_names(&Node::Statement(s), &mut unset);
+        }
+    }
+    any.then_some(FrameRefs { shared, bindings, unset })
 }
 
 /// Collect the plain names of every `global` or `static` statement under `node` whose
