@@ -356,9 +356,11 @@ pub enum RefTarget {
     /// property of an object other than `$this`, `$$v`, a call result. No label; the
     /// call site records the gap `unplaced-write`.
     Unplaced,
-    /// A property of the object a by-value parameter holds, where the frame never writes
-    /// the parameter and has no aliasing construct: the caller handed that object in, so
-    /// the write is the caller's → `writes-args`. Carries the parameter's index. Only an
+    /// A property of the object a by-value parameter holds, where no statement of the
+    /// frame writes the parameter and the frame has no aliasing construct: the caller
+    /// handed that object in, so the write is the caller's → `writes-args`. Carries the
+    /// parameter's index. A site records it before callee resolution, which still rules it
+    /// out where a call of the frame may take the parameter by reference. Only an
     /// argument's [`ArgPlace::object`] and a receiver's place answer it today (issue
     /// #1275); appended last so no persisted variant index moves.
     ParamObject(u16),

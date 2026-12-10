@@ -357,13 +357,16 @@ pub(crate) fn ref_target_at(expr: &Expression<'_>, depth: Depth, cx: &EffectScan
 /// | `expr` | place |
 /// |---|---|
 /// | `$this` | This |
-/// | a by-value parameter the frame never writes, no aliasing construct | ParamObject: the caller's object |
+/// | a by-value parameter no statement writes, no aliasing construct | ParamObject: the caller's object |
 /// | `new C(...)` | Local: nothing held the object before |
 /// | a temporary shown to hold no object | Local: no object is written |
 /// | anything else, a local holding an object included | Unplaced |
 ///
-/// "Never writes" is the over-approximation of the declared-receiver gate
-/// ([`ReceiverWrites`]): a variable handed to any call counts as written.
+/// "No statement writes" is [`FrameBindings::unrebound_param`]: an assignment, `++`, a
+/// `foreach` or `catch` binding, `unset`, or an argument of a call the scan cannot
+/// resolve rules the name out. A bare argument of a resolvable call is the half only
+/// callee resolution answers (a by-ref parameter rebinds it), so a [`RefTarget::ParamObject`]
+/// here holds until the resolver finds such a call.
 pub(crate) fn object_place(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarget {
     match expr.unparenthesized() {
         Expression::Variable(Variable::Direct(dv)) => {
@@ -372,7 +375,7 @@ pub(crate) fn object_place(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarge
                 return RefTarget::This;
             }
             match cx.value_params.get(&name) {
-                Some(&index) if !cx.frame_aliased && !cx.writes.writes_var(&name) => {
+                Some(&index) if cx.bindings.unrebound_param(&name) => {
                     RefTarget::ParamObject(index)
                 }
                 _ => RefTarget::Unplaced,
