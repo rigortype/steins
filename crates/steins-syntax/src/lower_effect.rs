@@ -319,9 +319,11 @@ fn ref_target_of_arg(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarget {
 /// Where a write lands that reaches `depth` below `expr` (issue #1275): at
 /// [`Depth::Whole`] the expression as written, which is [`ref_target_of_arg`]'s table;
 /// at [`Depth::Path`] through one more offset, the table's right-hand column; at
-/// [`Depth::Object`] a property of the object the expression holds ([`object_place`]).
+/// [`Depth::Object`] a property of the object the expression holds ([`object_place`]),
+/// and at [`Depth::Deep`] the same object: a deep write a callee reports through a
+/// parameter reaches it only below a property of the object the parameter holds.
 pub(crate) fn ref_target_at(expr: &Expression<'_>, depth: Depth, cx: &EffectScanCx) -> RefTarget {
-    if depth == Depth::Object {
+    if depth >= Depth::Object {
         return object_place(expr, cx);
     }
     let mut cur = expr.unparenthesized();
@@ -365,7 +367,7 @@ pub(crate) fn ref_target_at(expr: &Expression<'_>, depth: Depth, cx: &EffectScan
 /// |---|---|
 /// | `$this` | This |
 /// | a by-value parameter no statement writes, no aliasing construct | ParamObject: the caller's object |
-/// | `new C(...)` | Local: nothing held the object before |
+/// | `new C(...)` | Fresh: nothing held the object before, but its properties may hold what the constructor stored |
 /// | a temporary shown to hold no object | Local: no object is written |
 /// | anything else, a local holding an object included | Unplaced |
 ///
@@ -388,29 +390,49 @@ pub(crate) fn object_place(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarge
                 _ => RefTarget::Unplaced,
             }
         }
-        Expression::Instantiation(_) => RefTarget::Local,
+        Expression::Instantiation(_) => RefTarget::Fresh,
         expr if is_temporary(expr) && object_free(expr) => RefTarget::Local,
         _ => RefTarget::Unplaced,
     }
 }
 
-/// How far below its root an argument expression reaches ([`PlacedArg::depth`]): an
-/// offset or append path is [`Depth::Path`], a property under any such path is
-/// [`Depth::Object`], and anything else is the root itself.
-fn written_depth(expr: &Expression<'_>) -> Depth {
+/// How far below its root an argument expression reaches ([`PlacedArg::depth`], ADR-0108
+/// §2), read from the outside in:
+///
+/// | expression | depth |
+/// |---|---|
+/// | `$a`, a call, a temporary | Whole |
+/// | `$a['k']`, `$a[]`, a chain of them | Path |
+/// | `$o->p`, `$this->p`, `$o?->p` over a root that is no property or offset | Object |
+/// | `$o->p['k']`, `$o->p[]`, `$o->p->q`, `$a['k']->p` | Deep |
+pub(crate) fn written_depth(expr: &Expression<'_>) -> Depth {
     let mut cur = expr.unparenthesized();
     let mut peeled = false;
     loop {
         match cur {
             Expression::ArrayAccess(aa) => cur = aa.array.unparenthesized(),
             Expression::ArrayAppend(aa) => cur = aa.array.unparenthesized(),
-            Expression::Access(Access::Property(_) | Access::NullSafeProperty(_)) => {
-                return Depth::Object;
+            Expression::Access(Access::Property(pa)) => return property_depth(pa.object, peeled),
+            Expression::Access(Access::NullSafeProperty(pa)) => {
+                return property_depth(pa.object, peeled);
             }
             _ => return if peeled { Depth::Path } else { Depth::Whole },
         }
         peeled = true;
     }
+}
+
+/// [`written_depth`] at a property access over `object`, `peeled` when an offset or
+/// append was written below the property: the property itself is [`Depth::Object`] only
+/// where nothing is written below it and its object is no property or offset.
+fn property_depth(object: &Expression<'_>, peeled: bool) -> Depth {
+    let nested = matches!(
+        object.unparenthesized(),
+        Expression::ArrayAccess(_)
+            | Expression::ArrayAppend(_)
+            | Expression::Access(Access::Property(_) | Access::NullSafeProperty(_))
+    );
+    if peeled || nested { Depth::Deep } else { Depth::Object }
 }
 
 /// One argument expression, placed at each depth ([`PlacedArg`]).

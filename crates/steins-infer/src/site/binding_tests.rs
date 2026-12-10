@@ -14,9 +14,9 @@ use super::{Binding, BoundArg};
 use crate::Sym;
 use crate::facts::{FileFacts, facts_payload, fill_rows, read_facts};
 use crate::project::{FileUnit, Index, LazyTree};
-use crate::purity::{EffectOwnRow, ParamWrite, propagate_effects};
+use crate::purity::{EffectOwnRow, WriteAt, propagate_effects};
 
-use RefTarget::{ByRefParam, Local, ParamObject, This, Unplaced};
+use RefTarget::{ByRefParam, Fresh, Local, ParamObject, This, Unplaced};
 
 /// The facts of one file `src`, own rows filled in.
 fn facts(src: &str) -> FileFacts {
@@ -169,7 +169,7 @@ fn a_method_call_binds_its_receiver() {
     // A call on a parameter (`$b->helper($x)`) is no edge: its receiver is a declared
     // one (ADR-0067), read for its envelope alone.
     let src = with("function f() { $x = [1]; return (new Box)->helper($x); }");
-    assert_eq!(one(&src, &func("f"), &method("box", "helper")).recv, Local);
+    assert_eq!(one(&src, &func("f"), &method("box", "helper")).recv, Fresh);
 }
 
 /// A static call runs on the frame's `$this`.
@@ -180,13 +180,13 @@ fn a_static_call_binds_the_receiver_as_this() {
     assert_eq!((b.recv, b.args), (This, Some(vec![whole(0, LOCAL)])));
 }
 
-/// A `new` binds its arguments to the constructor's parameters, on an object nothing
-/// held before.
+/// A `new` binds its arguments to the constructor's parameters, on the fresh object it
+/// made.
 #[test]
 fn a_new_binds_the_constructor() {
     let src = with("function f(array &$r) { return new Box($r); }");
     let b = one(&src, &func("f"), &method("box", "__construct"));
-    assert_eq!((b.recv, b.args), (Local, Some(vec![whole(0, REF0)])));
+    assert_eq!((b.recv, b.args), (Fresh, Some(vec![whole(0, REF0)])));
     let src = with("function f() { return new Box; }");
     assert_eq!(one(&src, &func("f"), &method("box", "__construct")).args, Some(Vec::new()));
 }
@@ -196,7 +196,7 @@ fn a_new_binds_the_constructor() {
 #[test]
 fn a_callback_call_binds_the_callee() {
     let src = with("function f() { $f = function (array &$v) { sort($v); }; $x = [1]; $f($x); }");
-    let expected = Binding { recv: This, args: Some(vec![whole(0, LOCAL)]) };
+    let expected = Binding { recv: This, args: Some(vec![whole(0, LOCAL)]), variadic: None };
     assert_eq!(closure_bindings(&src, &func("f")), [expected]);
     let src = with("function f() { $f = 'byref'; $x = [1]; $f($x); }");
     let b = one(&src, &func("f"), &func("byref"));
@@ -269,7 +269,7 @@ fn an_operator_binds_its_operand_as_the_receiver() {
     let src = with("function f(Box $b): string { return (string) $b; }");
     assert_eq!(one(&src, &func("f"), &to_string), Binding::receiver(ParamObject(0)));
     let src = with("function f(): string { return (string) new Box; }");
-    assert_eq!(one(&src, &func("f"), &to_string), Binding::receiver(Local));
+    assert_eq!(one(&src, &func("f"), &to_string), Binding::receiver(Fresh));
     let src = with(
         "final class C {\n\
              public function m(): string { return (string) $this; }\n\
@@ -313,10 +313,10 @@ fn a_writes_args_finding_names_its_parameter() {
         global $g; sort($g);\n\
     }\n";
     let row = row(src, &func("w"));
-    let mut writes: Vec<(String, Option<ParamWrite>)> =
+    let mut writes: Vec<(String, Option<WriteAt>)> =
         row.findings.iter().map(|f| (f.label.clone(), f.write)).collect();
     writes.sort();
-    let pw = |param, depth| Some(ParamWrite { param, depth });
+    let pw = |param, depth| Some(WriteAt { param: Some(param), depth });
     let args = |write| ("writes-args".to_owned(), write);
     assert_eq!(
         writes,
@@ -338,8 +338,8 @@ fn a_contract_write_names_its_parameter() {
         function contract(string $s, ?array &$out = null): int { return 1; }\n\
         function w(array &$a) { $v = []; contract('x', $v); return contract('x', $a); }\n";
     let row = row(src, &func("w"));
-    let writes: Vec<Option<ParamWrite>> = row.findings.iter().map(|f| f.write).collect();
-    assert_eq!(writes, [Some(ParamWrite { param: 0, depth: Depth::Whole })]);
+    let writes: Vec<Option<WriteAt>> = row.findings.iter().map(|f| f.write).collect();
+    assert_eq!(writes, [Some(WriteAt { param: Some(0), depth: Depth::Whole })]);
 }
 
 // ---- the payload -------------------------------------------------------------
@@ -444,7 +444,7 @@ fn an_anonymous_class_constructor_binds_a_fresh_object() {
          function f() { return new class([1]) extends Seed {}; }",
     );
     let b = one(&src, &func("f"), &method("seed", "__construct"));
-    assert_eq!(b.recv, Local);
+    assert_eq!(b.recv, Fresh);
 }
 
 /// A first-class callable of a function called through its variable: no receiver.
@@ -466,7 +466,7 @@ fn a_closure_a_contract_calls_is_unplaced() {
 #[test]
 fn a_magic_call_binds_the_called_object() {
     let src = hooks("function f() { return (new Magic)->missing(); }");
-    assert_eq!(one(&src, &func("f"), &method("magic", "__call")), Binding::receiver(Local));
+    assert_eq!(one(&src, &func("f"), &method("magic", "__call")), Binding::receiver(Fresh));
     let src = hooks("function f() { return Magic::missing(); }");
     assert_eq!(one(&src, &func("f"), &method("magic", "__callStatic")).recv, This);
 }
@@ -503,18 +503,19 @@ fn an_iterator_binds_the_operand() {
 fn an_aggregate_binds_the_operand_and_not_its_iterator() {
     let src = hooks("function f() { foreach (new Agg as $v) {} }");
     let get = method("agg", "getIterator");
-    assert_eq!(one(&src, &func("f"), &get), Binding::receiver(Local));
+    assert_eq!(one(&src, &func("f"), &get), Binding::receiver(Fresh));
     assert_eq!(one(&src, &func("f"), &method("it", "current")), Binding::unread());
     let walk = method("agg", "walk");
     assert_eq!(one(&src, &walk, &get), Binding::receiver(This));
     assert_eq!(one(&src, &walk, &method("it", "next")), Binding::unread());
 }
 
-/// `__clone` runs on the copy, an object the expression made.
+/// `__clone` runs on the copy, which shares the original's reference slots and elements:
+/// unplaced (ADR-0108 §4).
 #[test]
-fn a_clone_binds_the_copy() {
+fn a_clone_binds_an_unplaced_copy() {
     let src = hooks("function f(Cl $c) { return clone $c; }");
-    assert_eq!(one(&src, &func("f"), &method("cl", "__clone")), Binding::receiver(Local));
+    assert_eq!(one(&src, &func("f"), &method("cl", "__clone")), Binding::unread());
 }
 
 /// A conversion at an argument runs `__toString` on the operand.
@@ -545,10 +546,11 @@ fn a_crossing_write_names_the_caller_s_parameter() {
         facts.rows.expect("filled").effects.into_iter().collect();
     let syms: Vec<Sym> = rows.keys().cloned().collect();
     let sets = propagate_effects(&syms, &rows, &EffectsPolicy::none());
-    let writes = |sym: &Sym| -> Vec<Option<ParamWrite>> {
+    let writes = |sym: &Sym| -> Vec<Option<WriteAt>> {
         let set = &sets[sym].findings;
         set.iter().filter(|f| f.label == "writes-args").map(|f| f.write).collect()
     };
-    assert_eq!(writes(&func("byref")), [Some(ParamWrite { param: 0, depth: Depth::Whole })]);
-    assert_eq!(writes(&func("f")), [Some(ParamWrite { param: 1, depth: Depth::Whole })]);
+    let whole = |param| [Some(WriteAt { param: Some(param), depth: Depth::Whole })];
+    assert_eq!(writes(&func("byref")), whole(0));
+    assert_eq!(writes(&func("f")), whole(1));
 }

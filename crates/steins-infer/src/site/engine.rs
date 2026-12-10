@@ -16,7 +16,7 @@
 
 use steins_syntax::{CallPlaces, CallTarget, ConstArgs, ConstInt, Depth, RefTarget};
 
-use crate::purity::ParamWrite;
+use crate::purity::WriteAt;
 use crate::site::GapKind;
 
 /// The effect label a by-ref write through an argument with this lvalue root
@@ -44,44 +44,54 @@ pub(crate) fn by_ref_label(
         RefTarget::Superglobal | RefTarget::Static | RefTarget::Global => {
             Ok(Some(("writes-global", None)))
         }
-        RefTarget::Unplaced => Err(GapKind::UnplacedWrite),
+        // A `new` object's property is unplaced to a builtin: only the call edge reads
+        // the depth that drops a whole-property write on it (ADR-0108 §4).
+        RefTarget::Unplaced | RefTarget::Fresh => Err(GapKind::UnplacedWrite),
     }
 }
 
-/// The frame parameter a by-ref write through the argument at `position` lands in, and
-/// how deep (issue #1275): `None` unless [`by_ref_label`] names one. A property of a
-/// by-value parameter's object is [`Depth::Object`]; a by-ref parameter is written at the
-/// depth the argument reaches below it, read off the site's `places` (a path where they
-/// do not say).
-pub(crate) fn param_write(
+/// Where a by-ref write through the argument at `position` lands in the frame, and how
+/// deep (issue #1275, ADR-0108 §2): `None` unless [`by_ref_label`] names `writes-args` or
+/// `writes-this`. The depth is the one the argument reaches below its root, read off the
+/// site's `places`; where they do not say, the deepest the root's place allows.
+///
+/// | target | written at |
+/// |---|---|
+/// | `ByRefParam(j)` | `j`, the argument's depth (`Path` unread) |
+/// | `ParamObject(j)` | `j`, `Object` for `$o->p`, `Deep` below it (`Deep` unread) |
+/// | `This` | `Object` for `$this->p`, `Deep` for anything else (`$this->p[0]`, `$this[]`) |
+pub(crate) fn write_at(
     target: RefTarget,
     position: usize,
     places: Option<&CallPlaces>,
-) -> Option<ParamWrite> {
-    let Ok(Some((_, Some(param)))) = by_ref_label(target) else { return None };
+) -> Option<WriteAt> {
+    let Ok(Some((label, param))) = by_ref_label(target) else { return None };
+    let read = places.and_then(|places| places.args.as_ref()?.get(position)).map(|arg| arg.depth);
     let depth = match target {
-        RefTarget::ParamObject(_) => Depth::Object,
-        _ => places
-            .and_then(|places| places.args.as_ref()?.get(position))
-            .map_or(Depth::Path, |arg| arg.depth),
+        RefTarget::ByRefParam(_) => read.unwrap_or(Depth::Path),
+        RefTarget::ParamObject(_) => read.map_or(Depth::Deep, |d| d.max(Depth::Object)),
+        RefTarget::This if read == Some(Depth::Object) => Depth::Object,
+        RefTarget::This => Depth::Deep,
+        _ => return None,
     };
-    Some(ParamWrite { param, depth })
+    debug_assert!(matches!(label, "writes-args" | "writes-this"));
+    Some(WriteAt { param, depth })
 }
 
-/// The frame parameters the by-ref out-parameters of a call to `name` write
-/// ([`param_write`]), in position order, each once. Empty where [`out_param_row`] reads no
+/// Where the by-ref out-parameters of a call to `name` write in the frame
+/// ([`write_at`]), in position order, each once. Empty where [`out_param_row`] reads no
 /// argument.
-pub(crate) fn out_param_writes(
+pub(crate) fn out_write_ats(
     name: &str,
     arg_targets: Option<&[RefTarget]>,
     places: Option<&CallPlaces>,
-) -> Vec<ParamWrite> {
+) -> Vec<WriteAt> {
     let (Some(positions), Some(targets)) = (steins_catalog::out_params(name), arg_targets) else {
         return Vec::new();
     };
     let mut writes = Vec::new();
     for &p in positions {
-        let Some(write) = targets.get(p).and_then(|&t| param_write(t, p, places)) else {
+        let Some(write) = targets.get(p).and_then(|&t| write_at(t, p, places)) else {
             continue;
         };
         if !writes.contains(&write) {

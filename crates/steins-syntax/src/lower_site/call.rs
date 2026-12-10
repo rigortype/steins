@@ -261,10 +261,10 @@ pub(super) fn instantiation(
             }
             // The object did not exist before the expression: nothing else holds it.
             let args = match &inst.argument_list {
-                Some(list) => places(RefTarget::Local, list, sx.cx).args,
+                Some(list) => places(RefTarget::Fresh, list, sx.cx).args,
                 None => Some(Vec::new()),
             };
-            site.places = Some(CallPlaces { recv: RefTarget::Local, args });
+            site.places = Some(CallPlaces { recv: RefTarget::Fresh, args });
             out.push(site);
         }
         None => out.push(sx.site(span, SiteKind::Dynamic(DynamicSite::New))),
@@ -311,7 +311,7 @@ pub(super) fn anonymous_class(
                 Some(list) => partial_placed_args(list, sx.cx),
                 None => Some(Vec::new()),
             };
-            site.places = Some(CallPlaces { recv: RefTarget::Local, args });
+            site.places = Some(CallPlaces { recv: RefTarget::Fresh, args });
             out.push(site);
         }
         AnonymousConstructor::None => {}

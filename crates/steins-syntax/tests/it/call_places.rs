@@ -11,7 +11,7 @@ use steins_syntax::{
 };
 
 use RefTarget::{
-    ByRefParam, Global, Local, ParamObject, Static, Superglobal, This, Unplaced,
+    ByRefParam, Fresh, Global, Local, ParamObject, Static, Superglobal, This, Unplaced,
 };
 
 /// The sites of `K::f` with the parameters `params` and the body `body`.
@@ -48,11 +48,11 @@ const fn at(whole: RefTarget, path: RefTarget, object: RefTarget) -> ArgPlace {
 // ---- each depth ------------------------------------------------------------
 
 /// One argument expression per row, in a frame whose parameters are `array &$a, $o`
-/// and which writes nothing: the three depths as the classifier answers them, and the
-/// depth the expression itself reaches.
+/// and which writes nothing: the three places as the classifier answers them, and the
+/// depth the expression itself reaches (ADR-0108 §2).
 #[test]
 fn an_argument_is_placed_at_each_depth() {
-    let rows: [(&str, ArgPlace, Depth); 14] = [
+    let rows: [(&str, ArgPlace, Depth); 18] = [
         ("$x", at(Local, Unplaced, Unplaced), Depth::Whole),
         ("$x['k']", at(Unplaced, Unplaced, Unplaced), Depth::Path),
         ("$a", at(ByRefParam(0), ByRefParam(0), Unplaced), Depth::Whole),
@@ -60,12 +60,16 @@ fn an_argument_is_placed_at_each_depth() {
         ("$a[]", at(ByRefParam(0), ByRefParam(0), Unplaced), Depth::Path),
         ("$o", at(Local, Unplaced, ParamObject(1)), Depth::Whole),
         ("$o->p", at(ParamObject(1), ParamObject(1), Unplaced), Depth::Object),
-        ("$o->p['k']", at(ParamObject(1), ParamObject(1), Unplaced), Depth::Object),
+        ("$o->p['k']", at(ParamObject(1), ParamObject(1), Unplaced), Depth::Deep),
+        ("$o->p[]", at(ParamObject(1), ParamObject(1), Unplaced), Depth::Deep),
+        ("$o->p->q", at(Unplaced, Unplaced, Unplaced), Depth::Deep),
+        ("$x['k']->p", at(Unplaced, Unplaced, Unplaced), Depth::Deep),
         ("$this", at(This, This, This), Depth::Whole),
         ("$this->p", at(This, This, Unplaced), Depth::Object),
+        ("$this->p[0]", at(This, This, Unplaced), Depth::Deep),
         ("self::$s", at(Static, Static, Unplaced), Depth::Whole),
         ("$_SESSION['k']", at(Superglobal, Superglobal, Unplaced), Depth::Path),
-        ("new K()", at(Local, Unplaced, Local), Depth::Whole),
+        ("new K()", at(Local, Unplaced, Fresh), Depth::Whole),
         ("[3, 1]", at(Local, Local, Local), Depth::Whole),
     ];
     for (expr, place, depth) in rows {
@@ -141,15 +145,15 @@ fn a_higher_order_call_records_its_arguments() {
 }
 
 /// A method call's receiver: `$this` is the frame's own, a never-written by-value
-/// parameter holds the caller's object, a `new` nothing held before, and anything else
-/// is unplaced.
+/// parameter holds the caller's object, a `new` is the fresh object it made, and anything
+/// else is unplaced.
 #[test]
 fn a_method_call_places_its_receiver() {
     assert_eq!(places("", "$this->m($x);").recv, This);
     assert_eq!(places("", "$this?->m($x);").recv, This);
     assert_eq!(places("$o", "$o->m();").recv, ParamObject(0));
     assert_eq!(places("$o", "$o?->m();").recv, ParamObject(0));
-    assert_eq!(places("", "(new K)->m();").recv, Local);
+    assert_eq!(places("", "(new K)->m();").recv, Fresh);
     assert_eq!(places("", "$this->p->m();").recv, Unplaced, "an object a property holds");
     let args = places("array &$a", "$this->m($a);").args.expect("positional");
     assert_eq!(args[0].place.whole, ByRefParam(0));
@@ -165,12 +169,11 @@ fn a_static_call_places_its_receiver_as_this() {
     }
 }
 
-/// A `new` constructs an object nothing held before; one with no argument list binds
-/// none.
+/// A `new` constructs a fresh object (ADR-0108 §4); one with no argument list binds none.
 #[test]
-fn a_new_places_its_receiver_as_local() {
+fn a_new_places_its_receiver_as_fresh() {
     let p = places("array &$a", "return new K($a, k: $x);");
-    assert_eq!(p.recv, Local);
+    assert_eq!(p.recv, Fresh);
     let args = p.args.expect("no spread");
     assert_eq!(args[0].place.whole, ByRefParam(0));
     assert_eq!(args[1].name.as_deref(), Some("k"));

@@ -365,17 +365,29 @@ pub enum RefTarget {
     /// a by-reference write to `$p->q` or a path under it (U2, ADR-0108); appended last so
     /// no persisted variant index moves.
     ParamObject(u16),
+    /// The object a `new` expression made (ADR-0108 §4): the receiver of `(new C)->m()`,
+    /// the constructor edge of `new C(...)`, a `new` operand of a cast or a magic method,
+    /// and a property of a `new` argument. Nothing held the object before the
+    /// expression, so a write that replaces or rearranges one of its properties whole
+    /// lands nowhere a caller sees; what the constructor stored in a property may be the
+    /// caller's reference or object, so a write below a property is unplaced. Only the
+    /// call edge reads the depth that tells the two apart: a builtin's own write through
+    /// it is unplaced. Appended last so no persisted variant index moves.
+    Fresh,
 }
 
-/// How far below an expression a write reaches (issue #1275): the expression itself
+/// How far below its root a write reaches (issue #1275, ADR-0108 §2): the root itself
 /// (`sort($a)`), through an offset or an append (`$a['k']`, `$a[]`, an element a by-ref
-/// `foreach` binds), or a property of the object the expression holds (`$o->items`).
+/// `foreach` binds), a property of the object the root holds written whole
+/// (`$o->items`, `$this->items`), or anything below a property, or a property under an
+/// offset (`$o->items[0]`, `$o->inner->items`, `$a['k']->p`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub enum Depth {
     Whole,
     Path,
     Object,
+    Deep,
 }
 
 /// Where a write through one argument expression lands in the calling frame, at each
@@ -396,9 +408,9 @@ pub struct PlacedArg {
     /// The parameter name of a named argument (`f(s: $x)`), without the `$`.
     pub name: Option<String>,
     /// How far below its root the expression itself reaches: [`Depth::Whole`] for `$a`,
-    /// [`Depth::Path`] for `$a['k']` or `$a[]`, [`Depth::Object`] for `$o->p` and paths
-    /// under it. A write the callee makes to the whole argument lands at this depth of the
-    /// root's binding.
+    /// [`Depth::Path`] for `$a['k']` or `$a[]`, [`Depth::Object`] for `$o->p`, and
+    /// [`Depth::Deep`] for `$o->p['k']`, `$o->p->q` or `$a['k']->p`. A write the callee
+    /// makes to the whole argument lands at this depth of the root's binding.
     pub depth: Depth,
     pub place: ArgPlace,
 }
@@ -410,7 +422,7 @@ pub struct PlacedArg {
 pub struct CallPlaces {
     /// The place of the object the callee runs on, as a write to its `$this` lands in
     /// the calling frame: [`RefTarget::This`] for `$this->m()`, `self::`, `parent::`,
-    /// `Foo::m()` and a closure defined in the frame; [`RefTarget::Local`] for a `new` and
+    /// `Foo::m()` and a closure defined in the frame; [`RefTarget::Fresh`] for a `new` and
     /// `(new C)->m()`; [`RefTarget::ParamObject`] for a never-written by-value parameter;
     /// [`RefTarget::Unplaced`] for anything else, a function call included.
     pub recv: RefTarget,

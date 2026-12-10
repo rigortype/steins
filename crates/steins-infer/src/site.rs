@@ -24,6 +24,8 @@
 mod binding_tests;
 mod contract;
 pub(crate) mod edge;
+#[cfg(test)]
+mod edge_tests;
 pub(crate) mod engine;
 pub(crate) mod method;
 mod operator;
@@ -42,7 +44,7 @@ use steins_syntax::{
 };
 
 use crate::Sym;
-use crate::purity::ParamWrite;
+use crate::purity::WriteAt;
 pub(crate) use method::{NewTarget, engine_exit, new_origin, resolve_new};
 pub(crate) use resolve::resolve_site;
 
@@ -439,32 +441,32 @@ impl Edge {
 )]
 pub(crate) struct Binding {
     /// The place of the object the callee's `$this` is, for every path that makes an edge.
-    /// A path places it only where `$this` is provably that object; [`RefTarget::Local`]
-    /// is an object the expression itself made; anything else is unplaced.
+    /// A path places it only where `$this` is provably that object; [`RefTarget::Fresh`]
+    /// is an object a `new` in the expression made; anything else is unplaced.
     ///
     /// | edge | `recv` | why |
     /// |---|---|---|
     /// | `f()`, `$f = f(...)` then `$f()` | Unplaced | a function has no `$this` |
     /// | `$this->m()` | This | |
-    /// | `(new C)->m()` | Local | the constructor's fresh object |
+    /// | `(new C)->m()` | Fresh | the constructor's fresh object |
     /// | `$p->m()`, `$this->p->m()` | no edge | a declared receiver (ADR-0067) |
     /// | `self::`, `parent::`, `C::m()` | This | an instance callee forwards the frame's `$this`; a static one has none |
-    /// | `new C(...)`, `new class(...) extends C {}` | Local | the object `new` made; an anonymous class's own constructor is a gap, no edge |
+    /// | `new C(...)`, `new class(...) extends C {}` | Fresh | the object `new` made; an anonymous class's own constructor is a gap, no edge |
     /// | `$f()` over a body-local closure, in a frame with no aliasing construct | This | a closure literal is bound to the frame's `$this`, and the scan resolved it only where no direct write rebinds `$f` |
     /// | `$f()` over a body-local closure, in an aliasing frame (`use (&$f)`, `$r = &$f`, `extract()`, `$$v`, `global`, `static`) | Unplaced | the construct may rebind `$f` to a closure bound to another object |
     /// | a closure an invoker (`array_map`) calls | This | the closure is a literal argument, no variable an aliasing construct could rebind, and an engine function never rebinds a closure |
     /// | a closure a `@pure-unless-callable-is-impure` callee calls | Unplaced | its body may rebind it (`Closure::bind`, `->call($o)`) |
-    /// | `__call` for `(new C)->missing()` | Local | as `->m()` on it |
+    /// | `__call` for `(new C)->missing()` | Fresh | as `->m()` on it |
     /// | `__call` / `__callStatic` for `C::missing()`, `parent::missing()` | This | as `C::m()` |
     /// | `__toString` (cast, concatenation, interpolation, a coercion at a return, a typed property or an argument) | the operand's | the engine runs it on the operand |
     /// | `__get`, `__set`, `__isset`, `__unset` | the operand's | likewise |
     /// | `offsetGet`, `offsetSet`, `offsetExists`, `offsetUnset` | the operand's | likewise |
     /// | an `Iterator`'s five methods, an `IteratorAggregate`'s `getIterator` | the operand's | likewise |
     /// | the methods of the iterator `getIterator` returns | Unplaced | the returned object may be held elsewhere (a property, a static) |
-    /// | `__clone`, and `clone with`'s `__set` | Local | they run on the copy, which the expression made |
+    /// | `__clone`, and `clone with`'s `__set` | Unplaced | the copy shares the original's reference slots and elements, which code no callee of the frame may have bound (ADR-0108 §4) |
     /// | `static::m()`, `__destruct`, `__invoke`, a generator's body resumed, serialization and comparison hooks | no edge | a drop, a dynamic call or a builtin's reach is a gap, never an edge |
     ///
-    /// An operand's place (`operator::receiver_place`): `$this` is This, `new C` is Local,
+    /// An operand's place (`operator::receiver_place`): `$this` is This, `new C` is Fresh,
     /// a by-value parameter nothing writes (no call taking it by reference either) is
     /// [`RefTarget::ParamObject`], anything else Unplaced.
     pub(crate) recv: RefTarget,
@@ -473,6 +475,9 @@ pub(crate) struct Binding {
     /// named argument the callee does not declare, an invoker handing a callback arguments
     /// of its own choosing, a `__call` that receives them as an array.
     pub(crate) args: Option<Vec<BoundArg>>,
+    /// The callee's variadic parameter, when it declares one: every argument past it binds
+    /// it, so a write to it names no single argument ([`edge::judge`](crate::site::edge)).
+    pub(crate) variadic: Option<u16>,
 }
 
 /// One argument a call binds to a parameter of its callee (issue #1275).
@@ -504,7 +509,7 @@ pub(crate) struct BoundArg {
 impl Binding {
     /// A binding that reads no argument: the receiver's place alone.
     pub(crate) const fn receiver(recv: RefTarget) -> Self {
-        Self { recv, args: None }
+        Self { recv, args: None, variadic: None }
     }
 
     /// A binding nothing at the call site places.
@@ -536,7 +541,8 @@ impl Binding {
             };
             args.push(BoundArg { param: index, depth: arg.depth, place: arg.place });
         }
-        Self { recv: places.recv, args: places.args.as_ref().map(|_| args) }
+        let variadic = variadic.and_then(|v| u16::try_from(v).ok());
+        Self { recv: places.recv, args: places.args.as_ref().map(|_| args), variadic }
     }
 
     /// This binding with each [`RefTarget::ParamObject`] the site recorded checked against
@@ -593,9 +599,10 @@ pub(crate) struct Hit {
     pub(crate) spelled: String,
     /// The effect labels of the callee's row (effect lane).
     pub(crate) labels: Vec<&'static str>,
-    /// The frame parameters the row's `writes-args` writes through by-ref arguments
-    /// (issue #1275); empty for a row that writes none of them.
-    pub(crate) writes: Vec<ParamWrite>,
+    /// Where the row's `writes-args` and `writes-this` write through by-ref arguments
+    /// (issue #1275, ADR-0108): a parameter and a depth, or a depth below `$this`; empty
+    /// for a row that writes none of them.
+    pub(crate) writes: Vec<WriteAt>,
     /// The thrown classes of the callee's row (throw lane).
     pub(crate) throws: &'static [&'static str],
 }
