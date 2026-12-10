@@ -153,7 +153,7 @@ const CASES: &[Case] = &[
     case(
         GapKind::UnplacedWrite,
         EFFECTS,
-        "@@ function f(string $s): int { $q = &$s; return preg_match('/a/', 'a', $m); }",
+        "@@ function f(string $s): int { $q = ['k' => &$s]; return preg_match('/a/', 'a', $m); }",
         "f",
     ),
 ];

@@ -763,7 +763,8 @@ mod tests {
             ("a covered body", "<?php function f() { return 1; }", func("f"), &[], &[]),
             (
                 "a by-reference write the scan cannot place",
-                "<?php function f(string $s) { $q = &$s; return preg_match('/a/', 'a', $m); }",
+                "<?php function f(string $s) \
+                 { $q = ['k' => &$s]; return preg_match('/a/', 'a', $m); }",
                 func("f"),
                 &[UnplacedWrite],
                 &[],

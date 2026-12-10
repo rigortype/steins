@@ -101,13 +101,15 @@ fn a_caller_of_l1_inherits_no_label() {
 }
 
 #[test]
-fn l3_a_fresh_local_in_an_aliased_frame_is_unplaced_not_exceeded() {
-    // PHP: nothing the caller holds changes. Before S3 a definite `mutate`.
+fn l3_a_fresh_local_beside_a_read_binding_is_frame_private() {
+    // PHP: nothing the caller holds changes. Before S3 a definite `mutate`; until #1277
+    // (row L3) the aliased frame left it unplaced (`unplaced_only`, gap
+    // `unplaced-write`). `$q = &$s` is a binding the scan reads, so `$m` is the frame's.
     let src = "<?php\n#[\\Steins\\Pure] function aliased_frame(string $s, string $t): int \
         { $q = &$s; preg_match('/a/', $t, $m); return count($m); }\n";
-    unplaced_only(src);
+    clean(src);
     let s = summary(src, "aliased_frame");
-    assert!(s.labels.is_empty() && s.gaps.contains(&"unplaced-write"), "{s:?}");
+    assert!(s.labels.is_empty() && !s.gaps.contains(&"unplaced-write"), "{s:?}");
 }
 
 #[test]
@@ -426,13 +428,17 @@ fn table_a_global_or_static_name_is_writes_global_by_any_path() {
 #[test]
 fn table_a_name_in_a_frame_with_another_aliasing_construct_is_unplaced() {
     for (param, pre, arg) in [
-        ("string $s", "$q = &$s;", "$m"),
-        ("string $s", "static $c; $q = &$s;", "$c"),
+        ("string $s", "$q = ['k' => &$s];", "$m"),
         ("array &$a", "static $a;", "$a"),
         ("string $n", "", "$$n"),
     ] {
         unplaced_only(&pure_row(param, pre, arg));
     }
+    // #1277 (row L3): a reference binding the scan reads is no longer "another aliasing
+    // construct". Until then both rows were `unplaced_only`; now the fresh local is the
+    // frame's and the static local the shared cell.
+    clean(&pure_row("string $s", "$q = &$s;", "$m"));
+    exceeded_by(&pure_row("string $s", "static $c; $q = &$s;", "$c"), "writes-global");
 }
 
 #[test]
@@ -487,13 +493,16 @@ fn r4_frame_shapes() {
         "global_nested(): int",
         "function inner_g(): void { global $gn; } return preg_match('/a/', 'a', $gn);",
     ));
-    // PHP `list_ref: [["a"]]`: demoted to strict-only until #1261.
-    unplaced_only(&pure(
-        "list_ref(array &$src): int",
-        "[&$a] = $src; return preg_match('/a/', 'a', $a);",
-    ));
-    // PHP shows nothing the caller holds changes; the aliasing frame is still unplaced.
-    unplaced_only(&pure(
+    // PHP `list_ref: [["a"]]`: demoted to strict-only (`unplaced_only`) until #1277
+    // (D4's shape) placed `$a` as an element of `$src`, the caller's binding.
+    exceeded_by(
+        &pure("list_ref(array &$src): int", "[&$a] = $src; return preg_match('/a/', 'a', $a);"),
+        "writes-args",
+    );
+    // PHP shows nothing the caller holds changes. Until #1277 (row L3) the aliasing frame
+    // left `$m` unplaced (`unplaced_only`); a by-ref `foreach` is a binding the scan reads,
+    // so `$m` is the frame's.
+    clean(&pure(
         "foreach_ref_branch(array $rows, bool $c): int",
         "if ($c) { foreach ($rows as &$v) {} } return preg_match('/a/', 'a', $m);",
     ));
@@ -507,18 +516,21 @@ fn r4_frame_shapes() {
 }
 
 #[test]
-fn r9_foreach_by_reference_is_unplaced_and_a_static_memo_is_writes_global() {
+fn r9_foreach_by_reference_is_placed_and_a_static_memo_is_writes_global() {
     // PHP `sortEach: [[1,3],[0,2]]` and `sort_each: [[1,3],[0,2]]`: caller-visible
-    // writes, demoted to strict-only until #1261.
-    unplaced_only(
+    // writes, demoted to strict-only (`unplaced_only`) until #1277 (rows D2, D3) read the
+    // binding inside the body; the `unset` after the loop is outside its region.
+    exceeded_by(
         "<?php\nfinal class Rows {\n    /** @var list<list<int>> */ public array $items = [];\n    \
          #[\\Steins\\Pure]\n    public function sortEach(): void \
          { foreach ($this->items as &$v) { sort($v); } unset($v); }\n}\n",
+        "writes-this",
     );
-    unplaced_only(
+    exceeded_by(
         "<?php\n/** @param list<list<int>> $rows */\n\
          #[\\Steins\\Pure] function sort_each(array &$rows): void \
          { foreach ($rows as &$r) { sort($r); } unset($r); }\n",
+        "writes-args",
     );
     exceeded_by(
         "<?php\n#[\\Steins\\Pure] function memo(string $s): int \
@@ -543,8 +555,12 @@ fn a_global_import_places_only_the_names_it_imports() {
 
 #[test]
 fn a_global_import_beside_another_aliasing_construct_places_nothing() {
+    // #1277 (global + `= &`): `$r = &$a` is a binding the scan reads, so `$a` stays the
+    // imported cell. Until then this row placed nothing (labels empty, `unplaced-write`).
+    let row = summary("<?php\nfunction f(): void { global $a; $r = &$a; sort($a); }\n", "f");
+    assert_eq!(row.labels, ["writes-global"], "{row:?}");
     for body in [
-        "global $a; $r = &$a; sort($a);",
+        "global $a; $r = ['k' => &$a]; sort($a);",
         "global $a; extract([]); sort($a);",
         "global $$n; sort($a);",
         "global $a; $f = function () use (&$a) {}; sort($a);",
