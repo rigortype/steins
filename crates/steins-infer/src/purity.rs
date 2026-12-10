@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use steins_db::{Db, EffectsPolicy, PluginFacts, Project, SourceFile, parse, project_index};
 use steins_syntax::Span;
 use steins_syntax::{
-    ClassDecl, EffectEnvelope, EffectRecv, FunctionDecl, MethodDecl, ScopeOwner, SiteKind,
+    ClassDecl, Depth, EffectEnvelope, EffectRecv, FunctionDecl, MethodDecl, ScopeOwner, SiteKind,
     SiteOrigin, SourceTree,
 };
 use steins_phpdoc::{EnvelopeTag, TagKind, scan_docblock};
@@ -35,7 +35,8 @@ use self::floor::Floor;
 use crate::site::method::declared_receiver_fqn;
 use crate::site::reach::Frame;
 use crate::site::{
-    Edge, GapKind, GapMask, Hit, HitKind, Knowledge, Lane, ResolvedSite, Target, resolve_site,
+    Binding, Edge, GapKind, GapMask, Hit, HitKind, Knowledge, Lane, ResolvedSite, Target,
+    resolve_site,
 };
 use crate::{
     EFFECT_ID, EFFECT_LISKOV_ID, Fixpoints, Gate, INTEROP_UNKNOWN_LABEL_ID, Sym, UNKNOWN_LABEL_ID,
@@ -70,13 +71,31 @@ pub(crate) struct EffectFinding {
     /// leg 2 of the discharge rule a *must* over paths rather than a may: the
     /// copies are all present, and [`finding_groups`] quantifies over them.
     attributed: BTreeSet<String>,
+    /// Which of the unit's parameters a `writes-args` finding writes, and how deep
+    /// (issue #1275); `None` for every other label, and for a `writes-args` no
+    /// parameter is named for. Part of `Hash`/`Eq`: one call writing two parameters is
+    /// two findings, one group ([`finding_groups`] leaves it out of the key).
+    write: Option<ParamWrite>,
+}
+
+/// The parameter a `writes-args` finding writes ([`EffectFinding::write`]): its index in
+/// the unit's parameter list, and how far below the parameter the write reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
+pub(crate) struct ParamWrite {
+    pub(crate) param: u16,
+    pub(crate) depth: Depth,
 }
 
 impl EffectFinding {
     /// A finding with no attribution — everything the fixpoint proves directly,
     /// before any edge out of an attributed symbol has been crossed.
     fn direct(label: String, origin: String, line: u32, path: String) -> Self {
-        Self { label, origin, line, path, attributed: BTreeSet::new() }
+        Self { label, origin, line, path, attributed: BTreeSet::new(), write: None }
     }
 
     /// This finding as a caller receives it across an edge out of a symbol
@@ -149,6 +168,9 @@ pub(crate) struct EffectOwnRow {
     /// a callee whose ADR-0063 conditional-purity contract was fully decided at
     /// the call site.
     pub(crate) untainting: HashSet<Sym>,
+    /// Where each call to a callee of [`Self::edges`] or [`Self::untainting`] put its
+    /// receiver and arguments, one [`Binding`] per distinct call shape (issue #1275).
+    pub(crate) bindings: BTreeMap<Sym, BTreeSet<Binding>>,
 }
 
 impl EffectOwnRow {
@@ -165,6 +187,9 @@ impl EffectOwnRow {
         self.gaps.extend(other.gaps.iter().copied());
         self.edges.extend(other.edges.iter().cloned());
         self.untainting.extend(other.untainting.iter().cloned());
+        for (sym, bindings) in &other.bindings {
+            self.bindings.entry(sym.clone()).or_default().extend(bindings.iter().cloned());
+        }
     }
 
     /// Whether every site of this body resolved: no gap was recorded.
@@ -180,6 +205,7 @@ impl EffectOwnRow {
             gaps: BTreeSet::new(),
             edges: HashSet::new(),
             untainting: HashSet::new(),
+            bindings: BTreeMap::new(),
         }
     }
 }
@@ -440,18 +466,21 @@ fn hit_findings(cx: &Cx, span: Span, hit: &Hit, policy: &EffectsPolicy) -> Vec<E
         }
         HitKind::Method | HitKind::Constructor => policy.method_attribution(&hit.callee, &hit.method),
     };
-    hit.labels
-        .iter()
-        .map(|label| {
-            EffectFinding::direct(
-                (*label).to_owned(),
-                hit.origin.clone(),
-                line,
-                cx.path().to_owned(),
-            )
-            .attributed_by(&attributed)
-        })
-        .collect()
+    let mut findings = Vec::with_capacity(hit.labels.len());
+    for label in &hit.labels {
+        let (origin, path) = (hit.origin.clone(), cx.path().to_owned());
+        let finding = EffectFinding::direct((*label).to_owned(), origin, line, path)
+            .attributed_by(&attributed);
+        // A `writes-args` through by-ref arguments is one finding per parameter written.
+        if *label == "writes-args" && !hit.writes.is_empty() {
+            findings.extend(
+                hit.writes.iter().map(|&w| EffectFinding { write: Some(w), ..finding.clone() }),
+            );
+        } else {
+            findings.push(finding);
+        }
+    }
+    findings
 }
 
 /// Classify one unit's (or one **region**'s — ADR-0076) sites into its
@@ -478,11 +507,13 @@ pub(crate) fn classify_effect_sites(
         row.gaps.extend(resolved.gaps.iter().copied());
         for target in &resolved.targets {
             match target {
-                Target::Edge(Edge { sym, untainting: false }) => {
-                    row.edges.insert(sym.clone());
-                }
-                Target::Edge(Edge { sym, untainting: true }) => {
-                    row.untainting.insert(sym.clone());
+                Target::Edge(Edge { sym, untainting, binding }) => {
+                    if *untainting {
+                        row.untainting.insert(sym.clone());
+                    } else {
+                        row.edges.insert(sym.clone());
+                    }
+                    row.bindings.entry(sym.clone()).or_default().insert(binding.clone());
                 }
                 Target::Engine(hit) => {
                     row.findings.extend(hit_findings(cx, site.span, hit, policy));
@@ -1467,7 +1498,12 @@ fn report_site(
                 emit_transitive(out, cx, &edge.sym, effects, span.start, display, bound);
             }
             Target::Engine(hit) => {
+                let mut written = false;
                 for f in hit_findings(cx, span, hit, bound.policy) {
+                    // One diagnostic for the label: a write to two parameters is one effect.
+                    if f.write.is_some() && std::mem::replace(&mut written, true) {
+                        continue;
+                    }
                     if bound.reports(&f) {
                         let prefix = format!("{} has effect {}", hit.shown(), f.label);
                         let mut diag =

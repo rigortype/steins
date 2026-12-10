@@ -36,12 +36,12 @@ pub(super) use coerce::{
 };
 
 use steins_syntax::{
-    ArgShape, EffectRecv, NativeType, OperatorConstruct as C, OperatorFamily as F, SiteOrigin,
-    TypeMember,
+    ArgShape, EffectRecv, NativeType, OperatorConstruct as C, OperatorFamily as F, RefTarget,
+    SiteOrigin, TypeMember,
 };
 
 use super::reach::{Frame, Held};
-use super::{Edge, GapKind, ResolvedSite};
+use super::{Binding, Edge, GapKind, ResolvedSite};
 use crate::Sym;
 use crate::contract::IsA;
 use crate::cx::Cx;
@@ -69,6 +69,7 @@ pub(super) fn resolve<'a>(
         family,
         construct,
         member,
+        recv: RefTarget::Unplaced,
         out: ResolvedSite::default(),
     };
     let mut shapes = site.operands.as_deref().unwrap_or(&[]);
@@ -84,7 +85,9 @@ pub(super) fn resolve<'a>(
         op.gap();
     }
     for (position, shape) in shapes.iter().enumerate() {
-        match op.subject(shape, receivers.get(position).and_then(Option::as_ref)) {
+        let receiver = receivers.get(position).and_then(Option::as_ref);
+        op.recv = receiver_place(frame, receiver);
+        match op.subject(shape, receiver) {
             Subject::NoObject => {}
             Subject::Opaque => op.gap(),
             Subject::Classes(bounds) => bounds.iter().for_each(|bound| op.class(bound, 0)),
@@ -181,7 +184,30 @@ struct Operator<'a, 'f> {
     construct: C,
     member: Option<&'f str>,
     gap: GapKind,
+    /// The place of the operand whose class is being read ([`receiver_place`]): the
+    /// receiver of every method an edge leads to from it (issue #1275).
+    recv: RefTarget,
     out: ResolvedSite,
+}
+
+/// Where a write to the `$this` of a method the engine runs on an operand lands in the
+/// calling frame (issue #1275), from what the lowering named the operand's class by:
+/// `$this` is the frame's own; `new Foo` (the one class-name operand) is an object
+/// nothing held before; a never-written by-value parameter holds the caller's object;
+/// anything else is unplaced. A never-written name is the lowering's
+/// ([`EffectRecv::Var`]), or the resolver's for a parameter no call rebinds.
+fn receiver_place(frame: &Frame<'_>, receiver: Option<&EffectRecv>) -> RefTarget {
+    match receiver {
+        Some(EffectRecv::This) => RefTarget::This,
+        Some(EffectRecv::ClassName(_)) => RefTarget::Local,
+        Some(EffectRecv::Var(name)) => frame
+            .params
+            .iter()
+            .position(|p| &p.name == name && !p.by_ref && !p.variadic)
+            .and_then(|index| u16::try_from(index).ok())
+            .map_or(RefTarget::Unplaced, RefTarget::ParamObject),
+        _ => RefTarget::Unplaced,
+    }
 }
 
 impl<'a> Operator<'a, '_> {
@@ -190,7 +216,7 @@ impl<'a> Operator<'a, '_> {
     }
 
     fn edge(&mut self, sym: Sym) {
-        self.out.targets.push(Edge::call(sym));
+        self.out.targets.push(Edge::call(sym, Binding::receiver(self.recv)));
     }
 
     /// Whether a comparison sets two operands against each other that may both be

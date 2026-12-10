@@ -27,7 +27,7 @@
 
 use steins_syntax::{
     ArgShape, CallArg, CallbackRef, EffectRecv, NameRef, OperatorConstruct as C, OperatorFamily as F, Param,
-    RefKind, SiteOrigin, SourceTree,
+    RefKind, RefTarget, SiteOrigin, SourceTree,
 };
 
 use super::chain::{Chain, Lookup, lookup};
@@ -189,7 +189,9 @@ impl<'a> Operator<'a, '_> {
             }
             _ => None,
         };
-        match self.subject(shape, receiver.or(declared_param.as_ref())) {
+        let receiver = receiver.or(declared_param.as_ref());
+        self.recv = super::receiver_place(self.frame, receiver);
+        match self.subject(shape, receiver) {
             Subject::NoObject => {}
             Subject::Opaque => self.gap(),
             Subject::Classes(bounds) => {
@@ -244,6 +246,7 @@ pub(in crate::site) fn arguments<'a>(
         // Any form that is not a comparison: the operand is read for the conversion alone.
         construct: C::Return,
         member: None,
+        recv: RefTarget::Unplaced,
         out: ResolvedSite::default(),
     };
     if cx.strict() || args.is_empty() {
@@ -304,6 +307,7 @@ pub(in crate::site) fn value(
         family: F::ToString,
         construct,
         member,
+        recv: RefTarget::Unplaced,
         out: ResolvedSite::default(),
     };
     let (Some(member), Some(shape)) = (member, site.operands.as_deref().and_then(<[_]>::first))
@@ -391,6 +395,7 @@ pub(in crate::site) fn forwarded_arguments<'a>(
         family: F::ToString,
         construct: C::Echo,
         member: None,
+        recv: RefTarget::Unplaced,
         out: ResolvedSite::default(),
     };
     if skip.1 && cx.strict() {

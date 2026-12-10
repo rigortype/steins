@@ -34,9 +34,10 @@ mod setting;
 use std::collections::BTreeSet;
 
 use steins_db::PluginFacts;
-use steins_syntax::{ConstructKind, SiteKind, SiteOrigin};
+use steins_syntax::{ArgPlace, CallPlaces, ConstructKind, Param, RefTarget, SiteKind, SiteOrigin};
 
 use crate::Sym;
+use crate::purity::ParamWrite;
 pub(crate) use method::{NewTarget, engine_exit, new_origin, resolve_new};
 pub(crate) use resolve::resolve_site;
 
@@ -407,11 +408,72 @@ pub(crate) struct Edge {
     /// The callee's `…?` does not propagate across this edge: an ADR-0063
     /// contract the call site decided in full. Its proven findings still do.
     pub(crate) untainting: bool,
+    /// Where the call put the callee's receiver and each of its parameters (issue #1275).
+    pub(crate) binding: Binding,
 }
 
 impl Edge {
-    pub(crate) const fn call(sym: Sym) -> Target {
-        Target::Edge(Self { sym, untainting: false })
+    pub(crate) const fn call(sym: Sym, binding: Binding) -> Target {
+        Target::Edge(Self { sym, untainting: false, binding })
+    }
+}
+
+/// Where one call put its callee's receiver and arguments, in the calling frame (issue
+/// #1275): what a write the callee makes to its `$this` or to a parameter is, seen from
+/// the caller.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
+pub(crate) struct Binding {
+    /// The place of the object the callee runs on ([`CallPlaces::recv`]).
+    pub(crate) recv: RefTarget,
+    /// Each argument's place, keyed by the **callee's** parameter index: a positional
+    /// argument by its position, a named one by the parameter of that name. `None` where
+    /// the call cannot say which parameter an argument binds: a spread, a named argument
+    /// the callee does not declare, an invoker handing a callback arguments of its own
+    /// choosing, a `__call` that receives them as an array.
+    pub(crate) args: Option<Vec<(u16, ArgPlace)>>,
+}
+
+impl Binding {
+    /// A binding that reads no argument: the receiver's place alone.
+    pub(crate) const fn receiver(recv: RefTarget) -> Self {
+        Self { recv, args: None }
+    }
+
+    /// A binding nothing at the call site places.
+    pub(crate) const fn unread() -> Self {
+        Self::receiver(RefTarget::Unplaced)
+    }
+
+    /// The binding of a call site's [`CallPlaces`] to the callee's `params` (D9 of
+    /// #1261: a named argument binds the parameter of its name). `params` is `None` where
+    /// no declaration was found, which leaves a named argument unread. A positional
+    /// argument past the last parameter keys by its position, or by a variadic's.
+    pub(crate) fn of(places: Option<&CallPlaces>, params: Option<&[Param]>) -> Self {
+        let Some(places) = places else { return Self::unread() };
+        let variadic = params.and_then(|ps| ps.iter().position(|p| p.variadic));
+        let mut args = Vec::new();
+        let mut position = 0;
+        for arg in places.args.iter().flatten() {
+            let index = match &arg.name {
+                Some(name) => {
+                    params.and_then(|ps| ps.iter().position(|p| &p.name == name)).or(variadic)
+                }
+                None => {
+                    position += 1;
+                    Some(variadic.map_or(position - 1, |v| v.min(position - 1)))
+                }
+            };
+            let Some(index) = index.and_then(|i| u16::try_from(i).ok()) else {
+                return Self::receiver(places.recv);
+            };
+            args.push((index, arg.place));
+        }
+        Self { recv: places.recv, args: places.args.as_ref().map(|_| args) }
     }
 }
 
@@ -448,6 +510,9 @@ pub(crate) struct Hit {
     pub(crate) spelled: String,
     /// The effect labels of the callee's row (effect lane).
     pub(crate) labels: Vec<&'static str>,
+    /// The frame parameters the row's `writes-args` writes through by-ref arguments
+    /// (issue #1275); empty for a row that writes none of them.
+    pub(crate) writes: Vec<ParamWrite>,
     /// The thrown classes of the callee's row (throw lane).
     pub(crate) throws: &'static [&'static str],
 }

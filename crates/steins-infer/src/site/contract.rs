@@ -5,7 +5,8 @@
 use steins_phpdoc::{TagKind, scan_docblock};
 
 use super::GapKind;
-use super::engine::by_ref_label;
+use super::engine::{by_ref_label, param_write};
+use crate::purity::ParamWrite;
 
 /// A function's declared **conditional-purity** contracts (ADR-0063 §2 decision 2),
 /// resolved from parameter names to positional indices.
@@ -76,6 +77,8 @@ pub(super) struct UserCallEffects {
     /// leg, resolved against the argument's lvalue root exactly as a catalog
     /// out-param row would be.
     pub(super) labels: Vec<&'static str>,
+    /// The frame parameters that leg writes ([`param_write`], issue #1275).
+    pub(super) writes: Vec<ParamWrite>,
     /// The gap of a passed argument whose root the scan could not place
     /// ([`GapKind::UnplacedWrite`]).
     pub(super) gap: Option<GapKind>,
@@ -90,11 +93,15 @@ pub(super) struct UserCallEffects {
 pub(super) fn eval_conditional_purity(
     cp: &ConditionalPurity,
     callbacks: &[(usize, steins_syntax::CallbackRef)],
-    arg_targets: Option<&[steins_syntax::RefTarget]>,
+    (arg_targets, places): (
+        Option<&[steins_syntax::RefTarget]>,
+        Option<&steins_syntax::CallPlaces>,
+    ),
     mut on_callback: impl FnMut(&steins_syntax::CallbackRef),
 ) -> UserCallEffects {
     let Some(targets) = arg_targets else {
-        return UserCallEffects { discharge_taint: false, labels: Vec::new(), gap: None };
+        let (labels, writes) = (Vec::new(), Vec::new());
+        return UserCallEffects { discharge_taint: false, labels, writes, gap: None };
     };
     let arity = targets.len();
     let mut discharge = true;
@@ -113,14 +120,20 @@ pub(super) fn eval_conditional_purity(
             None => discharge = false,
         }
     }
+    let mut writes = Vec::new();
     for &p in &cp.passed {
         let Some(&target) = targets.get(p) else { continue };
         match by_ref_label(target) {
-            Ok(Some(label)) if !labels.contains(&label) => labels.push(label),
+            Ok(Some((label, _))) if !labels.contains(&label) => labels.push(label),
             Ok(_) => {}
             Err(kind) => gap = Some(kind),
         }
+        if let Some(write) = param_write(target, p, places)
+            && !writes.contains(&write)
+        {
+            writes.push(write);
+        }
     }
-    UserCallEffects { discharge_taint: discharge, labels, gap }
+    UserCallEffects { discharge_taint: discharge, labels, writes, gap }
 }
 
