@@ -74,7 +74,9 @@ pub(crate) struct EffectFinding {
     /// Which of the unit's parameters a `writes-args` finding writes, and how deep
     /// (issue #1275); `None` for every other label, and for a `writes-args` no
     /// parameter is named for. Part of `Hash`/`Eq`: one call writing two parameters is
-    /// two findings, one group ([`finding_groups`] leaves it out of the key).
+    /// two findings, one group ([`finding_groups`] leaves it out of the key). Only the
+    /// unit's own body names one: a copy crossing an edge into a caller is cleared, since
+    /// the callee's parameter index means nothing there.
     pub(crate) write: Option<ParamWrite>,
 }
 
@@ -336,7 +338,7 @@ fn effect_own_rows(
 /// ⋃ declared(callees). A declared label never crosses into `findings`, in
 /// either direction. Monotone and order-independent (ADR-0048 §4); the rows
 /// are read-only — propagated state never flows back into an own row.
-fn propagate_effects(
+pub(crate) fn propagate_effects(
     syms: &[Sym],
     rows: &HashMap<Sym, EffectOwnRow>,
     policy: &EffectsPolicy,
@@ -392,7 +394,10 @@ fn propagate_effects(
                 callee_gaps = callee_gaps.union(gaps.get(c).copied().unwrap_or_default());
             }
             let set = findings.entry(sym.clone()).or_default();
-            for ef in incoming {
+            for mut ef in incoming {
+                // A callee's parameter is not the caller's: the copy names none until the
+                // edge's binding translates it (issue #1261's S2).
+                ef.write = None;
                 changed |= set.insert(ef);
             }
             let dset = declared.entry(sym.clone()).or_default();
