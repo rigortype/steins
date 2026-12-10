@@ -16,8 +16,8 @@ use crate::ast::{
     AppendStmt, ArgValue, ArmLanding, ArrayKey, ArrayLiteralElement, ArrayLiteralSite,
     BinaryOperandOp, BodyEnd, CallExpr, Callee, ClosureRef, CondExpr, CondOperand, ForeachBodyShape,
     ForeachSite, Header, InvalidatedVar, MatchArmT, NameRef, NamedArg, OpaqueConstruct, OpaqueSite,
-    OperandSite, OperandSiteKind, OperandSpan, PrevStmt, Receiver, RunArg, RunCall, Runs, Span,
-    Stmt, StmtKind, StringContextKind, StringContextSite, UnaryOperandOp,
+    OperandSite, OperandSiteKind, OperandSpan, PrevStmt, Receiver, RunArg, RunCall, Runs,
+    SUPERGLOBALS, Span, Stmt, StmtKind, StringContextKind, StringContextSite, UnaryOperandOp,
 };
 use crate::lower_expr::{
     append_base, assert_stmt_cond, const_key_offset, const_key_offset_path, const_prop_fetch_of,
@@ -3119,5 +3119,141 @@ pub(crate) fn push_byref_captures(
                 return;
             }
         }
+    }
+}
+
+/// A reference binding write placement reads (issue #1277, ADR-0108 §5): `$v` is bound to
+/// `source` itself, or to one element of it, and the binding holds in `holds`.
+pub(crate) struct RefBinding<'a, 'arena> {
+    /// The span [`scan_opaque`] records for the construct: the `&$v` of a `foreach` target
+    /// or a destructuring element, or the whole `$v = &E` assignment.
+    pub(crate) site: Span,
+    /// The bound name, without the `$`.
+    pub(crate) name: String,
+    /// `E`: what the name is bound to, or the array it is bound into.
+    pub(crate) source: &'a Expression<'arena>,
+    /// Whether the name is bound to one element of `source` (a `foreach`, a destructuring)
+    /// rather than to `source` itself (`$v = &E`).
+    pub(crate) element: bool,
+    /// Where the binding must hold: the `foreach` body, or everything after the binding
+    /// statement to the end of the frame.
+    pub(crate) holds: Span,
+}
+
+/// The reference bindings one statement of a frame's own list carries: every
+/// `foreach (E as [$k =>] &$v)` under it, and, the statement itself being `$v = &E;`,
+/// `[&$v, ...] = E;` or `['k' => &$v, ...] = E;`, that binding. Each with a plain `$v`
+/// only; every other `&` is left for [`scan_opaque`] to report. Nested function-like
+/// bodies are frames of their own and are not descended.
+pub(crate) fn ref_bindings_of<'a, 'arena>(
+    statement: &'a Statement<'arena>,
+    out: &mut Vec<RefBinding<'a, 'arena>>,
+) {
+    if let Statement::Expression(es) = statement
+        && let Expression::Assignment(a) = es.expression
+        && matches!(a.operator, AssignmentOperator::Assign(_))
+    {
+        let holds = Span { start: to_span(statement.span()).end, end: u32::MAX };
+        if let Expression::UnaryPrefix(u) = a.rhs
+            && matches!(u.operator, UnaryPrefixOperator::Reference(_))
+        {
+            if let Some(name) = bound_name(a.lhs) {
+                let site = to_span(a.span());
+                out.push(RefBinding { site, name, source: u.operand, element: false, holds });
+            }
+        } else if let Expression::Array(arr) = a.lhs {
+            destructured_bindings(arr.elements.iter(), a.rhs, holds, out);
+        } else if let Expression::List(list) = a.lhs {
+            destructured_bindings(list.elements.iter(), a.rhs, holds, out);
+        }
+    }
+    foreach_bindings(&Node::Statement(statement), out);
+}
+
+/// The `&$v` elements of a destructuring target bound into `source`; a nested target or
+/// any other element binds nothing here.
+fn destructured_bindings<'a, 'arena: 'a>(
+    elements: impl Iterator<Item = &'a ArrayElement<'arena>>,
+    source: &'a Expression<'arena>,
+    holds: Span,
+    out: &mut Vec<RefBinding<'a, 'arena>>,
+) {
+    for element in elements {
+        let value = match element {
+            ArrayElement::Value(v) => v.value,
+            ArrayElement::KeyValue(kv) => kv.value,
+            _ => continue,
+        };
+        if let Expression::UnaryPrefix(u) = value
+            && matches!(u.operator, UnaryPrefixOperator::Reference(_))
+            && let Some(name) = bound_name(u.operand)
+        {
+            let site = to_span(value.span());
+            out.push(RefBinding { site, name, source, element: true, holds });
+        }
+    }
+}
+
+/// Every `foreach (E as [$k =>] &$v)` under `node`, outside nested function-like bodies.
+fn foreach_bindings<'a, 'arena>(node: &Node<'a, 'arena>, out: &mut Vec<RefBinding<'a, 'arena>>) {
+    match node {
+        Node::Foreach(f) => {
+            let value = f.target.value();
+            if let Expression::UnaryPrefix(u) = value
+                && matches!(u.operator, UnaryPrefixOperator::Reference(_))
+                && let Some(name) = bound_name(u.operand)
+            {
+                let site = to_span(value.span());
+                let holds = to_span(f.body.span());
+                out.push(RefBinding { site, name, source: f.expression, element: true, holds });
+            }
+        }
+        node if is_nested_frame(node) => return,
+        _ => {}
+    }
+    for child in children(node) {
+        foreach_bindings(&child, out);
+    }
+}
+
+/// Whether `node` opens a frame of its own (a function-like body or a class-like).
+const fn is_nested_frame(node: &Node<'_, '_>) -> bool {
+    matches!(
+        node,
+        Node::Function(_)
+            | Node::Closure(_)
+            | Node::ArrowFunction(_)
+            | Node::AnonymousClass(_)
+            | Node::Class(_)
+            | Node::Interface(_)
+            | Node::Trait(_)
+            | Node::Enum(_)
+    )
+}
+
+/// The name a binding binds, when the bound expression is a plain `$v` that is neither
+/// `$this` nor a superglobal.
+fn bound_name(expr: &Expression<'_>) -> Option<String> {
+    let Expression::Variable(Variable::Direct(dv)) = expr else { return None };
+    let name = strip_dollar(bytes_to_string(dv.name));
+    (name != "this" && !SUPERGLOBALS.contains(&name.as_str())).then_some(name)
+}
+
+/// The plain names an `unset(...)` under `node` unbinds, outside nested function-like
+/// bodies.
+pub(crate) fn unset_names(node: &Node<'_, '_>, out: &mut HashSet<String>) {
+    match node {
+        Node::Unset(u) => {
+            for value in u.values.iter() {
+                if let Expression::Variable(Variable::Direct(dv)) = value {
+                    out.insert(strip_dollar(bytes_to_string(dv.name)));
+                }
+            }
+        }
+        node if is_nested_frame(node) => return,
+        _ => {}
+    }
+    for child in children(node) {
+        unset_names(&child, out);
     }
 }
