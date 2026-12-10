@@ -12,7 +12,7 @@ position queries reachable — but they release after the checker is
 genuinely usable. The specifically protected LSP capability:
 type-directed member completion at a cursor position.
 
-## Current state (verified against the tree, 2026-09-21)
+## Current state (verified against the tree, 2026-12-09)
 
 Engine:
 
@@ -41,11 +41,18 @@ Engine:
   `foreach` binds its targets from the subject's element type; the
   statement after a break-free loop knows the header is false. Bodies
   contribute findings, not facts: a loop's exit env is still discarded.
-  `try` is the one construct still without a body.
-- Type aliases (#472, #665–#670): a class-like's `@phpstan-type` /
-  `@psalm-type` declarations and `@phpstan-import-type` resolve where
-  envelopes are built; the alias wins over a same-named class as
-  upstream orders it. Platform constants (ADR-0094): a generated table
+  `try`/`catch`/`finally` is walked too (ADR-0027's 2026-10-11
+  amendment, #943): a `catch` from what holds where an exception can
+  arrive, and the code after the statement from the join of its normal
+  exits. Multi-level `break`/`continue` and `goto` are followed to where
+  they land (#904, #944).
+- Type aliases (#472, #665–#670, #1192): a class-like's, function's or
+  method's `@phpstan-type` / `@psalm-type` declarations and
+  `@phpstan-import-type` resolve where envelopes are built, a generic
+  alias is substituted at each use, and the alias wins over a same-named
+  class as upstream orders it. The docblock reader follows phpdoc-parser
+  2.6 and PHPStan 2.4's vocabulary: dependent array types (#1169), float
+  ranges, `callable-array` and `value-of<Enum>`. Platform constants (ADR-0094): a generated table
   answers `PHP_INT_MAX`, `PHP_EOL` and their kin as the union of what each
   can be, with an opt-in `[runtime] os` pin; a same-file `const`/`define`
   binds its literal. Mined tables (ADR-0069/0070/0094): builtin
@@ -75,6 +82,21 @@ Engine:
   sweep is blunt by design: when the base could have stopped holding what
   it held, the places go. Left open: properties (`$this->stream`), a key
   the walk cannot prove, and nesting past one level.
+- **The builtin catalog is read at PHP 8.6.0 and serves PHP 8.4 to 8.6
+  (ADR-0049 A11, amended; #1153, #1163).** A project whose declared floor
+  and runtime lie in that window gets the catalog-backed lanes, where
+  v0.1.8 served only a project on exactly its 8.5 pin; outside it, a
+  verdict whose walk read the catalog is demoted and one answered by
+  project source stands (#1161).
+- **Traits compose into their users (ADR-0105, #940)**, the class's own
+  member first, then its traits', then its parent's; trait, enum and
+  anonymous-class method bodies are walked.
+- **Ambient settings are effects (ADR-0101, #991, #1000).** The
+  `reads-global.*` / `writes-global.*` cells — locale,
+  precision, timezone, encoding, environment, ini — label the builtins
+  that read or write them, decided at the call site, with the
+  `value-dependent-read` gap where the site cannot tell. A dropped value
+  that may run `__destruct` is the `destructor` gap (#882, #1003).
 - Diagnostic surface, through v0.1.8. Pre-existing: `type.argument-mismatch`,
   `type.return-mismatch`, `type.property-mismatch`, `call.on-null`,
   `readonly.reassigned`, `phpdoc.param-mismatch`,
@@ -145,6 +167,17 @@ Engine:
   message — for a native `resource` hint. Re-measured on the built binary:
   48 ids at `default`, 49 at `throws-direct`, 66 at `contracts`, 74 at
   `strict`, 67 at `pedantic`, unchanged from v0.1.7.
+- v0.2.0 added six ids. `override.no-parent-member` (#1184, ADR-0078
+  amendment), `return.compile-fatal` (ADR-0078 amendment) and
+  `statement.result-discarded` (#1185, ADR-0096 amendment) are proof
+  layer at the `default` floor. `effect.maybe-envelope-exceeded` and
+  `throw.maybe-undeclared` (#915) name what an envelope check cannot
+  verify, at the `strict` floor. `internal.panic` is a mechanics id
+  outside every channel. `call.too-many-arguments` fires since the
+  internal-arity slice (#937), so no id is registered ahead of emission:
+  `doctor` reports 85 registered, 85 emittable. Measured on the built
+  binary: 51 ids at `default`, 52 at `throws-direct`, 69 at `contracts`,
+  79 at `strict`, 70 at `pedantic`.
 
 Verification apparatus (ADR-0013):
 
@@ -190,7 +223,9 @@ CLI (ADR-0020, partially landed):
   valve + partition regions read from `steins.toml`), `effect-diff`,
   `doctor` (ADR-0054 C3 minimal scope, plus `--format json` and the
   Catalog/Registry/SAPI posture sections, ADR-0054 C4 partial),
-  `mcp` (stdio MCP server, four tools), and `triage` (ADR-0095, #50:
+  `mcp` (stdio MCP server, four tools), `[paths.sets]` and `[[policy]]`
+  with `disable`, `in` and `where` (ADR-0023, #15), `check --progress`
+  and `STEINS_MEMORY_REPORT`, and `triage` (ADR-0095, #50:
   totals by level and layer, per-id counts, per-file hotspots, the
   guard-status buckets and the per-project strictness judgment over a
   `check --format json` stream, from `--input` or a run of its own).
@@ -198,8 +233,8 @@ CLI (ADR-0020, partially landed):
 - NOT landed (declared in ADR-0020/0023, absent from the binary):
   `lsp`, `doctor`'s remaining ADR-0054 C4 audits (the dump-site count
   and `contract_touches_class`'s project-wide count), `[[policy]]`'s
-  `enable`, and every `check --fix` family beyond the `debug.*` dump-removal
-  one.
+  `enable` and message matching, and every `check --fix` family beyond the
+  `debug.*` dump removal and the locale printf respelling (#1000).
 - `check` separates layers (ADR-0050): the cumulative ladder
   `default ⊂ contracts ⊂ strict` is live behind `--profile`, so
   `phpdoc.*` and `throw.*` no longer print in a default run and the
