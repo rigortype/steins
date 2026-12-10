@@ -4,6 +4,10 @@
 > frame-local by-ref write is no effect", and the target leg names the rest (`writes-this`,
 > `writes-args`, `writes-global`, or the gap `unplaced-write`).
 
+> Pointer 2026-12-10, ADR-0108 (#1276): §2.3's per-call-site out-parameter row now holds for a
+> project callee too: its by-reference write is placed by the argument at each call, and
+> `@pure-unless-parameter-passed` is that judgement's declared twin.
+
 Owner directive (2026-07-29): organize and advance pure-function typing.
 Status: PENDING ratification (autonomous design under the owner's
 post-hoc-ratification mode). Context sources: the effect system (ADR-0018

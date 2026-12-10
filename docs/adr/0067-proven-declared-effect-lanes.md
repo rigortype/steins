@@ -1,5 +1,9 @@
 # Proven and declared are two effect lanes; an envelope can be a source only in the second
 
+> Pointer 2026-12-10, ADR-0108 (#1276): a proven write crossing a call is re-placed in the
+> caller's frame; declared-lane labels imported from an interface envelope still cross unjudged,
+> left open in ADR-0108 (#1279).
+
 Issue #66. Status: PENDING ratification (autonomous design under the owner's
 post-hoc-ratification mode, per the ADR-0063 precedent). Context: the effect
 system (ADR-0005 origins, ADR-0018 labels, ADR-0019 envelopes), the honesty

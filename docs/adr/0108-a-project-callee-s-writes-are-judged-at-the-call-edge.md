@@ -1,0 +1,169 @@
+# A project callee's writes are judged at the call edge
+
+**Status: decisions 2 and 3 of §4 are owner rulings of 2026-12-10, and so is §4's exclusion of
+the declared stratum; every other decision is PENDING ratification.** Run #1261 (v0.2.0).
+Slice S1 (#1275) records where each call put its receiver and arguments, and slice S2 (#1276)
+judges a callee's writes with that record and lands this ADR. Slice S3 (a reference binding
+read where it must hold) and slice S4 (an assignment through a by-reference parameter) amend it
+when they land. Points at ADR-0107, ADR-0055, ADR-0063, ADR-0082, ADR-0067 and ADR-0092 (§9).
+
+## 1. Context
+
+ADR-0107 S3 named a by-reference write by where it lands in the frame that spells it:
+`writes-this` for the frame's `$this`, `writes-args` for the frame's by-reference parameter,
+`writes-global` for shared state, nothing for the frame's own binding, the gap `unplaced-write`
+for anything else. Across a call to a project function, method or constructor the fixpoint
+copied the callee's findings into the caller verbatim (`effects(u) = own(u) ∪ ⋃
+effects(callee)`), so "writes its by-reference parameter" and "writes its `$this`" arrived in
+the caller as facts about the **caller's** parameters and `$this`:
+
+- `byref($x)` with `$x` the caller's own copy was `writes-args` in the caller, and
+  `new Sorted([3, 1, 2])` was `writes-this` in a free function: false positives at `contracts`.
+- `$this->helper($this->items)` was `writes-args` and `byref($_SESSION['k'])` was admitted by a
+  declared `writes-args`: one spelling meaning two things, which ADR-0107 §3.4 rejected.
+- ADR-0107 demoted `sort($o->items)` on an object parameter to the gap, because a definite label
+  there would have been copied into callers that passed a fresh object.
+
+Across the ten public projects, 95 of the 160 functions carrying `writes-args` or `writes-this`
+held one only through a call edge (#1261 §1.3).
+
+## 2. Decision: a write finding names its parameter; an edge carries a binding
+
+A `writes-args` finding names which of its unit's parameters it writes and how deep:
+`Whole` (the parameter itself, `sort($a)`), `Path` (through an offset or append, `$a['k']`,
+`$a[]`, an element a by-reference `foreach` binds), or `Object` (a property of the object a
+by-value parameter holds, `sort($o->items)`). `writes-this` and `writes-global` need none.
+
+A call edge carries a **binding** (S1): the place of the object the callee's `$this` is, and,
+for each argument, the callee parameter it binds (positional by position, named by name), the
+depth the argument expression itself reaches, and its place at each depth the callee may write
+it, the ADR-0107 S3 classifier asked three questions about one expression.
+
+Crossing the edge, a write finding is re-placed in the caller's frame:
+
+| Callee finding | Read from the binding | In the caller |
+|---|---|---|
+| any other label, `writes-global` included | nothing | unchanged |
+| `writes-args`, parameter `i` at depth `d` | each argument bound to `i`, at its place for `d` | by the place, below; nothing if the call supplies no argument for `i` |
+| `writes-this` | the receiver's place | by the place, below |
+| `writes-args` naming no parameter | nothing | the gap |
+
+| Place | In the caller |
+|---|---|
+| `Local` (the frame's own binding written whole, a temporary, a `new`) | dropped |
+| `ByRefParam(j)` | `writes-args`, `j`, at the deeper of `d` and the argument's own depth |
+| `ParamObject(j)` | `writes-args`, `j`, at `Object` depth |
+| `This` | `writes-this` |
+| `Superglobal`, `Static`, `Global` | `writes-global` |
+| `Unplaced`, an unreadable argument list (a spread, an invoker's callback, `__call`) | no finding; the gap `unplaced-write` on the caller |
+
+The place table is the one a builtin's by-reference argument is read with (`by_ref_label`), so
+a write is labelled the same whether the caller spells it or a callee does. A translated finding
+keeps its origin, line, path and attribution: `u2() has effect writes-args (via sort at line 3)`.
+One judgement serves the fixpoint, the transitive report at a call site, and the strict floor,
+which reports a gap the judgement makes as an own gap of the call (`effect.maybe-envelope-exceeded`
+naming `unplaced-write`), since the callee's own row is exhaustive about the write.
+
+Every argument bound to a variadic parameter is judged, not one: a path write through the
+variadic array writes one of them, and an argument's path place is at least as conservative as
+its whole one (PHP 8.6: `sort($xs)` over `&...$xs` writes no argument, `sort($xs[0])` writes the
+first). The design proposed the gap here; judging each is sound and keeps a by-reference
+parameter among them definite.
+
+**U2.** A property of the object a by-value parameter holds, and a path under it
+(`sort($o->items)`, `preg_match($p, $s, $o->m['k'])`), is `ParamObject(j)`, so `writes-args`,
+where no statement of the frame writes `$o`, the frame has no aliasing construct, and no call of
+the frame may take `$o` by reference (callee resolution settles a builtin's targets as it settles
+an edge's binding). A by-reference argument that reads a property straight off a variable
+(`f($o->p)`) no longer counts as writing the variable: PHP fetches `$o` for reading there and
+raises "Attempt to modify property" on `null` rather than rebinding it, while `f($a['k']->p)`
+still writes `$a`'s element first. U2 lands with the edge, so `byref($o->items)` keeps its
+definite finding and every caller of a U2 function is judged the day U2 is placed.
+
+## 3. `writes-args` covers a by-value object parameter (PENDING ratification)
+
+PHPStan 2.4 decides "local" per argument at the call site (`FunctionPurityCheck.php:322-362`,
+`onlyWritesLocalArguments`): a by-reference parameter's argument is local, a `new` is local, and
+any other by-value argument that may hold an object or a resource makes the call impure; its
+`PgFetchRowSideEffectsExtension` writes `writes-args` for a by-value handle. So the label covers
+"rebinds the caller's variable" and "mutates the object the caller handed in" alike, and Steins
+spells U2 and `(string) $b` with it. This is the meaning ADR-0055 called `mutate.instance`.
+Steins stays stricter at one point: a by-reference argument that is a variable is local upstream
+whatever it is rooted at; here a by-reference parameter of the caller is not.
+
+## 4. A `new` receiver or argument is frame-private (owner ruling, 2026-12-10)
+
+Owner rulings of 2026-12-10, in substance:
+
+- A `new` receiver or argument is frame-private: `new Sorted(...)`, `(new Box)->sortOwn()`,
+  `(string) new Box` and `u2(new Box)` carry no write label. Nothing held the object before the
+  expression; a constructor that leaks `$this` (`self::$all[] = $this`) does so by a write of its
+  own, which is a `state-construct` gap today, so the caller is not exhaustive.
+- The constructor's own row keeps `writes-this`, which is what keeps `$this->__construct()` and
+  `parent::__construct()` sound (the receiver is `$this` there). Exempting it from the
+  constructor's own envelope (ADR-0055 §13) is #313's, at the `new` edge and the unit's check.
+- The declared stratum is out of this run (#1279): `writes-args($p)` in the tag and attribute
+  grammar stays reserved, and declared-lane labels imported from an interface envelope cross a
+  call unjudged.
+
+## 5. Summaries keep the bare label (PENDING ratification, D4)
+
+Which parameter is written appears in messages only. `effects:` sets, `annotate` output and the
+effect baseline keep `writes-args` bare, so the baseline stays version 3 and `annotate`'s shape is
+unchanged.
+
+## 6. Soundness, and the residue
+
+Invariant: a write finding in `effects(u)` names a location relative to `u`'s frame. The own
+rows establish it (ADR-0107 S3's table, and U2). The edge preserves it because PHP binds a
+by-reference parameter to the argument's lvalue and a by-value parameter to the same object
+handle, so "the callee writes its parameter `i` at depth `d`" is "the caller writes `ARG_i`,
+`ARG_i[..]` or `ARG_i->p`", each classified by the table that classifies it when the caller
+spells the write itself. A write is dropped only in the cells S3 already leaves unlabelled
+(the frame's own binding written whole, a temporary, a `new`, an argument the call does not
+supply); a `Path` or `Object` write over a local or a by-value argument reads that argument's
+path or object place, which is `Unplaced` there, so it is the gap, never a drop. Translation is
+a function of (finding, binding) with finitely many outcomes (labels, the caller's parameters,
+three depths, the origins already present), so the fixpoint still only grows and terminates,
+recursive and mutually recursive by-reference functions included.
+
+Residue, each a line of §8: the unaliased-frame premise; an `ArrayAccess` object under
+`$this->p[...]` (labelled by the state the path starts from); a by-reference `use (&$x)`
+capture (unplaced); a local holding a fresh object (`$b = new Box; u2($b)`: the gap).
+`PDOStatement::setFetchMode`'s row is `writes-this` on its receiver; a row answers only an exact
+call (`parent::`, `C::`), which runs on `$this`, so the label is the frame's (a declared receiver
+is the `open-method` gap).
+
+## 7. Persisted formats
+
+The trace payload's site places and the facts payload's `EffectFinding::write` and
+`EffectOwnRow::bindings` landed in S1; S2 changes no type. Both payloads are read past the
+analyzer gate: no `SCHEMA_VERSION` bump. Label strings do not change; the effect baseline stays
+version 3. A facts row with no binding for an edge reads as one that places nothing (the gap).
+
+## 8. Rejected, and left open
+
+Rejected: judging when the own row is built (an own row would read a callee's transitive
+summary, which the facts licence's one-hop `affected` set does not cover, so warm would stop
+equalling cold); an edge filter without parameters (loses `byref2($out, $own)` and `Object`
+depth); demoting every write at every edge (demotes the true positives this run restores);
+judging #1273's shapes at the edge (they are may-writes: a reference element is there only if
+the caller built the array that way); restoring ADR-0107's demotion 5 (`preg_match($p, $s,
+$o[])` on an `ArrayAccess` parameter writes the caller's object only for a class whose
+`offsetGet` returns by reference; PHP 8.6 shows an `ArrayObject` append writing nothing).
+
+Left open: the declared stratum (#1279); fresh-object tracking through a local; by-reference
+captures; a callback an invoker calls with arguments of its own; #313's constructor carve-out;
+the loop-to-`array_map` transform's region purity, which still joins callee labels unjudged
+(conservative: it refuses more than it must).
+
+## 9. Amendment pointers
+
+| ADR | Says |
+|---|---|
+| 0107 | §4's by-reference bullet and §6's "until #1261": demotion 1 is restored by U2; 2-4 wait for S3; the fifth is a may-write and stays the gap |
+| 0055 | `mutate.instance` "dissolves into the call-site judgement" is this ADR; `mutate.arg` gains its first project-side inference; §13's carve-out belongs at the `new` edge |
+| 0063 | §2.3's per-call-site out-parameter row now holds for a project callee; `@pure-unless-parameter-passed` is its declared twin |
+| 0082 | §4: the parameter list stays reserved; this ADR names what it would mean |
+| 0067 | declared-lane labels are imported unjudged; left open here |
+| 0092 | the own row carries bindings; the licence argument still holds; no bump |

@@ -1,5 +1,10 @@
 # Frozen generations: cross-run persistence by eager per-package artifacts, not a finer query graph
 
+> Pointer 2026-12-10, ADR-0108 (#1276): the own row carries each edge's bindings (since #1275)
+> and a write finding its parameter; both are facts-payload fields read past the analyzer gate, a
+> row is still a function of its file's tree and the names it resolves, and no `SCHEMA_VERSION`
+> bump follows.
+
 **Status: proposed (2026-08-25), PENDING ratification.** Drafted under the
 owner's standing delegation, ahead of the slices it governs. This ADR
 supersedes the *mechanism* half of ADR-0009 — the salsa-style demand-driven
