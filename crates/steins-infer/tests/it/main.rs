@@ -24,6 +24,7 @@ mod builtin_call_ladder;
 mod by_ref_targets;
 mod call_edge;
 mod call_edge_fresh;
+mod param_assign;
 mod builtin_method_returns;
 mod builtin_param_types;
 mod builtin_return_facts;

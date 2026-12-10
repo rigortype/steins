@@ -34,8 +34,8 @@
 //! a goal the two walks do not meet yet).
 
 use steins_syntax::{
-    ArgShape, CallbackRef, ConstArgs, ConstructKind, DynamicSite, EffectRecv, NameRef, RefKind,
-    RefTarget, SiteKind, SiteOrigin, StaticClass, ThrownKind,
+    ArgShape, CallbackRef, ConstArgs, ConstructKind, Depth, DynamicSite, EffectRecv, NameRef,
+    ParamWriteForm, RefKind, RefTarget, SiteKind, SiteOrigin, StaticClass, ThrownKind,
 };
 
 use super::contract::{conditional_purity, eval_conditional_purity};
@@ -838,8 +838,13 @@ impl<'a> Resolver<'a, '_, '_> {
                     ConstructKind::Include(kw) => self.push(Target::Construct {
                         label: "io.files.read",
                         spelling: kw.spelling(),
+                        write: None,
                     }),
-                    _ => self.push(Target::Construct { label: "eval", spelling: "eval" }),
+                    _ => self.push(Target::Construct {
+                        label: "eval",
+                        spelling: "eval",
+                        write: None,
+                    }),
                 }
             }
             self.gap(GapKind::UnseenCode);
@@ -847,15 +852,20 @@ impl<'a> Resolver<'a, '_, '_> {
         }
         match (self.effects(), construct) {
             (true, ConstructKind::Output(kw)) => {
-                self.push(Target::Construct { label: "io.output.buffer", spelling: kw.spelling() });
+                let spelling = kw.spelling();
+                self.push(Target::Construct { label: "io.output.buffer", spelling, write: None });
             }
             (true, ConstructKind::Exit(kw)) => {
-                self.push(Target::Construct { label: "exit", spelling: kw.spelling() });
+                let spelling = kw.spelling();
+                self.push(Target::Construct { label: "exit", spelling, write: None });
             }
             // A state construct's label (`global.*`, `mutate.*`) is not inferred
             // yet (ADR-0055), and `{}` over one would read as proven-pure, so it
             // marks the body `…?` until it is (ADR-0055 amendment, 2026-09-26).
             (true, ConstructKind::State(_)) => self.gap(GapKind::StateConstruct),
+            (true, &ConstructKind::ParamWrite { form, place, depth }) => {
+                self.param_write(form, place, depth);
+            }
             (false, ConstructKind::MatchNoDefault) => {
                 let class = NameRef {
                     raw: "UnhandledMatchError".to_owned(),
@@ -867,6 +877,20 @@ impl<'a> Resolver<'a, '_, '_> {
             // The effect lane records no `match`, and the throw lane none of the
             // constructs the effect lane owns alone.
             _ => {}
+        }
+    }
+
+    /// A write through a by-reference parameter's name (ADR-0108 S4): labelled as a
+    /// by-reference builtin argument with the same place is, at the depth the statement
+    /// writes, or the gap where the frame cannot place it.
+    fn param_write(&mut self, form: ParamWriteForm, place: RefTarget, depth: Depth) {
+        match engine::by_ref_label(place) {
+            Ok(Some((label, param))) => {
+                let write = Some(WriteAt { param, depth });
+                self.push(Target::Construct { label, spelling: form.spelling(), write });
+            }
+            Ok(None) => {}
+            Err(kind) => self.gap(kind),
         }
     }
 

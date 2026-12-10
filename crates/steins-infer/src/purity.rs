@@ -491,14 +491,18 @@ fn cross_edge(
     gap
 }
 
-/// A language construct's own finding ([`Target::Construct`]), at the site's line.
-fn construct_finding(cx: &Cx, span: Span, label: &str, spelling: &str) -> EffectFinding {
-    EffectFinding::direct(
-        label.to_owned(),
-        spelling.to_owned(),
-        cx.tree().position(span.start).line,
-        cx.path().to_owned(),
-    )
+/// A language construct's own finding ([`Target::Construct`]), at the site's line: a
+/// write through a by-reference parameter's name names the parameter and depth.
+fn construct_finding(
+    cx: &Cx,
+    span: Span,
+    (label, spelling): (&str, &str),
+    write: Option<WriteAt>,
+) -> EffectFinding {
+    let line = cx.tree().position(span.start).line;
+    let finding =
+        EffectFinding::direct(label.to_owned(), spelling.to_owned(), line, cx.path().to_owned());
+    EffectFinding { write, ..finding }
 }
 
 /// The findings an engine [`Hit`] contributes at `span`, attributed as ADR-0084
@@ -583,8 +587,9 @@ pub(crate) fn classify_effect_sites(
                     row.findings.extend(hit_findings(cx, site.span, hit, policy));
                 }
                 Target::Declared(labels) => row.declared.extend(labels.iter().cloned()),
-                Target::Construct { label, spelling } => {
-                    row.findings.insert(construct_finding(cx, site.span, label, spelling));
+                Target::Construct { label, spelling, write } => {
+                    let finding = construct_finding(cx, site.span, (label, spelling), *write);
+                    row.findings.insert(finding);
                 }
                 Target::Thrown { .. } => {}
             }
@@ -1556,13 +1561,20 @@ fn report_site(
     bound: OperativeBound<'_>,
 ) {
     let span = site.span;
+    // The write labels a project callee's edge placed at this call: a callee's own
+    // `@pure-unless-parameter-passed` row for the same write reports no second finding.
+    let mut edge_writes: Vec<String> = Vec::new();
     for target in &resolved.targets {
         match target {
             Target::Edge(edge) => {
-                emit_transitive(out, cx, edge, effects, span.start, display, bound);
+                let at = (span.start, display);
+                edge_writes.extend(emit_transitive(out, cx, edge, effects, at, bound));
             }
             Target::Engine(hit) => {
                 let mut written: Vec<String> = Vec::new();
+                if matches!(hit.kind, HitKind::Contract { .. }) {
+                    written.clone_from(&edge_writes);
+                }
                 for f in hit_findings(cx, span, hit, bound.policy) {
                     // One diagnostic for the label: a write to two places is one effect.
                     if written.contains(&f.label) {
@@ -1583,7 +1595,7 @@ fn report_site(
                     }
                 }
             }
-            Target::Construct { label, spelling } => {
+            Target::Construct { label, spelling, .. } => {
                 if bound.exceeds(label) {
                     let prefix = format!("{spelling} has effect {label}");
                     out.push(exceeded_diag(cx, span.start, &prefix, display, bound, label));
@@ -1596,18 +1608,17 @@ fn report_site(
 
 /// Emit each proven effect of the edge's callee, as the call places it in the caller's
 /// frame, not subsumed by the envelope as a transitive violation, naming the ultimate
-/// origin.
+/// origin. Returns the write labels the call placed, reported or not.
 fn emit_transitive(
     out: &mut Vec<Diagnostic>,
     cx: &Cx,
     edge: &Edge,
     effects: &HashMap<Sym, EffectSet>,
-    offset: u32,
-    display: &str,
+    (offset, display): (u32, &str),
     bound: OperativeBound<'_>,
-) {
+) -> Vec<String> {
     let callee_display = cx.sym_display(&edge.sym);
-    let Some(set) = effects.get(&edge.sym) else { return };
+    let Some(set) = effects.get(&edge.sym) else { return Vec::new() };
     // The callee's findings as this call places them in the caller's frame (ADR-0108):
     // a write named for the caller's label, or none where it stays in the caller's frame.
     // A write the call cannot place is the strict floor's, not a definite finding.
@@ -1616,6 +1627,12 @@ fn emit_transitive(
         edge::judge(f, &edge.binding, &mut placed);
     }
     let placed: HashSet<EffectFinding> = placed.into_iter().collect();
+    let mut writes: Vec<String> = Vec::new();
+    for f in placed.iter().filter(|f| f.label.starts_with("writes-")) {
+        if !writes.contains(&f.label) {
+            writes.push(f.label.clone());
+        }
+    }
     // One diagnostic per finding GROUP, never one per attribution variant: the
     // copies that differ only in how the effect arrived are one effect at one
     // origin, and the reader has one thing to fix (ADR-0084 §2).
@@ -1634,6 +1651,7 @@ fn emit_transitive(
             format!("{callee_display}() has effect {} (via {} at {loc})", ef.label, ef.origin);
         out.push(exceeded_diag(cx, offset, &prefix, display, bound, &ef.label));
     }
+    writes
 }
 
 /// **Leg 1** of the ADR-0084 discharge rule: the label itself is tolerated, so

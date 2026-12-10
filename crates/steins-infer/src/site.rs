@@ -409,8 +409,9 @@ pub(crate) enum Target {
     /// Declared-lane effect labels (ADR-0067, ADR-0068): a checked or interop
     /// bound at a call, or the plugin channel's colouring of an unresolved name.
     Declared(Vec<String>),
-    /// A language construct proving a label of its own: `(label, spelling)`.
-    Construct { label: &'static str, spelling: &'static str },
+    /// A language construct proving a label of its own: `(label, spelling)`, and, for a
+    /// write through a by-reference parameter's name, the parameter and depth it writes.
+    Construct { label: &'static str, spelling: &'static str, write: Option<WriteAt> },
 }
 
 /// A call edge to a project body.
