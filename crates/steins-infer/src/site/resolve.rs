@@ -107,7 +107,7 @@ impl<'a> Resolver<'a, '_, '_> {
             // `$f(...)` over a body-local closure or first-class callable: the call's own
             // arguments are handed to the callee's parameters, in the calling file's mode.
             SiteKind::Callback { cbref } => {
-                self.callback(cbref, true);
+                self.callback(cbref, CallbackCaller::Site);
                 let sig = operator::callback_signature(self.cx, cbref);
                 self.coerce_arguments(sig);
             }
@@ -336,7 +336,7 @@ impl<'a> Resolver<'a, '_, '_> {
         // attributed as the callee (`callee` is its FQN).
         self.push(Target::Edge(Edge { sym, untainting: r.discharge_taint, binding }));
         for cbref in &pending {
-            self.callback(cbref, false);
+            self.callback(cbref, CallbackCaller::Contract);
         }
         if !r.labels.is_empty() {
             self.push(Target::Engine(Hit {
@@ -509,7 +509,7 @@ impl<'a> Resolver<'a, '_, '_> {
         if callback_param < arg_count {
             match callbacks.iter().find(|(p, _)| *p == callback_param) {
                 Some((_, cbref)) => {
-                    self.callback(cbref, false);
+                    self.callback(cbref, CallbackCaller::Invoker);
                     self.forwarded_arguments(&builtin, cbref, callback_param);
                     handled.push(callback_param);
                 }
@@ -527,17 +527,17 @@ impl<'a> Resolver<'a, '_, '_> {
     /// user function is an edge; a builtin callback contributes its row directly;
     /// an unknown callback is a gap.
     ///
-    /// `direct` is a `$f(...)` site, whose arguments are the callee's: its edge binds them.
-    /// A callback an invoker or a contract hands over is called with arguments of the
-    /// invoker's choosing, which no binding reads; a closure still runs on the frame's
-    /// `$this`.
-    fn callback(&mut self, cbref: &CallbackRef, direct: bool) {
+    /// Who calls it ([`CallbackCaller`]) decides its binding.
+    fn callback(&mut self, cbref: &CallbackRef, caller: CallbackCaller) {
+        let direct = caller == CallbackCaller::Site;
         let name = match cbref {
             CallbackRef::Closure(off) => {
-                let binding = if direct {
-                    self.binding(self.cx.closure_scope(*off).map(|scope| scope.params.as_slice()))
-                } else {
-                    Binding::receiver(RefTarget::This)
+                let binding = match caller {
+                    CallbackCaller::Site => self.binding(
+                        self.cx.closure_scope(*off).map(|scope| scope.params.as_slice()),
+                    ),
+                    CallbackCaller::Invoker => Binding::receiver(RefTarget::This),
+                    CallbackCaller::Contract => Binding::unread(),
                 };
                 self.push(Edge::call(Sym::Closure(self.cx.path().to_owned(), *off), binding));
                 return;
@@ -904,4 +904,21 @@ fn plugin_call_labels<'p>(
         return None; // the project defines it (ambiguously, or we would be elsewhere)
     }
     plugins.effect_labels(simple)
+}
+
+/// Who calls a resolved callback, which decides what its edge binds (issue #1275).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallbackCaller {
+    /// A `$f(...)` site: the call's own arguments are the callee's, and a body-local
+    /// closure runs on the frame's `$this` (the single assignment the scan resolved
+    /// rebinds nothing).
+    Site,
+    /// A catalog invoker (`array_map`): it calls the callback with arguments of its own
+    /// choosing, which no binding reads, and as an engine function never rebinds a
+    /// closure, which still runs on the frame's `$this`.
+    Invoker,
+    /// A user function's `@pure-unless-callable-is-impure` contract: its body may rebind a
+    /// closure to another object (`Closure::bind`, `->call($o)`) before calling it, so
+    /// nothing is placed.
+    Contract,
 }

@@ -7,7 +7,9 @@
 //! replace it (it is final, or declared in a final class), and "nothing runs" is
 //! proven for an exact class only, since a subclass of a bound may add the method.
 
-use steins_syntax::{NativeType, OperatorConstruct as C, OperatorFamily as F, TypeMember};
+use steins_syntax::{
+    NativeType, OperatorConstruct as C, OperatorFamily as F, RefTarget, TypeMember,
+};
 
 use super::chain::{Chain, Lookup, PROPERTY_MAGIC, lookup, subclass_adds_property_magic};
 use super::{Bound, Operator};
@@ -131,6 +133,9 @@ impl<'a> Operator<'a, '_> {
             return self.gap();
         }
         self.edge(sym);
+        // The engine runs the iterator's methods on what `getIterator` returned, which may be
+        // an object other code holds (a property, a static): their receiver is unplaced.
+        let operand = std::mem::replace(&mut self.recv, RefTarget::Unplaced);
         match returned_class(ret) {
             Some(ENGINE_ITERATOR) => {}
             Some(fqn) if depth < ITERATOR_DEPTH => {
@@ -139,6 +144,7 @@ impl<'a> Operator<'a, '_> {
             }
             _ => self.gap(),
         }
+        self.recv = operand;
     }
 
     // ---- Clone -------------------------------------------------------------
@@ -150,10 +156,14 @@ impl<'a> Operator<'a, '_> {
         if bound.exact && (!chain.closed || chain.hooks(None)) {
             return self.gap();
         }
+        // `__clone`, and `clone with`'s `__set`, run on the copy, not on the operand: an
+        // object the expression made, which nothing held before it.
+        let operand = std::mem::replace(&mut self.recv, RefTarget::Local);
         self.optional(bound, &chain, "__clone");
         if self.construct == C::CloneWith {
             self.optional(bound, &chain, "__set");
         }
+        self.recv = operand;
     }
 
     // ---- MagicProp ---------------------------------------------------------
