@@ -540,7 +540,8 @@ fn hit_findings(cx: &Cx, span: Span, hit: &Hit, policy: &EffectsPolicy) -> Vec<E
         if placed.is_empty() {
             findings.push(finding);
         } else {
-            findings.extend(placed.into_iter().map(|w| EffectFinding { write: Some(w), ..finding.clone() }));
+            let at = |w| EffectFinding { write: Some(w), ..finding.clone() };
+            findings.extend(placed.into_iter().map(at));
         }
     }
     findings

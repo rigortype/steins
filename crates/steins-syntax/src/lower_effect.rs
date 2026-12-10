@@ -1098,7 +1098,8 @@ pub(crate) fn property_write_span(node: &Node<'_, '_>, constructor: bool) -> Opt
         Node::Assignment(a) => {
             let binds = matches!(
                 a.rhs.unparenthesized(),
-                Expression::UnaryPrefix(u) if matches!(u.operator, UnaryPrefixOperator::Reference(_))
+                Expression::UnaryPrefix(u)
+                    if matches!(u.operator, UnaryPrefixOperator::Reference(_))
             );
             let exempt = match (constructor, binds) {
                 (true, false) if a.operator.is_assign() => Exempt::SlotOrAppend,
@@ -1168,7 +1169,10 @@ enum Exempt {
 fn writes_property(lvalue: &Expression<'_>, exempt: Exempt) -> bool {
     let each = |element: &ArrayElement<'_>| element_writes_property(element, exempt);
     let this_slot = |e: &Expression<'_>| {
-        matches!(e.unparenthesized(), Expression::Access(Access::Property(pa)) if is_this_expr(pa.object))
+        matches!(
+            e.unparenthesized(),
+            Expression::Access(Access::Property(pa)) if is_this_expr(pa.object)
+        )
     };
     let top = lvalue.unparenthesized();
     if exempt != Exempt::None && this_slot(top) {
