@@ -4,6 +4,7 @@ mod arg_shapes;
 mod array_lowering;
 mod binding_presence;
 mod byte_lossy_source;
+mod call_places;
 mod cast_value;
 mod closures;
 mod deep_nesting;
