@@ -99,14 +99,23 @@ Runtime
   analysis target: none declared — the runtime PHP is the target
   posture: sound subset — findings that require executing PHP are omitted
   (a degraded environment is not a failure — exit stays 0, ADR-0004)
+  [runtime] sapi: undeclared (deferred-with-design, ADR-0049 A6) — apache_*, fastcgi_finish_request, getallheaders, litespeed_*, virtual are never reported Absent this run
 
 Config + active surface
   steins.toml: not found (built-in defaults govern)
+  [runtime] warning-handler: "abort" (default) — a proven E_WARNING is a proven break, so warning-grade ids fire
+  [runtime] final-keyword: "enforced" (default) — `final` seals a class, so an intersection carrying a final arm is uninhabited
+  [runtime] os: none (default) — PHP_OS_FAMILY/PHP_EOL/DIRECTORY_SEPARATOR/PATH_SEPARATOR are the union of what each can be, Verified on every host
+  integer model: assume 64-bit int; 32-bit targets unsupported
   active profile: `default` (from built-in default)
   surface: layers [mechanics, proof], 51 checked id(s)
 
 Layout
   no composer.json governs . — vendor is the `vendor` directory-name floor, not a declared fact
+
+Generation store
+  store: absent under .steins
+  nothing is cached yet; the next `steins check` builds and publishes one
 
 Coverage posture
   no .php files under . — nothing to inventory
@@ -116,6 +125,19 @@ Envelopes
 
 Baseline
   none (no baseline file; `check --set-baseline` writes one)
+
+Catalog
+  builtin catalog read at php-src PHP 8.6, verified for PHP 8.4 to 8.6
+  no target declared; no PHP sidecar this run
+  the window is unconfirmed (no comparison basis): catalog-backed is-a verdicts stand, except a walk through a class some window minor lacks, and the curated return-fact and resource rows are off, having no engine
+  hierarchy table: 359 row(s); foldable allowlist: 68 name(s) (portability: 53 portable / 15 refused / 0 unverified) (freshness context, not a per-project fact)
+
+Registry totality
+  85 registered id(s): 85 emittable, 0 registered-not-yet-emitted
+  partition consistent — every registered id is emittable XOR pending (ADR-0050 §2 totality)
+
+Require
+  not configured — no posture assertions declared ([doctor] require = [...] opts in, ADR-0054 §14)
 ```
 
 Doctor's own exits are deliberately narrow: `0` for any posture it can

@@ -20,7 +20,8 @@ Modeled today:
 | `match` / `switch` | arms + optional default, with strict/loose comparison distinguished |
 | `assert($expr)` | a guard applied to the fall-through env at the `Verified` stratum (read as a throw-guard — owner ruling, ADR-0052 amendment) |
 | `throw`, `exit` / `die` | trace terminators |
-| loops, `try`, nested blocks | `Opaque { writes, reads, poisons }` |
+| loops, nested blocks, a `try` holding a `goto` or a label | `Opaque { writes, reads, poisons }` |
+| `try` / `catch` / `finally` | the block, each `catch` and the `finally` walked; the exits that complete normally joined (ADR-0027, #943) |
 | `goto`, labels, `declare`, `__halt_compiler`, anything unsure | `Barrier` |
 
 A `match` used as an **expression** — `$r = match (…)`, `return match (…)`,
@@ -391,8 +392,9 @@ of v0.1.0 by owner decision** — designed in full, no code.
   statement-form `if` walk — so an `instanceof` inside `assert()` establishes no
   class fact. A recorded capability gap (walk_if-only `Member` binding), costing
   true positives only.
-- **`try`/`catch`/`finally` control flow.** Catch *matching* consumes contract
-  facts, but the construct itself is `Opaque` for value flow.
+- **`try`/`catch`/`finally` with a `goto` or a label.** Since ADR-0027's
+  2026-10-11 amendment (issue #943) the construct is walked and its exits
+  joined; one that holds a `goto` or a label keeps the old opaque join.
 - **Array element narrowing.** A *shape* narrows through the
   `isset`/`array_key_exists`/`empty`/`??` family (ADR-0062); an unprovable write
   widens the shape rather than refining it, and the *value* lane still holds an
