@@ -213,12 +213,13 @@ unplaced, never no label:
 
 | Root of the written argument | Label |
 | --- | --- |
-| a binding of the calling frame written whole: not a by-ref parameter, not a superglobal, in a frame with no aliasing construct (`preg_match($p, $s, $matches)`, `sort($localRows)`), or a temporary no binding holds (`sort([3, 1])`, and under a path only one shown to hold no object) | none |
+| a binding of the calling frame written whole: not a by-ref parameter, not a superglobal, in a frame with no aliasing construct (`preg_match($p, $s, $matches)`, `sort($localRows)`) or with only the reference bindings below and `global`/`static` (the name neither bound nor imported), or a temporary no binding holds (`sort([3, 1])`, and under a path only one shown to hold no object) | none |
 | `$this->p`, `$this` itself under an offset or append (`$this[]`), by any path | `writes-this` |
 | a by-ref parameter of the enclosing function, by any path | `writes-args` |
 | a property of the object a by-value parameter holds, by any path below it (`sort($o->items)`), where no statement of the frame writes the parameter, no call of the frame may take it by reference, and the frame has no other aliasing construct (ADR-0108) | `writes-args` |
 | a superglobal, a static property (`self::$p`, `static::$p`, `Foo::$p`), or a name the frame binds with `global $v;` or `static $v;` when such statements are its only aliasing construct, by any path | `writes-global` |
-| anything else: an offset or append on a frame local or a by-value parameter (`$m[]`, `$o['k']`), a variable of a frame with another aliasing construct, a property of any other object, `$$v`, a call result | none, and the gap `unplaced-write` |
+| a name the frame binds by reference, where the binding must hold (below) | the label of what it is bound to |
+| anything else: an offset or append on a frame local or a by-value parameter (`$m[]`, `$o['k']`), a variable of a frame with another aliasing construct, a bound name outside its region, a property of any other object, `$$v`, a call result | none, and the gap `unplaced-write` |
 
 A write that rebinds the calling frame's own binding carries no label at all: it
 replaces the frame's slot, which no caller holds, and an envelope constrains only what
@@ -230,13 +231,26 @@ over-approximates soundly: the label is `writes-global` though the write lands i
 local the name still was. `#[\Steins\Pure]` and a bare `@phpstan-pure` are therefore
 simply the empty envelope. A root the scan cannot place may land in the frame or in
 state a caller sees, so it is a coverage gap rather than a guess: the summary reads
-`…?`, and `effect.maybe-envelope-exceeded` names it at the `strict` floor. Three writes
-the gap leaves unnamed that PHP shows a caller sees stay demoted from a definite finding
-to the `strict` floor until a reference the frame binds is read where it must hold
-(#1261): an element a by-ref `foreach` binds over `$this`'s state or a by-ref parameter
-(`foreach ($this->items as &$v) sort($v);`, `foreach ($rows as &$r) sort($r);` with
-`&$rows`), and a name a destructuring binds by reference from a by-ref parameter
-(`[&$a] = $src;`). The rest of the gap's writes are may-writes, and the gap is their
+`…?`, and `effect.maybe-envelope-exceeded` names it at the `strict` floor.
+
+A reference the frame binds is read where it must hold (ADR-0108 §10, #1277). In a frame
+whose only aliasing constructs are `global`/`static` of plain names and the bindings
+`foreach (E as [$k =>] &$v)`, a statement `$v = &E;`, or a statement `[&$v, ...] = E;` /
+`['k' => &$v, ...] = E;`, a write to `$v` inside the `foreach` body, or in a statement after
+the binding statement, lands where `E` is: `$v = &E` is `E` itself, and a `foreach` or
+destructuring binding is one element of it. So `foreach ($this->items as &$v) sort($v);` is
+`writes-this`, `foreach ($rows as &$r) sort($r);` and `[&$a] = $src; sort($a);` over a by-ref
+parameter are `writes-args`, and over a by-value parameter they stay the gap (an element may
+be the caller's reference). Before the binding, after the loop (`sort($v)` after it sorts the
+last element), in another branch, and everywhere for a name bound twice, a by-ref parameter
+rebound (`$a = &$b; sort($a);` leaves the caller's array alone), a `global`/`static` name, a
+name bound to a bound name, or one an `unset` inside the region unbinds, the write is the gap.
+The `unset($v)` that conventionally follows a by-ref `foreach` is outside the region and
+changes nothing. A binding in a branch or a loop, any other `&` (`['k' => &$x]`,
+`$this->r = &$x`, `use (&$x)`) and a `goto` leave the frame aliased as before; every other
+name of a frame that binds one is placed as if the frame had no aliasing construct.
+
+Other writes the gap covers are may-writes, and the gap is their
 calibrated grade, not a demotion: an offset or append on a by-value `ArrayAccess`
 parameter (`preg_match($p, $s, $o[])`, `$o['k']`) writes the caller's object only for a
 class whose `offsetGet` returns by reference (PHP 8.6 shows an `ArrayObject` append
