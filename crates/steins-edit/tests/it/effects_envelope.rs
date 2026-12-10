@@ -234,6 +234,39 @@ fn a_fresh_object_s_bound_or_deep_write_keeps_its_class_from_all_methods_pure() 
     assert!(!out.contains("@phpstan-pure"), "{out}");
 }
 
+/// ADR-0108 S4 (#1278, E1t): a class whose methods assign or increment their by-reference
+/// parameters writes its callers' variables (PHP 8.6), so it is no `all-methods-pure`
+/// class, and each method is tagged with the write.
+#[test]
+fn a_class_assigning_its_by_ref_parameters_is_not_all_methods_pure() {
+    let lib = concat!(
+        "<?php\n",
+        "final class K\n",
+        "{\n",
+        "    /**\n",
+        "     * @param list<int> $a\n",
+        "     */\n",
+        "    public function assigns(array &$a): int\n",
+        "    {\n",
+        "        $a = [];\n",
+        "        return 1;\n",
+        "    }\n",
+        "\n",
+        "    public function incr(int &$n): int\n",
+        "    {\n",
+        "        $n++;\n",
+        "        return $n;\n",
+        "    }\n",
+        "}\n",
+    );
+    let report = plan(&[("lib.php", lib)]);
+    assert_oracle_complete(&report);
+    let out = report.plan.apply_file("lib.php", lib);
+    assert!(!out.contains("@phpstan-all-methods-pure"), "{out}");
+    assert!(!out.contains("@phpstan-pure"), "{out}");
+    assert_eq!(out.matches("@phpstan-impure writes-args").count(), 2, "{out}");
+}
+
 /// ADR-0108: a property of `$this` handed to a by-ref method is the caller's `$this`.
 #[test]
 fn a_property_of_this_handed_to_a_by_ref_method_is_writes_this() {
