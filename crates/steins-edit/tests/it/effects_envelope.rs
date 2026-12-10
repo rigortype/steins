@@ -154,6 +154,91 @@ fn a_by_reference_write_is_written_by_its_target_and_a_frame_local_one_not_at_al
     );
 }
 
+/// ADR-0108: the callee's `writes-args` lands in the caller's own variable and leaves
+/// it, so the caller is pure and no candidate; the callee keeps its bound.
+#[test]
+fn a_caller_handing_its_own_variable_to_a_by_ref_callee_is_no_candidate() {
+    let lib = concat!(
+        "<?php\n",
+        "function byref(string $s, &$m): void { preg_match('/a/', $s, $m); }\n",
+        "function caller(string $s): int { byref($s, $x); return 1; }\n",
+    );
+    let report = plan(&[("lib.php", lib)]);
+    assert_oracle_complete(&report);
+    assert_eq!(report.oracle.enumerated, 1, "only the callee: {:#?}", report.refusals);
+    assert_eq!(
+        report.plan.apply_file("lib.php", lib),
+        concat!(
+            "<?php\n",
+            "/**\n",
+            " * @phpstan-impure writes-args\n",
+            " */\n",
+            "function byref(string $s, &$m): void { preg_match('/a/', $s, $m); }\n",
+            "function caller(string $s): int { byref($s, $x); return 1; }\n",
+        )
+    );
+}
+
+/// ADR-0108 §4: a `new` is frame-private, so the constructor's `writes-this` does not
+/// cross into the function that constructs it; the constructor keeps it.
+#[test]
+fn constructing_an_object_takes_none_of_its_constructor_s_writes() {
+    let lib = concat!(
+        "<?php\n",
+        "final class Sorted {\n",
+        "    /** @var array<array-key, string> */\n",
+        "    private array $m = [];\n",
+        "    public function __construct(string $s) { preg_match('/a/', $s, $this->m); }\n",
+        "}\n",
+        "function make(): Sorted { return new Sorted('a'); }\n",
+    );
+    let out = applied("lib.php", lib);
+    assert!(out.contains("}\nfunction make(): Sorted"), "make() takes no tag:\n{out}");
+    let tag = "    /**\n     * @phpstan-impure writes-this\n     */\n";
+    assert!(
+        out.contains(&format!("{tag}    public function __construct(")),
+        "the constructor keeps its own:\n{out}"
+    );
+}
+
+/// ADR-0108: a property of `$this` handed to a by-ref method is the caller's `$this`.
+#[test]
+fn a_property_of_this_handed_to_a_by_ref_method_is_writes_this() {
+    let lib = concat!(
+        "<?php\n",
+        "final class Box {\n",
+        "    /** @var array<array-key, string> */\n",
+        "    private array $m = [];\n",
+        "    private function helper(&$a): void { preg_match('/a/', 'a', $a); }\n",
+        "    public function own(): void { $this->helper($this->m); }\n",
+        "}\n",
+    );
+    let out = applied("lib.php", lib);
+    let tag = "    /**\n     * @phpstan-impure writes-this\n     */\n";
+    assert!(out.contains(&format!("{tag}    public function own()")), "{out}");
+}
+
+/// ADR-0108 §3: `__toString` writing its own property writes the object the caller
+/// handed in, which is the caller's parameter.
+#[test]
+fn a_cast_of_an_object_parameter_is_writes_args() {
+    let lib = concat!(
+        "<?php\n",
+        "final class Box {\n",
+        "    /** @var array<array-key, string> */\n",
+        "    public array $m = [];\n",
+        "    public function __toString(): string\n",
+        "    { preg_match('/a/', 'a', $this->m); return ''; }\n",
+        "}\n",
+        "function show(Box $b): string { return (string) $b; }\n",
+    );
+    let out = applied("lib.php", lib);
+    assert!(
+        out.contains("/**\n * @phpstan-impure writes-args\n */\nfunction show(Box $b)"),
+        "{out}"
+    );
+}
+
 #[test]
 fn an_append_through_this_keeps_the_class_from_all_methods_pure() {
     // `preg_match(…, $this[])` runs the receiver's `&offsetGet` and lands the write in
