@@ -627,6 +627,9 @@ pub enum EffectOrigin {
     /// `arg_shapes` mirrors [`Self::MethodCall`]'s, for the constructor the
     /// effects pass resolves; an anonymous class's `new` carries none.
     New { class: StaticClass, span: Span, arg_shapes: Option<Vec<ArgShape>> },
+    /// A write through a by-reference parameter's name at `span`
+    /// ([`ConstructKind::ParamWrite`], ADR-0108 S4).
+    ParamWrite { form: ParamWriteForm, place: RefTarget, depth: Depth, span: Span },
 }
 
 impl EffectOrigin {
@@ -644,7 +647,8 @@ impl EffectOrigin {
             | Self::Eval { span }
             | Self::Include { span, .. }
             | Self::State { span, .. }
-            | Self::New { span, .. } => *span,
+            | Self::New { span, .. }
+            | Self::ParamWrite { span, .. } => *span,
         }
     }
 }
@@ -1098,6 +1102,57 @@ pub enum ConstructKind {
     State(StateConstruct),
     /// A `match` with no `default` arm, which can raise `\UnhandledMatchError`.
     MatchNoDefault,
+    /// A write through the name of one of the frame's by-reference parameters (ADR-0108
+    /// §10, issue #1278): `$a = v`, `$a .= v`, `$a++`, `$a[] = v`, a destructuring,
+    /// `foreach` or `catch` target, `unset($a['k'])`. `place` is where the write lands, as a
+    /// by-reference builtin argument's is read ([`RefTarget::ByRefParam`] or
+    /// [`RefTarget::Unplaced`]), `depth` how far below the parameter it reaches
+    /// ([`Depth::Whole`] or [`Depth::Path`]). Appended last so no persisted variant index
+    /// moves.
+    ParamWrite { form: ParamWriteForm, place: RefTarget, depth: Depth },
+}
+
+/// The syntactic form of a [`ConstructKind::ParamWrite`], for how a finding names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum ParamWriteForm {
+    /// `$a = v`, `$a['k'] = v`, `$a[] = v`.
+    Assign,
+    /// `$a .= v`, `$a += v`, `$a ??= v` and the other compound operators.
+    CompoundAssign,
+    /// `$a++`, `++$a`.
+    Increment,
+    /// `$a--`, `--$a`.
+    Decrement,
+    /// A target of `[..] = v` or `list(..) = v`.
+    Destructure,
+    /// The key or value target of a by-value `foreach`.
+    Foreach,
+    /// `unset($a['k'])`.
+    Unset,
+    /// The variable of a `catch` clause.
+    Catch,
+    /// A closure's `use (&$a)` whose body writes `$a`: the write runs whenever the
+    /// closure does, so the frame that captured the name holds its gap.
+    Capture,
+}
+
+impl ParamWriteForm {
+    /// The form as a finding's origin names it.
+    #[must_use]
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Assign => "assignment",
+            Self::CompoundAssign => "compound assignment",
+            Self::Increment => "increment",
+            Self::Decrement => "decrement",
+            Self::Destructure => "destructuring",
+            Self::Foreach => "foreach",
+            Self::Unset => "unset",
+            Self::Catch => "catch",
+            Self::Capture => "use (&...)",
+        }
+    }
 }
 
 /// The implicit-call family an operator site belongs to (ADR-0099 §4.3): which

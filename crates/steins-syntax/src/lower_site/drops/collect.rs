@@ -75,7 +75,7 @@ impl Collect {
         }
         self.subjects.retain(|_, s| !s.receivers.is_empty());
         let init_writes = if self.goto { Vec::new() } else { self.init.writes };
-        DropSubjects { vars: self.subjects, init_writes }
+        DropSubjects { vars: self.subjects, init_writes, ..DropSubjects::default() }
     }
 
     pub(super) fn visit(&mut self, node: &Node<'_, '_>) {
