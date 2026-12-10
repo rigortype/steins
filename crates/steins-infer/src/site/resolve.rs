@@ -49,13 +49,13 @@ use super::printf;
 use super::reach::{Frame, builtin_reach, callback_reaches_user_code, engine_method_reach};
 use super::setting;
 use super::{
-    Edge, GapKind, Hit, HitKind, Knowledge, Lane, NewTarget, Reach, ResolvedSite, Target,
+    Binding, Edge, GapKind, Hit, HitKind, Knowledge, Lane, NewTarget, Reach, ResolvedSite, Target,
     new_origin, resolve_new,
 };
 use crate::Sym;
 use crate::cx::Cx;
 use crate::project::{FnResolution, Site};
-use crate::purity::{DeclaredBound, resolve_declared_bound};
+use crate::purity::{DeclaredBound, ParamWrite, resolve_declared_bound};
 use crate::throws::last_segment;
 
 /// Resolve one site for a lane: what runs there, what it may reach, and why the
@@ -107,7 +107,7 @@ impl<'a> Resolver<'a, '_, '_> {
             // `$f(...)` over a body-local closure or first-class callable: the call's own
             // arguments are handed to the callee's parameters, in the calling file's mode.
             SiteKind::Callback { cbref } => {
-                self.callback(cbref);
+                self.callback(cbref, true);
                 let sig = operator::callback_signature(self.cx, cbref);
                 self.coerce_arguments(sig);
             }
@@ -147,8 +147,14 @@ impl<'a> Resolver<'a, '_, '_> {
     /// arguments run on its parameter types.
     fn edge_with_arguments(&mut self, sym: Sym) {
         let sig = operator::method_signature(self.cx, &sym);
-        self.push(Edge::call(sym));
+        let binding = self.binding(sig.as_ref().map(|sig| sig.params));
+        self.push(Edge::call(sym, binding));
         self.coerce_arguments(sig);
+    }
+
+    /// The site's receiver and arguments bound to the callee's `params` ([`Binding::of`]).
+    fn binding(&self, params: Option<&[steins_syntax::Param]>) -> Binding {
+        Binding::of(self.site.places.as_ref(), params)
     }
 
     fn push(&mut self, target: Target) {
@@ -207,6 +213,17 @@ impl<'a> Resolver<'a, '_, '_> {
         labels: Vec<&'static str>,
         throws: &'static [&'static str],
     ) {
+        self.writing_hit(builtin, spelled, (labels, Vec::new()), throws);
+    }
+
+    /// [`Self::function_hit`] with the frame parameters its by-ref writes land in.
+    fn writing_hit(
+        &mut self,
+        builtin: &str,
+        spelled: &str,
+        (labels, writes): (Vec<&'static str>, Vec<ParamWrite>),
+        throws: &'static [&'static str],
+    ) {
         if labels.is_empty() && throws.is_empty() {
             return;
         }
@@ -217,6 +234,7 @@ impl<'a> Resolver<'a, '_, '_> {
             origin: builtin.to_owned(),
             spelled: spelled.to_owned(),
             labels,
+            writes,
             throws,
         }));
     }
@@ -290,12 +308,14 @@ impl<'a> Resolver<'a, '_, '_> {
         } else {
             None
         };
+        let binding = self.binding(Some(&decl.params));
         let Some(cp) = contract else {
-            self.push(Edge::call(sym));
+            self.push(Edge::call(sym, binding));
             return;
         };
         let mut pending: Vec<CallbackRef> = Vec::new();
-        let r = eval_conditional_purity(&cp, args.callbacks, args.targets, |cbref| {
+        let call = (args.targets, self.site.places.as_ref());
+        let r = eval_conditional_purity(&cp, args.callbacks, call, |cbref| {
             pending.push(cbref.clone());
         });
         if let Some(gap) = r.gap {
@@ -305,9 +325,9 @@ impl<'a> Resolver<'a, '_, '_> {
         // userland out-param row: the order a report names them in. The row is
         // produced at this call site but is the CALLEE's contract, so it is
         // attributed as the callee (`callee` is its FQN).
-        self.push(Target::Edge(Edge { sym, untainting: r.discharge_taint }));
+        self.push(Target::Edge(Edge { sym, untainting: r.discharge_taint, binding }));
         for cbref in &pending {
-            self.callback(cbref);
+            self.callback(cbref, false);
         }
         if !r.labels.is_empty() {
             self.push(Target::Engine(Hit {
@@ -317,6 +337,7 @@ impl<'a> Resolver<'a, '_, '_> {
                 origin: name.simple().to_owned(),
                 spelled: name.simple().to_owned(),
                 labels: r.labels,
+                writes: r.writes,
                 throws: &[],
             }));
         }
@@ -357,7 +378,8 @@ impl<'a> Resolver<'a, '_, '_> {
         if let Some(gap) = setting::ini_value_read(read, builtin, value, &mut labels) {
             self.gap(gap);
         }
-        self.function_hit(builtin, name.simple(), labels, &[]);
+        let writes = engine::out_param_writes(builtin, args.targets, self.site.places.as_ref());
+        self.writing_hit(builtin, name.simple(), (labels, writes), &[]);
         let reach =
             builtin_reach(self.cx, self.frame, builtin, (args.shapes, Some(args.consts)), &[]);
         self.note_reach(reach);
@@ -465,7 +487,8 @@ impl<'a> Resolver<'a, '_, '_> {
             {
                 self.gap(gap);
             }
-            self.function_hit(&builtin, name.simple(), labels, &[]);
+            let writes = engine::out_param_writes(&builtin, targets, site.places.as_ref());
+            self.writing_hit(&builtin, name.simple(), (labels, writes), &[]);
         } else {
             let call = Some((site.ref_targets.as_ref().map(Vec::len), &site.const_args));
             match engine::function_throws(&builtin, call) {
@@ -477,7 +500,7 @@ impl<'a> Resolver<'a, '_, '_> {
         if callback_param < arg_count {
             match callbacks.iter().find(|(p, _)| *p == callback_param) {
                 Some((_, cbref)) => {
-                    self.callback(cbref);
+                    self.callback(cbref, false);
                     self.forwarded_arguments(&builtin, cbref, callback_param);
                     handled.push(callback_param);
                 }
@@ -494,17 +517,33 @@ impl<'a> Resolver<'a, '_, '_> {
     /// One resolved callback, wired into the lane's graph (ADR-0033): a closure or
     /// user function is an edge; a builtin callback contributes its row directly;
     /// an unknown callback is a gap.
-    fn callback(&mut self, cbref: &CallbackRef) {
+    ///
+    /// `direct` is a `$f(...)` site, whose arguments are the callee's: its edge binds them.
+    /// A callback an invoker or a contract hands over is called with arguments of the
+    /// invoker's choosing, which no binding reads; a closure still runs on the frame's
+    /// `$this`.
+    fn callback(&mut self, cbref: &CallbackRef, direct: bool) {
         let name = match cbref {
             CallbackRef::Closure(off) => {
-                self.push(Edge::call(Sym::Closure(self.cx.path().to_owned(), *off)));
+                let binding = if direct {
+                    self.binding(self.cx.closure_scope(*off).map(|scope| scope.params.as_slice()))
+                } else {
+                    Binding::receiver(RefTarget::This)
+                };
+                self.push(Edge::call(Sym::Closure(self.cx.path().to_owned(), *off), binding));
                 return;
             }
             CallbackRef::Named(name) => name,
         };
         match self.cx.resolve_function(name) {
             FnResolution::User(site) => {
-                self.push(Edge::call(Sym::Func(self.cx.fn_decl(site).fqn.clone())));
+                let decl = self.cx.fn_decl(site);
+                let binding = if direct {
+                    self.binding(Some(&decl.params))
+                } else {
+                    Binding::unread()
+                };
+                self.push(Edge::call(Sym::Func(decl.fqn.clone()), binding));
             }
             FnResolution::Builtin(builtin) => self.builtin_callback(name, &builtin),
             FnResolution::Unknown => self.gap(GapKind::UnresolvedCallback),
@@ -564,7 +603,11 @@ impl<'a> Resolver<'a, '_, '_> {
         if miss == GapKind::MethodNotFound {
             let magic = operator::magic_call_edges(self.cx, self.frame.class_fqn, receiver);
             if !magic.is_empty() {
-                magic.into_iter().for_each(|sym| self.push(Edge::call(sym)));
+                // `__call` receives the arguments as an array: no parameter binds one.
+                let recv = self.site.places.as_ref().map_or(RefTarget::Unplaced, |p| p.recv);
+                for sym in magic {
+                    self.push(Edge::call(sym, Binding::receiver(recv)));
+                }
                 return;
             }
         }
@@ -741,6 +784,7 @@ impl<'a> Resolver<'a, '_, '_> {
             spelled: origin.clone(),
             origin,
             labels: labels.to_vec(),
+            writes: Vec::new(),
             throws,
         }));
     }

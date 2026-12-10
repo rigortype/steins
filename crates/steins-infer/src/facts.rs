@@ -115,7 +115,7 @@ use steins_syntax::{DynamismKind, IncludePath, RetHintKind, ScopeOwner, SourceTr
 use crate::affected::{alias_key_edges, declared_keys, footprint_keys, inherit_keys};
 use crate::purity::EffectOwnRow;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::site::GapKind;
+use crate::site::{Binding, GapKind};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::purity::{EffectFinding, classify_effect_sites};
 #[cfg(not(target_arch = "wasm32"))]
@@ -568,6 +568,8 @@ struct StoredEffectRow {
     gaps: Vec<GapKind>,
     edges: Vec<Sym>,
     untainting: Vec<Sym>,
+    /// Each callee's bindings, in [`Sym`] order (issue #1275).
+    bindings: Vec<(Sym, Vec<Binding>)>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -700,6 +702,11 @@ pub(crate) fn facts_payload(facts: &FileFacts) -> Vec<u8> {
                             gaps: row.gaps.iter().copied().collect(),
                             edges,
                             untainting,
+                            bindings: row
+                                .bindings
+                                .iter()
+                                .map(|(sym, b)| (sym.clone(), b.iter().cloned().collect()))
+                                .collect(),
                         },
                     )
                 })
@@ -773,6 +780,11 @@ pub(crate) fn read_facts(bytes: &[u8]) -> Result<FileFacts, Miss> {
                             gaps: row.gaps.into_iter().collect(),
                             edges: row.edges.into_iter().collect(),
                             untainting: row.untainting.into_iter().collect(),
+                            bindings: row
+                                .bindings
+                                .into_iter()
+                                .map(|(sym, b)| (sym, b.into_iter().collect()))
+                                .collect(),
                         },
                     )
                 })

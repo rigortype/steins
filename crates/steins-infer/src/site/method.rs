@@ -370,6 +370,7 @@ fn engine_row(
                 spelled: origin.clone(),
                 origin,
                 labels: labels.to_vec(),
+                writes: Vec::new(),
                 throws: &[],
             },
             hooked: false,

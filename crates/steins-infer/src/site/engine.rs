@@ -14,8 +14,9 @@
 //! gap-bearing answer (`None`, or an `Err` naming the [`GapKind`]), never as an
 //! empty row.
 
-use steins_syntax::{CallTarget, ConstArgs, ConstInt, RefTarget};
+use steins_syntax::{CallPlaces, CallTarget, ConstArgs, ConstInt, Depth, RefTarget};
 
+use crate::purity::ParamWrite;
 use crate::site::GapKind;
 
 /// The effect label a by-ref write through an argument with this lvalue root
@@ -28,16 +29,66 @@ use crate::site::GapKind;
 /// caller shares, `preg_match($p, $s, $m)` with `&$m` a parameter the caller's
 /// binding, and `preg_match($p, $s, $_SESSION['m'])` interpreter-global state.
 /// Upstream's split is by target too, so each is named as PHPStan names it.
-pub(crate) fn by_ref_label(target: RefTarget) -> Result<Option<&'static str>, GapKind> {
+///
+/// Beside a `writes-args` label stands the index of the frame's parameter the write
+/// lands in (issue #1275); every other label names none.
+pub(crate) fn by_ref_label(
+    target: RefTarget,
+) -> Result<Option<(&'static str, Option<u16>)>, GapKind> {
     match target {
         RefTarget::Local => Ok(None),
-        RefTarget::This => Ok(Some("writes-this")),
-        RefTarget::ByRefParam(_) | RefTarget::ParamObject(_) => Ok(Some("writes-args")),
+        RefTarget::This => Ok(Some(("writes-this", None))),
+        RefTarget::ByRefParam(param) | RefTarget::ParamObject(param) => {
+            Ok(Some(("writes-args", Some(param))))
+        }
         RefTarget::Superglobal | RefTarget::Static | RefTarget::Global => {
-            Ok(Some("writes-global"))
+            Ok(Some(("writes-global", None)))
         }
         RefTarget::Unplaced => Err(GapKind::UnplacedWrite),
     }
+}
+
+/// The frame parameter a by-ref write through the argument at `position` lands in, and
+/// how deep (issue #1275): `None` unless [`by_ref_label`] names one. A property of a
+/// by-value parameter's object is [`Depth::Object`]; a by-ref parameter is written at the
+/// depth the argument reaches below it, read off the site's `places` (a path where they
+/// do not say).
+pub(crate) fn param_write(
+    target: RefTarget,
+    position: usize,
+    places: Option<&CallPlaces>,
+) -> Option<ParamWrite> {
+    let Ok(Some((_, Some(param)))) = by_ref_label(target) else { return None };
+    let depth = match target {
+        RefTarget::ParamObject(_) => Depth::Object,
+        _ => places
+            .and_then(|places| places.args.as_ref()?.get(position))
+            .map_or(Depth::Path, |arg| arg.depth),
+    };
+    Some(ParamWrite { param, depth })
+}
+
+/// The frame parameters the by-ref out-parameters of a call to `name` write
+/// ([`param_write`]), in position order, each once. Empty where [`out_param_row`] reads no
+/// argument.
+pub(crate) fn out_param_writes(
+    name: &str,
+    arg_targets: Option<&[RefTarget]>,
+    places: Option<&CallPlaces>,
+) -> Vec<ParamWrite> {
+    let (Some(positions), Some(targets)) = (steins_catalog::out_params(name), arg_targets) else {
+        return Vec::new();
+    };
+    let mut writes = Vec::new();
+    for &p in positions {
+        let Some(write) = targets.get(p).and_then(|&t| param_write(t, p, places)) else {
+            continue;
+        };
+        if !writes.contains(&write) {
+            writes.push(write);
+        }
+    }
+    writes
 }
 
 /// The by-ref out-parameter labels a call to `name` carries, given the classified
@@ -58,7 +109,7 @@ pub(crate) fn out_param_row(
         // The arity leg: an argument that was not supplied is not written.
         let Some(&target) = targets.get(p) else { continue };
         match by_ref_label(target) {
-            Ok(Some(label)) if !labels.contains(&label) => labels.push(label),
+            Ok(Some((label, _))) if !labels.contains(&label) => labels.push(label),
             Ok(_) => {}
             Err(kind) => gap = Some(kind),
         }
