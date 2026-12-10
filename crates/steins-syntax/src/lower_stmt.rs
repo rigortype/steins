@@ -3122,7 +3122,7 @@ pub(crate) fn push_byref_captures(
     }
 }
 
-/// A reference binding write placement reads (issue #1277, ADR-0108 §5): `$v` is bound to
+/// A reference binding write placement reads (issue #1277, ADR-0108 §10): `$v` is bound to
 /// `source` itself, or to one element of it, and the binding holds in `holds`.
 pub(crate) struct RefBinding<'a, 'arena> {
     /// The span [`scan_opaque`] records for the construct: the `&$v` of a `foreach` target
@@ -3256,5 +3256,68 @@ pub(crate) fn unset_names(node: &Node<'_, '_>, out: &mut Vec<(String, u32)>) {
     }
     for child in children(node) {
         unset_names(&child, out);
+    }
+}
+
+/// The plain names a frame may bind to something other than what the call bound them to
+/// (issue #1277): an `unset($a)`, the target of `$a = &E`, of `foreach (.. as &$a)` or of a
+/// destructured `&$a` at any depth, and a `global`/`static` name. Nested function-like
+/// bodies are frames of their own and are not descended.
+pub(crate) fn rebound_names(node: &Node<'_, '_>, out: &mut HashSet<String>) {
+    match node {
+        Node::Unset(u) => {
+            for value in u.values.iter() {
+                push_direct(value, out);
+            }
+        }
+        Node::Assignment(a) if a.rhs.is_reference() => push_direct(a.lhs, out),
+        Node::Assignment(a) => push_reference_targets(a.lhs, out),
+        Node::Foreach(f) => push_reference_targets(f.target.value(), out),
+        Node::Global(g) => {
+            for v in g.variables.iter() {
+                if let Variable::Direct(dv) = v {
+                    out.insert(strip_dollar(bytes_to_string(dv.name)));
+                }
+            }
+        }
+        Node::Static(st) => {
+            for item in st.items.iter() {
+                out.insert(strip_dollar(bytes_to_string(item.variable().name)));
+            }
+        }
+        node if is_nested_frame(node) => return,
+        _ => {}
+    }
+    for child in children(node) {
+        rebound_names(&child, out);
+    }
+}
+
+/// The name of a plain `$a`.
+fn push_direct(expr: &Expression<'_>, out: &mut HashSet<String>) {
+    if let Expression::Variable(Variable::Direct(dv)) = expr {
+        out.insert(strip_dollar(bytes_to_string(dv.name)));
+    }
+}
+
+/// The names a write target binds by reference: `&$a` itself, or an `&$a` element of a
+/// destructuring target at any depth.
+fn push_reference_targets(target: &Expression<'_>, out: &mut HashSet<String>) {
+    match target {
+        Expression::UnaryPrefix(u) if matches!(u.operator, UnaryPrefixOperator::Reference(_)) => {
+            push_direct(u.operand, out);
+        }
+        Expression::Array(arr) => arr.elements.iter().for_each(|e| push_element(e, out)),
+        Expression::List(list) => list.elements.iter().for_each(|e| push_element(e, out)),
+        _ => {}
+    }
+}
+
+/// [`push_reference_targets`] over one destructuring element's value.
+fn push_element(element: &ArrayElement<'_>, out: &mut HashSet<String>) {
+    match element {
+        ArrayElement::Value(v) => push_reference_targets(v.value, out),
+        ArrayElement::KeyValue(kv) => push_reference_targets(kv.value, out),
+        _ => {}
     }
 }
