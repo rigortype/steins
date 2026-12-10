@@ -347,8 +347,10 @@ unresolved call. Origins come from the structural CST scan, not the trace. Each
 call edge carries its **edge binding** (where the call put the callee's receiver
 and each argument, `site::Binding`), and `site::edge::judge` re-places a callee's
 `writes-this` or `writes-args` (a **written parameter**: index and depth) in the
-caller's frame by it; a write it cannot place is the caller's gap `unplaced-write`
-rather than a finding (ADR-0108). The same judgement serves the transitive report
+caller's frame by it, composing the argument's own depth with the write's over four
+depths (`Whole < Path < Object < Deep`); a write it cannot place is the caller's gap
+`unplaced-write` rather than a finding (ADR-0108). The place-by-depth table and its
+one-test-per-cell check live in `site::edge`. The same judgement serves the transitive report
 at a call site and the strict floor's own gaps, so the three cannot disagree. The
 loop-to-`array_map` region purity still joins callee labels unjudged.
 

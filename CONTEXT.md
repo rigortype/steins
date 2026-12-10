@@ -372,8 +372,9 @@ _Avoid_: obstacle (taken by Dischargeable obstacle)
 
 **Written parameter** (ADR-0108):
 Which of a function's parameters a `writes-args` finding writes, and how deep:
-the parameter itself (`sort($a)`), through an offset or append (`$a['k']`), or a
-property of the object a by-value parameter holds (`sort($o->items)`). It names
+the parameter itself (`sort($a)`), through an offset or append (`$a['k']`), a
+property of the object a by-value parameter holds (`sort($o->items)`), or below
+such a property (`$o->items[0]`). It names
 a location relative to the function's own frame, so a caller never inherits it
 as is: the call's edge binding re-places it. It appears in messages only; an
 `effects:` set says `writes-args` bare.
@@ -386,7 +387,8 @@ place of the object the callee's `$this` is, and for each argument the callee
 parameter it binds and its place at each depth the callee may write it. Crossing
 the edge, a callee's write to its `$this` or a written parameter lands at that
 place and is labelled as if the caller had spelled it: dropped in the caller's
-own binding, a `new` or a temporary; `writes-this`, `writes-args` or
+own binding, a temporary, or a property of a `new` object written whole;
+`writes-this`, `writes-args` or
 `writes-global` in state a caller of the caller sees; the gap `unplaced-write`
 where the place is unknown. An edge with no readable argument list (a spread, an
 invoker's callback) places no parameter.
