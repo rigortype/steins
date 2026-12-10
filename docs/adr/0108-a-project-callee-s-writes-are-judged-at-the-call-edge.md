@@ -206,3 +206,49 @@ the loop-to-`array_map` transform's region purity, which still joins callee labe
 | 0082 | §4: the parameter list stays reserved; this ADR names what it would mean |
 | 0067 | declared-lane labels are imported unjudged; left open here |
 | 0092 | the own row carries bindings; the licence argument still holds; no bump |
+
+## S4. An assignment through a by-reference parameter is `writes-args` (PENDING ratification)
+
+Slice S4 (#1278), in the run by owner ruling of 2026-12-10; the decisions below are PENDING
+ratification. PHP binds a by-reference parameter to the caller's variable, so a statement
+writing through the parameter's own name writes the caller's variable. Until S4 only a
+by-reference builtin's argument produced a write label, so
+`function f(array &$a) { $a = []; }` and `$n++` on `int &$n` were `effects: {}`, exhaustive,
+`#[\Steins\Pure]` over them was clean, and `transform effects-envelope` wrote
+`@phpstan-all-methods-pure` over a class of such methods.
+
+- **The forms.** `$a = v`, a compound assignment (`$a .= v`, `$a ??= v`), `++`/`--`, a
+  destructuring target (`[$a, $b] = v`, `list('k' => $a) = v`), a by-value `foreach` key or
+  value target and a `catch (E $a)` write the name whole; `$a['k'] = v`, `$a[] = v` and their
+  compound forms, and `unset($a['k'])`, write it at `Path`. Each is a site placed as a
+  by-reference builtin's argument with the same root is (`ref_target_at`), so `writes-args`
+  names the parameter and the depth, and S2's edge judges a caller's argument the same way
+  whether the callee assigns its parameter or hands it to `sort`. A write in a branch or a loop
+  is placed as one in straight-line code.
+- **What writes nothing.** `unset($a)` unbinds the name; `$a = &$x`, `foreach ($xs as &$a)` and
+  `[&$a] = $src` bind it to something else; a variadic `&...$xs` written whole is the array the
+  callee built (PHP 8.6: the caller changes in none of these). A write to a property of the
+  object the parameter holds (`$o->p = 1`) stays the property-write construct's
+  `state-construct` gap: labelling it is ADR-0055 E2's `mutate.instance` question for by-value
+  and by-reference parameters alike, not this slice's.
+- **When the frame cannot vouch for the name, the gap.** An aliasing construct anywhere in the
+  frame (ADR-0001's list, `global $a` and `static $a` included) and an `unset($a)` anywhere in
+  it may have rebound the name before the write: PHP 8.6 leaves the caller unchanged after
+  `$a = &$b; $a = [7];` and after `unset($a); $a = [9];`. Read without statement order, such a
+  write is `unplaced-write`. A write below a variadic parameter is the gap too: an offset
+  writes an argument, an append or an `unset` the callee's own array. A closure's `use (&$a)`
+  of a by-reference parameter whose body writes `$a` is the gap at the capture, in the frame
+  that captured it, since the closure's own row cannot tell the capture from a local. S3's
+  bindings read where they must hold can narrow the aliasing cell when it lands.
+- **One finding per write at a call.** A callee that declares `@pure-unless-parameter-passed`
+  for a parameter it also assigns has the contract's write and the inferred one at every call
+  passing it; the call reports the label once, the edge's (which names the origin).
+- **Persisted formats.** The trace payload's `ConstructKind` and `EffectOrigin` gain a
+  `ParamWrite` variant each, appended; `Target::Construct` carries the write in memory only. No
+  `SCHEMA_VERSION` bump; the effect baseline stays version 3.
+- **Left open.** A name bound to a by-reference parameter by `$b = &$a` and then assigned
+  (`$b = []`) is neither a site nor a gap, `effects: {}` before and after this slice: the name
+  is no parameter, and an assignment records nothing in an aliasing frame (S3's binding reading
+  is where it would be placed). A by-reference builtin's own write after `unset($a)`
+  (`unset($a); sort($a);`) is still `writes-args`, since the builtin's classifier does not read
+  `unset`.
