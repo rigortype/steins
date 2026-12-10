@@ -370,6 +370,29 @@ as residue. Not a **Dischargeable
 obstacle**, which is a silence leg of a check family.
 _Avoid_: obstacle (taken by Dischargeable obstacle)
 
+**Written parameter** (ADR-0108):
+Which of a function's parameters a `writes-args` finding writes, and how deep:
+the parameter itself (`sort($a)`), through an offset or append (`$a['k']`), or a
+property of the object a by-value parameter holds (`sort($o->items)`). It names
+a location relative to the function's own frame, so a caller never inherits it
+as is: the call's edge binding re-places it. It appears in messages only; an
+`effects:` set says `writes-args` bare.
+_Avoid_: written argument (an argument is the caller's side), out-parameter
+(a builtin catalog term for a by-reference position, written or not)
+
+**Edge binding** (ADR-0108):
+What one call to a project body put where, as the calling frame sees it: the
+place of the object the callee's `$this` is, and for each argument the callee
+parameter it binds and its place at each depth the callee may write it. Crossing
+the edge, a callee's write to its `$this` or a written parameter lands at that
+place and is labelled as if the caller had spelled it: dropped in the caller's
+own binding, a `new` or a temporary; `writes-this`, `writes-args` or
+`writes-global` in state a caller of the caller sees; the gap `unplaced-write`
+where the place is unknown. An edge with no readable argument list (a spread, an
+invoker's callback) places no parameter.
+_Avoid_: call-site binding (the walker's value bindings of a descent), argument
+mapping
+
 **Coercion site** (ADR-0099 §4.3's Coerce row):
 A place a type declaration converts an object to a string with no cast written
 — an argument handed to a project function's, method's or constructor's
