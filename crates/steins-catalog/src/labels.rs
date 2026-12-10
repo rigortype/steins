@@ -223,7 +223,11 @@ const RETIRED_LABELS: &[RetiredLabel] = &[
         guidance: "reads-global, or the cells you mean: reads-global.locale, .precision, \
                    .timezone, .encoding, .mbstring, .env, .ini",
     },
-    RetiredLabel { spelling: "global.read.setting.encoding", guidance: "reads-global.encoding" },
+    RetiredLabel {
+        spelling: "global.read.setting.encoding",
+        guidance: "reads-global.encoding (iconv_* and the HTML functions) or reads-global.mbstring \
+                   (mb_*)",
+    },
     RetiredLabel { spelling: "global.read.setting.env", guidance: "reads-global.env" },
     RetiredLabel { spelling: "global.read.setting.ini", guidance: "reads-global.ini" },
     RetiredLabel { spelling: "global.read.setting.locale", guidance: "reads-global.locale" },
@@ -238,7 +242,11 @@ const RETIRED_LABELS: &[RetiredLabel] = &[
         guidance: "writes-global, or the cells you mean: writes-global.locale, .precision, \
                    .timezone, .encoding, .mbstring, .env, .ini",
     },
-    RetiredLabel { spelling: "global.write.setting.encoding", guidance: "writes-global.encoding" },
+    RetiredLabel {
+        spelling: "global.write.setting.encoding",
+        guidance: "writes-global.encoding (iconv_* and the HTML functions) or writes-global.mbstring \
+                   (mb_*)",
+    },
     RetiredLabel { spelling: "global.write.setting.env", guidance: "writes-global.env" },
     RetiredLabel { spelling: "global.write.setting.ini", guidance: "writes-global.ini" },
     RetiredLabel { spelling: "global.write.setting.locale", guidance: "writes-global.locale" },

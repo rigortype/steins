@@ -131,8 +131,11 @@ pub fn setting_read_gate(name: &str) -> Option<SettingReadGate> {
             let gate = encoding::gate_of(&lower)?;
             // The `mb_*` functions read upstream's `mbstring` part; `iconv_*` and the HTML
             // functions read `default_charset` alone (ADR-0107 S4).
-            let cell =
-                if lower.starts_with("mb_") { SettingCell::Mbstring } else { SettingCell::Encoding };
+            let cell = if lower.starts_with("mb_") {
+                SettingCell::Mbstring
+            } else {
+                SettingCell::Encoding
+            };
             return Some(SettingReadGate { cell, kind: Kind::Encoding(gate) });
         }
     };
