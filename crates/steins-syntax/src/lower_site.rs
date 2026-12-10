@@ -57,6 +57,7 @@ impl SiteScope<'_> {
             ref_targets: None,
             const_args: ConstArgs::default(),
             args: Vec::new(),
+            places: None,
         }
     }
 }
