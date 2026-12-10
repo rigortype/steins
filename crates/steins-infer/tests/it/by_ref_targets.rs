@@ -153,13 +153,13 @@ fn g2_a_superglobal_is_writes_global() {
 }
 
 #[test]
-fn l2_an_own_local_passed_to_a_by_ref_project_function_keeps_its_finding_under_writes_args() {
-    // A false positive kept, under a truer name: the call edge judges it in #1261.
+fn l2_an_own_local_passed_to_a_by_ref_project_function_is_judged_at_the_call_edge() {
+    // The false positive S3 kept under a truer name: the call edge places the callee's
+    // write in this frame's own copy (ADR-0108, `call_edge.rs`).
     let src = "<?php\n/** @param list<int> $a */\nfunction byref(array &$a): void { sort($a); }\n\
         /** @param list<int> $x @return list<int> */\n\
         #[\\Steins\\Pure] function passes_own_local(array $x): array { byref($x); return $x; }\n";
-    let d = one(src);
-    assert!(d.message.contains("byref() has effect writes-args (via sort"), "{}", d.message);
+    clean(src);
 }
 
 #[test]

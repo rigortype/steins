@@ -537,10 +537,10 @@ fn a_declared_receiver_and_a_drop_make_no_edge() {
 // ---- a written parameter across an edge ------------------------------------------
 
 /// A callee's parameter index means nothing in its caller: a `writes-args` finding
-/// crossing an edge names no parameter.
+/// crossing an edge names the caller's parameter its argument binds (ADR-0108).
 #[test]
-fn a_crossing_write_names_no_parameter() {
-    let facts = facts(&with("function f(array &$r) { return byref($r); }"));
+fn a_crossing_write_names_the_caller_s_parameter() {
+    let facts = facts(&with("function f(int $n, array &$r) { return byref($r); }"));
     let rows: HashMap<Sym, EffectOwnRow> =
         facts.rows.expect("filled").effects.into_iter().collect();
     let syms: Vec<Sym> = rows.keys().cloned().collect();
@@ -550,5 +550,5 @@ fn a_crossing_write_names_no_parameter() {
         set.iter().filter(|f| f.label == "writes-args").map(|f| f.write).collect()
     };
     assert_eq!(writes(&func("byref")), [Some(ParamWrite { param: 0, depth: Depth::Whole })]);
-    assert_eq!(writes(&func("f")), [None]);
+    assert_eq!(writes(&func("f")), [Some(ParamWrite { param: 1, depth: Depth::Whole })]);
 }

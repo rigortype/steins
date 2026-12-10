@@ -12,7 +12,8 @@
 //!
 //! * **Direct.** One finding per own site and gap kind, from the same
 //!   [`ResolvedSite`] [`super::report_site`] reads, less the gaps discharges 2, 3
-//!   and 6 answer.
+//!   and 6 answer. A call whose edge cannot place a callee's write in this frame
+//!   (ADR-0108) adds `unplaced-write` to its site's kinds.
 //! * **Inherited.** One finding per call edge that propagates the callee's `…?`
 //!   (an untainting edge does not) into a project body that is itself `…?`, less
 //!   discharges 4 and 6. A callee's discharges are relative to its envelope: a
@@ -36,6 +37,7 @@ use crate::cx::Cx;
 use crate::dispatch::{Resolution, resolve_in_chain};
 use crate::project::{Diagnostic, FileUnit, Index};
 use crate::site::method::declared_receiver_fqn;
+use crate::site::edge;
 use crate::site::reach::Frame;
 use crate::site::{GapKind, ResolvedSite, Target};
 use crate::EFFECT_MAYBE_ENVELOPE_EXCEEDED_ID;
@@ -153,7 +155,7 @@ impl<'a> Floor<'a> {
                 fix: None,
             });
         };
-        for kind in self.own_gaps(cx, frame, site, resolved, bound) {
+        for kind in self.own_gaps(cx, (frame, site), resolved, effects, bound) {
             push(format!(
                 "effects at this site are unbounded ({}: {}), but {display}() is declared {spelled}",
                 kind.as_str(),
@@ -203,12 +205,22 @@ impl<'a> Floor<'a> {
     fn own_gaps(
         &self,
         cx: &Cx,
-        frame: &Frame,
-        site: &SiteOrigin,
+        (frame, site): (&Frame, &SiteOrigin),
         resolved: &ResolvedSite,
+        effects: &HashMap<Sym, EffectSet>,
         bound: OperativeBound<'_>,
     ) -> BTreeSet<GapKind> {
         let mut gaps = resolved.gaps.clone();
+        // A callee's write this call cannot place in the frame (ADR-0108): the site's own
+        // gap, since the callee's row is exhaustive about it.
+        if resolved.targets.iter().any(|target| {
+            matches!(target, Target::Edge(edge)
+                if effects.get(&edge.sym).is_some_and(|set| {
+                    edge::unplaced(&set.findings, &edge.binding)
+                }))
+        }) {
+            gaps.insert(GapKind::UnplacedWrite);
+        }
         // Discharge 2: `$f()` on a flagged parameter of a free function, which the
         // call sites decide, provided nothing in the frame rebinds the parameter.
         if let SiteKind::Dynamic(DynamicSite::Call { var: Some(var) }) = &site.kind

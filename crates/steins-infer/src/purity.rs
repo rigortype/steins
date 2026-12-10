@@ -34,6 +34,7 @@ use crate::project::{Diagnostic, FileUnit, Index, LazyTree};
 use self::floor::Floor;
 use crate::site::method::declared_receiver_fqn;
 use crate::site::reach::Frame;
+use crate::site::edge;
 use crate::site::{
     Binding, Edge, GapKind, GapMask, Hit, HitKind, Knowledge, Lane, ResolvedSite, Target,
     resolve_site,
@@ -74,9 +75,10 @@ pub(crate) struct EffectFinding {
     /// Which of the unit's parameters a `writes-args` finding writes, and how deep
     /// (issue #1275); `None` for every other label, and for a `writes-args` no
     /// parameter is named for. Part of `Hash`/`Eq`: one call writing two parameters is
-    /// two findings, one group ([`finding_groups`] leaves it out of the key). Only the
-    /// unit's own body names one: a copy crossing an edge into a caller is cleared, since
-    /// the callee's parameter index means nothing there.
+    /// two findings, one group ([`finding_groups`] leaves it out of the key). A copy
+    /// crossing an edge into a caller names the caller's parameter the edge's binding
+    /// places it in ([`edge::judge`], ADR-0108), since the callee's index means nothing
+    /// there.
     pub(crate) write: Option<ParamWrite>,
 }
 
@@ -107,6 +109,12 @@ impl EffectFinding {
         let mut copy = self.clone();
         copy.attributed.extend(labels.iter().cloned());
         copy
+    }
+
+    /// This finding re-placed in a caller's frame (ADR-0108): the label and parameter the
+    /// call edge names for it, with its origin, line, path and attribution kept.
+    pub(crate) fn placed(&self, label: &str, write: Option<ParamWrite>) -> Self {
+        Self { label: label.to_owned(), write, ..self.clone() }
     }
 }
 
@@ -332,8 +340,14 @@ fn effect_own_rows(
     (merged, rows)
 }
 
-/// Fixpoint: effects(u) = own(u) ∪ ⋃ effects(callees); exhaustive taints, from
-/// the complete own rows. The declared lane rides the same edges, monotone in
+/// Fixpoint: effects(u) = own(u) ∪ ⋃ judge(effects(callee), binding); exhaustive
+/// taints, from the complete own rows. A write to the callee's `$this` or parameter is
+/// re-placed in the caller's frame by each binding the caller's calls recorded, and one
+/// no binding can place is the caller's gap `unplaced-write` (ADR-0108, [`edge::judge`]);
+/// every other finding crosses as it is. The judgement is a function of the finding and
+/// the binding with finitely many outcomes (labels, the caller's parameters, three
+/// depths), so the sets still only grow and the loop closes. The declared lane rides the
+/// same edges unjudged (#1279), monotone in
 /// the same way (ADR-0067): declared(u) = locally-imported bounds(u) ∪
 /// ⋃ declared(callees). A declared label never crosses into `findings`, in
 /// either direction. Monotone and order-independent (ADR-0048 §4); the rows
@@ -377,13 +391,11 @@ pub(crate) fn propagate_effects(
             // findings still join, their unknown remainder does not.
             for c in row.edges.iter().chain(row.untainting.iter()) {
                 if let Some(ce) = findings.get(c) {
-                    // Crossing out of an attributed callee stamps the copies with
-                    // that callee's labels (ADR-0084 §2). The originals stay where
-                    // they are: nothing is removed, nothing is rewritten, and the
-                    // label/origin/line/path of every copy is byte-identical.
-                    match attribution.get(c) {
-                        Some(labels) => incoming.extend(ce.iter().map(|f| f.attributed_by(labels))),
-                        None => incoming.extend(ce.iter().cloned()),
+                    let crossing = (ce, attribution.get(c).map(Vec::as_slice));
+                    // A write the edge cannot place is this caller's own gap, whichever
+                    // kind of edge it crossed (ADR-0108).
+                    if cross_edge(crossing, row.bindings.get(c), &mut incoming) {
+                        callee_gaps = callee_gaps.union(GapMask::one(GapKind::UnplacedWrite));
                     }
                 }
                 if let Some(cd) = declared.get(c) {
@@ -394,10 +406,7 @@ pub(crate) fn propagate_effects(
                 callee_gaps = callee_gaps.union(gaps.get(c).copied().unwrap_or_default());
             }
             let set = findings.entry(sym.clone()).or_default();
-            for mut ef in incoming {
-                // A callee's parameter is not the caller's: the copy names none until the
-                // edge's binding translates it (issue #1261's S2).
-                ef.write = None;
+            for ef in incoming {
                 changed |= set.insert(ef);
             }
             let dset = declared.entry(sym.clone()).or_default();
@@ -437,6 +446,46 @@ pub(crate) fn propagate_effects(
             (s.clone(), set)
         })
         .collect()
+}
+
+/// One callee's findings `ce` crossing the edge into a caller, pushed to `out` as the caller
+/// receives them; whether some write lands where the edge's bindings cannot place it.
+///
+/// Crossing out of an attributed callee stamps the copies with that callee's labels
+/// (ADR-0084 §2); nothing else about a finding moves, except that a write to the callee's
+/// `$this` or parameter is re-placed in the caller's frame by each binding the caller's
+/// calls to it recorded ([`edge::judge`], ADR-0108). A row with no binding for the edge
+/// reads as one that places nothing.
+fn cross_edge(
+    (ce, attribution): (&HashSet<EffectFinding>, Option<&[String]>),
+    bindings: Option<&BTreeSet<Binding>>,
+    out: &mut Vec<EffectFinding>,
+) -> bool {
+    let unread = Binding::unread();
+    let mut gap = false;
+    for f in ce {
+        let stamped;
+        let f = match attribution {
+            Some(labels) => {
+                stamped = f.attributed_by(labels);
+                &stamped
+            }
+            None => f,
+        };
+        if !edge::is_frame_write(f) {
+            out.push(f.clone());
+            continue;
+        }
+        match bindings {
+            Some(bindings) => {
+                for b in bindings {
+                    gap |= edge::judge(f, b, out).is_some();
+                }
+            }
+            None => gap |= edge::judge(f, &unread, out).is_some(),
+        }
+    }
+    gap
 }
 
 /// A language construct's own finding ([`Target::Construct`]), at the site's line.
@@ -1500,7 +1549,7 @@ fn report_site(
     for target in &resolved.targets {
         match target {
             Target::Edge(edge) => {
-                emit_transitive(out, cx, &edge.sym, effects, span.start, display, bound);
+                emit_transitive(out, cx, edge, effects, span.start, display, bound);
             }
             Target::Engine(hit) => {
                 let mut written = false;
@@ -1534,23 +1583,32 @@ fn report_site(
     }
 }
 
-/// Emit each proven effect of `callee` not subsumed by the envelope as a
-/// transitive violation, naming the ultimate origin.
+/// Emit each proven effect of the edge's callee, as the call places it in the caller's
+/// frame, not subsumed by the envelope as a transitive violation, naming the ultimate
+/// origin.
 fn emit_transitive(
     out: &mut Vec<Diagnostic>,
     cx: &Cx,
-    callee: &Sym,
+    edge: &Edge,
     effects: &HashMap<Sym, EffectSet>,
     offset: u32,
     display: &str,
     bound: OperativeBound<'_>,
 ) {
-    let callee_display = cx.sym_display(callee);
-    let Some(set) = effects.get(callee) else { return };
+    let callee_display = cx.sym_display(&edge.sym);
+    let Some(set) = effects.get(&edge.sym) else { return };
+    // The callee's findings as this call places them in the caller's frame (ADR-0108):
+    // a write named for the caller's label, or none where it stays in the caller's frame.
+    // A write the call cannot place is the strict floor's, not a definite finding.
+    let mut placed = Vec::with_capacity(set.findings.len());
+    for f in &set.findings {
+        edge::judge(f, &edge.binding, &mut placed);
+    }
+    let placed: HashSet<EffectFinding> = placed.into_iter().collect();
     // One diagnostic per finding GROUP, never one per attribution variant: the
     // copies that differ only in how the effect arrived are one effect at one
     // origin, and the reader has one thing to fix (ADR-0084 §2).
-    for (ef, discharged) in finding_groups(&set.findings, &set.attribution, bound.policy) {
+    for (ef, discharged) in finding_groups(&placed, &set.attribution, bound.policy) {
         if discharged || !bound.exceeds(&ef.label) {
             continue;
         }

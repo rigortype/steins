@@ -23,6 +23,7 @@
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod binding_tests;
 mod contract;
+pub(crate) mod edge;
 pub(crate) mod engine;
 pub(crate) mod method;
 mod operator;
@@ -322,6 +323,11 @@ impl GapMask {
     /// Whether no kind is in the set: the exhaustive reading.
     pub(crate) const fn is_empty(self) -> bool {
         self.0 == 0
+    }
+
+    /// The mask of one kind.
+    pub(crate) const fn one(kind: GapKind) -> Self {
+        Self(1 << kind as u32)
     }
 
     pub(crate) const fn union(self, other: Self) -> Self {
