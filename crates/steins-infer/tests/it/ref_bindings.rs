@@ -384,14 +384,12 @@ fn the_body_region_survives_jumps_handlers_and_nested_frames() {
 
 #[test]
 fn a_generator_s_body_keeps_its_binding_across_a_yield() {
-    let src = format!(
-        "<?php\nfinal class T {{\n    \
+    let src = "<?php\nfinal class T {\n    \
          /** @var list<list<int>> */ public array $rows = [[3, 1]];\n    \
          /** @return \\Generator<int, int> */\n    \
          #[\\Steins\\Pure] public function g(): \\Generator \
-         {{ foreach ($this->rows as &$v) {{ yield 1; sort($v); }} }}\n}}\n"
-    );
-    expect(&src, THIS);
+         { foreach ($this->rows as &$v) { yield 1; sort($v); } }\n}\n";
+    expect(src, THIS);
 }
 
 // ---- the depth a bound write reaches, across an edge ------------------------------------
