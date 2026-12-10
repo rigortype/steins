@@ -197,15 +197,26 @@ fn the_sister_tag_respects_the_target_leg_too() {
 fn a_visible_by_ref_write_inside_the_helper_is_proven_and_wins() {
     // ADR-0037 boundary: when the helper's body passes its own by-ref parameter to
     // a catalog out-param builtin, P2 proves the write reaches its caller
-    // (`writes-args`) — the declaration refines the unknown, not the known. That the
-    // caller passed its own local is judged at the call edge only in #1261.
-    let src = "<?php\n\
-        /** @pure-unless-parameter-passed $out */\n\
-        function matches(string $re, string $s, &$out = null): bool { return (bool) preg_match($re, $s, $out); }\n\
-        #[\\Steins\\Pure]\n\
-        function f(string $s): bool { return matches('/a/', $s, $m); }\n";
-    let d = one(src);
-    assert!(d.message.contains("has effect writes-args"), "the write is proven: {}", d.message);
+    // (`writes-args`) — the declaration refines the unknown, not the known. The call
+    // edge places it where the caller's argument lives (ADR-0108): the caller's own
+    // local is its own, `$this->m` is the receiver's.
+    let helper = "/** @pure-unless-parameter-passed $out */\n\
+        function matches(string $re, string $s, &$out = null): bool \
+        { return (bool) preg_match($re, $s, $out); }\n";
+    assert_eq!(summary(&format!("<?php\n{helper}"), "matches").labels, ["writes-args"]);
+    let local = format!(
+        "<?php\n{helper}#[\\Steins\\Pure]\nfunction f(string $s): bool \
+         {{ return matches('/a/', $s, $m); }}\n"
+    );
+    assert!(effects(&local).is_empty(), "{:#?}", effects(&local));
+    let this = format!(
+        "<?php\n{helper}final class C {{ private ?string $m = null;\n    \
+         #[\\Steins\\Pure] public function f(string $s): bool \
+         {{ return matches('/a/', $s, $this->m); }} }}\n"
+    );
+    let found = effects(&this);
+    assert!(!found.is_empty(), "the write is proven");
+    assert!(found.iter().all(|d| d.message.contains("has effect writes-this")), "{found:#?}");
 }
 
 // Spelling fidelity
