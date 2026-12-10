@@ -5,9 +5,10 @@
 //! `$v = &E;`, `[&$v, ...] = E;` or `['k' => &$v, ...] = E;`), a write to `$v` lands at
 //! `E`'s root, at `E`'s own depth for `$v = &E` and one offset below it otherwise, only where
 //! the binding must hold: inside the `foreach` body, or in a statement after the binding
-//! statement. Elsewhere, and everywhere for a name bound twice, `unset`, a by-reference
-//! parameter, a `global`/`static` name or one bound to a bound name, it is the gap
-//! `unplaced-write`. Every other name is placed as in a frame with no aliasing construct.
+//! statement. Elsewhere, and everywhere for a name bound twice, `unset` inside its region,
+//! a by-reference parameter, a `global`/`static` name or one bound to a bound name, it is
+//! the gap `unplaced-write`. Every other name is placed as in a frame with no aliasing
+//! construct.
 //!
 //! The first section is #1277's witness table, one test per row, each asserting the
 //! `contracts` column (`effect.envelope-exceeded`) and what `strict` adds
@@ -260,16 +261,13 @@ fn the_source_s_root_places_the_binding() {
 // ---- what makes the name unplaced everywhere -----------------------------------------
 
 #[test]
-fn a_name_bound_twice_unset_or_shared_is_unplaced_everywhere() {
+fn a_name_bound_twice_or_shared_is_unplaced_everywhere() {
     let cells = [
         // Two constructs.
         "foreach ($this->rows as &$v) { sort($v); } foreach ($this->rows as &$v) {}",
         "foreach ($this->rows as &$v) { foreach ($q as &$v) {} sort($v); }",
         "$v = &$this->rows; sort($v); $v = &$q;",
         "[&$v, &$v] = $q; sort($v);",
-        // `unset`.
-        "foreach ($this->rows as &$v) { sort($v); unset($v); }",
-        "$v = &$this->rows; unset($v); $v = [3, 1]; sort($v);",
         // A `global` or `static` name.
         "global $v; $v = &$this->rows; sort($v);",
         "static $v = []; foreach ($this->rows as &$v) { sort($v); }",
@@ -285,6 +283,35 @@ fn a_name_bound_twice_unset_or_shared_is_unplaced_everywhere() {
     expect(&function("array &$a", "sort($a); $a = &$b;"), Gap);
     // The name a bound name is bound to keeps its own place.
     expect(&method("$a = &$this->rows; $v = &$a; sort($a);"), THIS);
+}
+
+/// `unset($v)` unbinds the name only where the binding holds (ADR-0108 §5, beyond #1277's
+/// first wording): inside the region the name may be a fresh local after it, so the name
+/// is unplaced everywhere, conservatively even for a write the `unset` follows (an inner
+/// loop can run it again); one outside the region, the idiom after a by-reference
+/// `foreach`, leaves the region placed. PHP 8.6 (`w/unset.php`): `unset($v); $v = [3, 1];
+/// sort($v);` inside the body leaves the rows unchanged; `unset($v)` after the loop leaves
+/// the body's sort visible.
+#[test]
+fn an_unset_unbinds_the_name_only_inside_its_region() {
+    let foreach = |body: &str| format!("foreach ($this->rows as &$v) {{ {body} }}");
+    let cells = [
+        (format!("unset($v); {}", foreach("sort($v);")), THIS),
+        (foreach("unset($v); $v = [3, 1]; sort($v);"), Gap),
+        (foreach("sort($v); unset($v);"), Gap),
+        (format!("{} unset($v);", foreach("sort($v);")), THIS),
+        (format!("while ($c) {{ {} unset($v); }}", foreach("sort($v);")), THIS),
+        (foreach("if ($c) { unset($v); } sort($v);"), Gap),
+        (foreach("$f = function () { unset($v); }; sort($v);"), THIS),
+        ("unset($v); $v = &$this->rows; sort($v);".to_owned(), THIS),
+        ("$v = &$this->rows; unset($v); $v = [3, 1]; sort($v);".to_owned(), Gap),
+        ("$v = &$this->rows; sort($v); unset($v);".to_owned(), Gap),
+        ("$v = &$this->rows; if ($c) { unset($v); } sort($v);".to_owned(), Gap),
+        ("$v = &$this->rows; $f = function () { unset($v); }; sort($v);".to_owned(), THIS),
+    ];
+    for (body, want) in &cells {
+        expect(&method(body), *want);
+    }
 }
 
 #[test]
