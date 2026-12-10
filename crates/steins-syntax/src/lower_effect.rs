@@ -32,7 +32,7 @@ use crate::lower_scope::{arrow_def_offset, closure_def_offset};
 use crate::lower_presence::subtree_has_goto;
 use crate::lower_stmt::{
     RefBinding, collect_assign_writes, collect_call_vars, collect_direct_vars, node_poisons,
-    ref_bindings_of, scan_opaque, unset_names,
+    rebound_names, ref_bindings_of, scan_opaque, unset_names,
 };
 use crate::names::name_ref;
 use crate::utf8_loss;
@@ -317,7 +317,7 @@ fn const_arg_of(expr: &Expression<'_>) -> Option<CallTarget> {
 /// written, which other holders may share; the label names the state the path starts
 /// from, and the offset itself is the `operator-array-access` gap.
 ///
-/// **A name the frame binds by reference** (issue #1277, ADR-0108 §5) is read where its
+/// **A name the frame binds by reference** (issue #1277, ADR-0108 §10) is read where its
 /// binding must hold: inside the `foreach` body, or in the statements after a binding
 /// statement of the frame's own list (one in a branch or a loop is "another aliasing
 /// construct"). A frame with a `goto` reads no binding. The region × form × depth table,
@@ -556,16 +556,31 @@ fn is_temporary(expr: &Expression<'_>) -> bool {
 }
 
 /// The [`RefTarget`] of a plain `$name` root ([`ref_target_of_arg`]).
+///
+/// A by-reference parameter `$a` is [`RefTarget::ByRefParam`] only where nothing in the
+/// frame may bind the name to anything but the caller's variable (issue #1277). Read
+/// without statement order, each cause below makes it Unplaced at **every** occurrence; the
+/// region rule for a bound name's `unset` (ADR-0108 §10) does not reach a parameter.
+///
+/// | entry point ↓ / cause → | none | `unset($a)` anywhere | `$a = &E` anywhere | `foreach (.. as &$a)`, `[&$a] = E` at any depth | `global $a`, `static $a` | another `&`, `extract()`, `$$v` |
+/// |---|---|---|---|---|---|---|
+/// | a by-ref builtin's argument (`sort($a)`, `sort($a[0])`) | ByRefParam | Unplaced | Unplaced | Unplaced | Unplaced | ByRefParam: the residue |
+/// | the root of a binding's source (`foreach ($a as &$v)`, `$v = &$a`, `[&$v] = $a`) | ByRefParam | Unplaced | Unplaced | Unplaced | Unplaced | the frame reads no binding |
+/// | [`object_place`] (`sort($a->p)`) | Unplaced: no by-ref param holds a `ParamObject` | Unplaced | Unplaced | Unplaced | Unplaced | Unplaced |
+/// | an assignment through it (`$a = v`, [`ref_target_at`] from `param_write`) | ByRefParam | Unplaced | Unplaced (`param_write` reads the aliased frame too) | Unplaced | Unplaced | Unplaced (`param_write`) |
+///
+/// The causes are [`EffectScanCx::rebound`] and, for a `global`/`static` name of an
+/// aliased frame, [`EffectScanCx::shared_names`].
 fn variable_target(name: &str, cx: &EffectScanCx) -> RefTarget {
     if SUPERGLOBALS.contains(&name) {
         return RefTarget::Superglobal;
     }
     let shared = cx.shared_names.as_ref().map(|names| names.contains(name));
     // A by-ref parameter aliases the *caller's* binding: writing it is caller-observable.
-    // One the frame also binds with `global` or `static` is the one or the other by
-    // statement order, which this scan does not read.
+    // One the frame may bind to something else first (the table above) is the caller's or
+    // not by statement order, which this scan does not read.
     if let Some(&index) = cx.byref_params.get(name) {
-        return if shared == Some(true) {
+        return if shared == Some(true) || cx.rebound.contains(name) {
             RefTarget::Unplaced
         } else {
             RefTarget::ByRefParam(index)
@@ -635,6 +650,9 @@ pub(crate) struct EffectScanCx {
     /// Whether such a frame binds any name by reference: its other names are then placed
     /// as in a frame with no aliasing construct.
     binds_refs: bool,
+    /// The by-reference parameters the frame may bind to something other than the
+    /// caller's variable ([`rebound_names`]): each is unplaced at every occurrence.
+    rebound: HashSet<String>,
     /// Whether the frame carries any construct defeating "this name is frame-private"
     /// — `global`, `static`, `$$v`, `extract`/`compact`, `eval`, `include`, a reference
     /// assignment, or by-ref `use (&$x)`. Exactly the ADR-0001 give-up list ([`scan_opaque`]).
@@ -687,6 +705,7 @@ impl EffectScanCx {
             shared_names: None,
             bound: HashMap::new(),
             binds_refs: false,
+            rebound: HashSet::new(),
             frame_aliased,
             writes,
             constructor: false,
@@ -720,16 +739,30 @@ impl EffectScanCx {
         mut self,
         statements: impl Iterator<Item = &'a Statement<'arena>>,
     ) -> Self {
+        let statements: Vec<_> = statements.collect();
+        self.note_rebinds(statements.iter().map(|s| Node::Statement(s)));
         if !self.frame_aliased {
             return self;
         }
-        let statements: Vec<_> = statements.collect();
         if let Some(refs) = frame_refs(&statements) {
             self.shared_names = Some(refs.shared);
             self.binds_refs = !refs.bindings.is_empty();
             self.bound = self.bound_names(&refs.bindings, &refs.unset);
         }
         self
+    }
+
+    /// Record which by-reference parameters `body` may rebind ([`Self::rebound`]). Read
+    /// before any name is placed, by [`Self::importing`], and again by [`Self::with_body`]
+    /// for a frame that imports nothing (an arrow function).
+    fn note_rebinds<'a, 'arena: 'a>(&mut self, body: impl Iterator<Item = Node<'a, 'arena>>) {
+        if self.byref_params.is_empty() {
+            return;
+        }
+        let mut names = HashSet::new();
+        body.for_each(|node| rebound_names(&node, &mut names));
+        names.retain(|name| self.byref_params.contains_key(name));
+        self.rebound.extend(names);
     }
 
     /// Place every name `bindings` bind (issue #1277): at the root of what it is bound to,
@@ -808,6 +841,7 @@ impl EffectScanCx {
         body: impl Iterator<Item = Node<'a, 'arena>> + Clone,
     ) -> Self {
         self.drops = crate::lower_site::drop_subjects(params, body.clone(), self.constructor);
+        self.note_rebinds(body.clone());
         if !self.frame_aliased {
             self.bindings = FrameBindings::new(params, captures, body);
         }

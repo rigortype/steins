@@ -347,9 +347,10 @@ pub enum RefTarget {
     /// call shares → `writes-global`.
     Static,
     /// A name the frame binds to shared state with `global $v;` or `static $v;`, in a
-    /// frame whose only aliasing constructs are such statements of plain names →
-    /// `writes-global`. A write the statement follows lands in the local the name
-    /// still was, so the label over-approximates it.
+    /// frame whose only aliasing constructs are such statements of plain names and the
+    /// reference bindings write placement reads (ADR-0108 §10) → `writes-global`. A write
+    /// the statement follows lands in the local the name still was, so the label
+    /// over-approximates it.
     Global,
     /// Anything the scan cannot place: a variable of a frame with another aliasing
     /// construct, an offset or append path on a by-value parameter or a frame local, a
