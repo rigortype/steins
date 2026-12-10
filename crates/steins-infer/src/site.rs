@@ -36,7 +36,9 @@ mod setting;
 use std::collections::BTreeSet;
 
 use steins_db::PluginFacts;
-use steins_syntax::{ArgPlace, CallPlaces, ConstructKind, Param, RefTarget, SiteKind, SiteOrigin};
+use steins_syntax::{
+    ArgPlace, CallPlaces, ConstructKind, Depth, Param, RefTarget, SiteKind, SiteOrigin,
+};
 
 use crate::Sym;
 use crate::purity::ParamWrite;
@@ -430,14 +432,66 @@ impl Edge {
     serde(deny_unknown_fields)
 )]
 pub(crate) struct Binding {
-    /// The place of the object the callee runs on ([`CallPlaces::recv`]).
+    /// The place of the object the callee's `$this` is, for every path that makes an edge.
+    /// A path places it only where `$this` is provably that object; [`RefTarget::Local`]
+    /// is an object the expression itself made; anything else is unplaced.
+    ///
+    /// | edge | `recv` | why |
+    /// |---|---|---|
+    /// | `f()`, `$f = f(...)` then `$f()` | Unplaced | a function has no `$this` |
+    /// | `$this->m()` | This | |
+    /// | `(new C)->m()` | Local | the constructor's fresh object |
+    /// | `$p->m()`, `$this->p->m()` | no edge | a declared receiver (ADR-0067) |
+    /// | `self::`, `parent::`, `C::m()` | This | an instance callee forwards the frame's `$this`; a static one has none |
+    /// | `new C(...)`, `new class(...) extends C {}` | Local | the object `new` made; an anonymous class's own constructor is a gap, no edge |
+    /// | `$f()` over a body-local closure | This | a closure literal is bound to the frame's `$this`, and the scan resolved it only where nothing rebinds `$f` |
+    /// | a closure an invoker (`array_map`) calls | This | an engine function never rebinds a closure |
+    /// | a closure a `@pure-unless-callable-is-impure` callee calls | Unplaced | its body may rebind it (`Closure::bind`, `->call($o)`) |
+    /// | `__call` for `(new C)->missing()` | Local | as `->m()` on it |
+    /// | `__call` / `__callStatic` for `C::missing()`, `parent::missing()` | This | as `C::m()` |
+    /// | `__toString` (cast, concatenation, interpolation, a coercion at a return, a typed property or an argument) | the operand's | the engine runs it on the operand |
+    /// | `__get`, `__set`, `__isset`, `__unset` | the operand's | likewise |
+    /// | `offsetGet`, `offsetSet`, `offsetExists`, `offsetUnset` | the operand's | likewise |
+    /// | an `Iterator`'s five methods, an `IteratorAggregate`'s `getIterator` | the operand's | likewise |
+    /// | the methods of the iterator `getIterator` returns | Unplaced | the returned object may be held elsewhere (a property, a static) |
+    /// | `__clone`, and `clone with`'s `__set` | Local | they run on the copy, which the expression made |
+    /// | `static::m()`, `__destruct`, `__invoke`, a generator's body resumed, serialization and comparison hooks | no edge | a drop, a dynamic call or a builtin's reach is a gap, never an edge |
+    ///
+    /// An operand's place (`operator::receiver_place`): `$this` is This, `new C` is Local,
+    /// a by-value parameter nothing writes (no call taking it by reference either) is
+    /// [`RefTarget::ParamObject`], anything else Unplaced.
     pub(crate) recv: RefTarget,
-    /// Each argument's place, keyed by the **callee's** parameter index: a positional
-    /// argument by its position, a named one by the parameter of that name. `None` where
-    /// the call cannot say which parameter an argument binds: a spread, a named argument
-    /// the callee does not declare, an invoker handing a callback arguments of its own
-    /// choosing, a `__call` that receives them as an array.
-    pub(crate) args: Option<Vec<(u16, ArgPlace)>>,
+    /// Each argument's place, keyed by the **callee's** parameter index ([`BoundArg`]).
+    /// `None` where the call cannot say which parameter an argument binds: a spread, a
+    /// named argument the callee does not declare, an invoker handing a callback arguments
+    /// of its own choosing, a `__call` that receives them as an array.
+    pub(crate) args: Option<Vec<BoundArg>>,
+}
+
+/// One argument a call binds to a parameter of its callee (issue #1275).
+///
+/// A write the callee makes to the parameter at depth `d` lands, in the caller, on the
+/// place [`ArgPlace`] names for `d` (`whole`, `path`, `object`), at the **deeper** of `d`
+/// and the argument's own [`depth`](Self::depth). The argument's depth is part of the
+/// answer: `inner($b['k'])` hands `inner` a path into `$b`, so `inner`'s whole write to
+/// its parameter is a path write to `$b`, and a caller that bound `$b` to a by-value
+/// array reads that write at its `path` place (a reference element carries it out),
+/// not at its `whole` one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
+pub(crate) struct BoundArg {
+    /// The callee's parameter index: a positional argument's position, a named one's
+    /// parameter of that name, either past a variadic the variadic's index.
+    pub(crate) param: u16,
+    /// How far below the caller's variable the argument expression already reaches
+    /// ([`PlacedArg::depth`](steins_syntax::PlacedArg)).
+    pub(crate) depth: Depth,
+    /// Where a callee's write to the parameter lands, at each depth it may write it.
+    pub(crate) place: ArgPlace,
 }
 
 impl Binding {
@@ -473,7 +527,7 @@ impl Binding {
             let Some(index) = index.and_then(|i| u16::try_from(i).ok()) else {
                 return Self::receiver(places.recv);
             };
-            args.push((index, arg.place));
+            args.push(BoundArg { param: index, depth: arg.depth, place: arg.place });
         }
         Self { recv: places.recv, args: places.args.as_ref().map(|_| args) }
     }
@@ -490,7 +544,7 @@ impl Binding {
             }
         };
         settle(&mut self.recv);
-        for (_, place) in self.args.iter_mut().flatten() {
+        for BoundArg { place, .. } in self.args.iter_mut().flatten() {
             settle(&mut place.whole);
             settle(&mut place.path);
             settle(&mut place.object);
