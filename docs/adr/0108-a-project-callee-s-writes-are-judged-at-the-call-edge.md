@@ -208,7 +208,7 @@ the loop-to-`array_map` transform's region purity, which still joins callee labe
 | 0092 | the own row carries bindings; the licence argument still holds; no bump |
 | 0001 | a reference binding the scan reads no longer gives a frame's write placement up; value tracking unchanged (§10) |
 
-## 10. A reference binding is read where it must hold (S3, #1277; PENDING ratification, D8)
+## 10. A reference binding is read where it must hold (S3, #1277)
 
 ADR-0107 S3 placed nothing in a frame with any `&`: any name might be rebound. Write placement
 now reads the bindings a structural scan can see. Value tracking (ADR-0001) still gives such a
@@ -238,15 +238,27 @@ caller handing it `(new Bag)->rows` meets the gap, not a drop.
   `&$a` was a false `writes-args`; PHP 8.6 leaves the caller unchanged);
 - a `global` or `static` name;
 - a name bound to a bound name's root;
-- a name an `unset` unbinds **inside the binding's region**.
+- a name an `unset` unbinds **inside the binding's region** (PENDING ratification, D8).
 
-The last item goes beyond #1277's wording, which unplaced a name on any `unset`: an `unset`
+The last item is PENDING ratification and goes beyond #1277's wording, which unplaced a name
+on any `unset`: an `unset`
 outside the region cannot change which binding a write inside it meets. That covers the
 `unset($v)` after a by-reference `foreach` that the PHP manual recommends, and inside the body
 every iteration binds afresh. An `unset` inside the region unplaces the name everywhere, even
 for a write it follows. A loop inside the region can run the write again after the `unset`, and
 after the `unset` the name is a fresh local (PHP 8.6: `unset($v); $v = [3, 1]; sort($v);` in the
 body leaves the rows unchanged). Placing that write `Local` is sound and is left for later.
+
+**A by-reference parameter** is `ByRefParam` only where nothing in the frame may bind its name
+to anything but the caller's variable, wherever the write stands. Read without statement order,
+`unset($a)` anywhere (the region rule above is for bound names and does not reach a parameter),
+`$a = &E` anywhere, `$a` as a `foreach` or destructuring `&` target at any depth, and
+`global $a`/`static $a` each make it unplaced at every occurrence: as a by-reference builtin's
+argument, as the root of a binding's source, and as the place §11's assignment reads. PHP 8.6
+leaves the caller unchanged after `unset($q); $q = [3, 1]; sort($q);`, and after the same
+`unset` before a `foreach ($q as &$v)`, `$v = &$q` or `[&$v] = $q` that writes through `$v`.
+The cost is a write the `unset` follows (`sort($q); unset($q);`), which is the gap though PHP
+shows the caller sorted.
 
 **Every other name** of a frame that binds a name this way is placed as in a frame with no
 aliasing construct: no construct of the frame can rebind it. A frame with only
@@ -259,9 +271,8 @@ cases above. A `goto` disables recognition, and every other `&` disables it too.
 lands where `E` is, and `E` is classified by the same table as a write the frame spells itself.
 A by-value closure or arrow function in the region is a frame of its own and writes its copy.
 
-Left open: a by-reference parameter of a frame this section does not recognise can still be
-rebound (an unrecognised `&`, `extract(..., EXTR_REFS)`, `$$v = &$x`) and is still placed
-`ByRefParam`, the RB hole outside recognised frames; a recognised frame's by-value parameters
+Left open: a by-reference parameter that `extract(..., EXTR_REFS)` or `$$v = &$x` may rebind
+is still placed `ByRefParam` as a builtin's argument; a recognised frame's by-value parameters
 are still not `ParamObject` (their never-written test is value tracking); a write after an
 in-region `unset`; a nested destructuring; `global`/`static` names after the write (ADR-0107's
 over-approximation, which these regions could close).
@@ -309,5 +320,4 @@ by-reference builtin's argument produced a write label, so
   (`$b = []`) is neither a site nor a gap, `effects: {}` before and after this slice: the name
   is no parameter, and an assignment records nothing in an aliasing frame (S3's binding reading
   is where it would be placed). A by-reference builtin's own write after `unset($a)`
-  (`unset($a); sort($a);`) is still `writes-args`, since the builtin's classifier does not read
-  `unset`.
+  (`unset($a); sort($a);`), left open here, is closed by §10: the gap.

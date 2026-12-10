@@ -215,11 +215,11 @@ unplaced, never no label:
 | --- | --- |
 | a binding of the calling frame written whole: not a by-ref parameter, not a superglobal, in a frame with no aliasing construct (`preg_match($p, $s, $matches)`, `sort($localRows)`) or with only the reference bindings below and `global`/`static` (the name neither bound nor imported), or a temporary no binding holds (`sort([3, 1])`, and under a path only one shown to hold no object) | none |
 | `$this->p`, `$this` itself under an offset or append (`$this[]`), by any path | `writes-this` |
-| a by-ref parameter of the enclosing function, by any path | `writes-args` |
+| a by-ref parameter of the enclosing function, by any path, that nothing in the frame may bind to anything else (no `unset($a)`, `$a = &E`, `&$a` `foreach` or destructuring target, `global $a` or `static $a` anywhere in it) | `writes-args` |
 | a property of the object a by-value parameter holds, by any path below it (`sort($o->items)`), where no statement of the frame writes the parameter, no call of the frame may take it by reference, and the frame has no other aliasing construct (ADR-0108) | `writes-args` |
 | a superglobal, a static property (`self::$p`, `static::$p`, `Foo::$p`), or a name the frame binds with `global $v;` or `static $v;` when such statements are its only aliasing construct, by any path | `writes-global` |
 | a name the frame binds by reference, where the binding must hold (below) | the label of what it is bound to |
-| anything else: an offset or append on a frame local or a by-value parameter (`$m[]`, `$o['k']`), a variable of a frame with another aliasing construct, a bound name outside its region, a property of any other object, `$$v`, a call result | none, and the gap `unplaced-write` |
+| anything else: an offset or append on a frame local or a by-value parameter (`$m[]`, `$o['k']`), a variable of a frame with another aliasing construct, a bound name outside its region, a by-ref parameter the frame may rebind (`unset($a); $a = [3, 1]; sort($a);` leaves the caller's array alone), a property of any other object, `$$v`, a call result | none, and the gap `unplaced-write` |
 
 A write that rebinds the calling frame's own binding carries no label at all: it
 replaces the frame's slot, which no caller holds, and an envelope constrains only what
