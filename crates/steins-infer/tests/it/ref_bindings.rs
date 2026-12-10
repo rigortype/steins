@@ -1,4 +1,4 @@
-//! A reference the frame binds is placed by what it is bound to (ADR-0108 §5, #1277).
+//! A reference the frame binds is placed by what it is bound to (ADR-0108 §10, #1277).
 //!
 //! In a frame whose only aliasing constructs are `global`/`static` of plain names and the
 //! recognised bindings (`foreach (E as [$k =>] &$v)`, a statement of the frame's own list
@@ -285,7 +285,7 @@ fn a_name_bound_twice_or_shared_is_unplaced_everywhere() {
     expect(&method("$a = &$this->rows; $v = &$a; sort($a);"), THIS);
 }
 
-/// `unset($v)` unbinds the name only where the binding holds (ADR-0108 §5, beyond #1277's
+/// `unset($v)` unbinds the name only where the binding holds (ADR-0108 §10, beyond #1277's
 /// first wording): inside the region the name may be a fresh local after it, so the name
 /// is unplaced everywhere, conservatively even for a write the `unset` follows (an inner
 /// loop can run it again); one outside the region, the idiom after a by-reference
@@ -415,4 +415,62 @@ fn a_bound_write_crosses_an_edge_at_its_composed_depth() {
          #[\\Steins\\Pure] function f(array &$x): void {{ d3($x); }}\n"
     );
     expect(&param, ARGS);
+}
+
+// ---- a by-reference parameter the frame may rebind -------------------------------------
+
+/// No definite finding, and `strict` names some unplaced write.
+fn gap_only(src: &str) {
+    assert!(exceeded(src).is_empty(), "{src}\n{:#?}", exceeded(src));
+    assert!(!unplaced(src).is_empty(), "{src}");
+}
+
+/// A by-reference parameter is `ByRefParam` only where nothing in the frame may bind its
+/// name to anything else: an `unset` anywhere (the region rule for bound names does not
+/// reach a parameter), a `=&` anywhere, a binding target, a `global`/`static` name. Each
+/// cause stands after the write and before it, so statement order cannot be what decides.
+/// Every entry point the classifier has: a by-reference builtin's argument, the root of a
+/// binding's source, a property of the object a parameter holds (`object_place`, never a
+/// by-reference parameter's), and an assignment through the parameter (S4's `param_write`).
+#[test]
+fn a_by_ref_parameter_the_frame_may_rebind_is_unplaced_at_every_entry() {
+    let entries = [
+        ("sort($q);", ARGS),
+        ("foreach ($q as &$v) { sort($v); }", ARGS),
+        ("[&$v] = $q; sort($v);", ARGS),
+        ("$v = &$q; sort($v);", ARGS),
+        ("sort($o->items);", Gap),
+        ("$q = [[1]];", ARGS),
+    ];
+    let causes = [
+        "unset($q);",
+        "if ($c) { unset($q); }",
+        "if ($c) { $q = &$l; }",
+        "foreach ([[1]] as &$q) {}",
+        "[[&$q]] = [[[1]]];",
+        "global $q;",
+        "static $q = [];",
+    ];
+    let params = "array &$q, Box &$o, bool $c";
+    for (entry, want) in entries {
+        expect(&function(params, entry), want);
+        for cause in causes {
+            gap_only(&function(params, &format!("{entry} {cause}")));
+            gap_only(&function(params, &format!("$l = [[1]]; {cause} {entry}")));
+        }
+    }
+}
+
+/// The review's witnesses: PHP 8.6 leaves the caller unchanged in each (`r2-s3-review/fp`,
+/// and `w/b04.php` for the second, which predates the slice).
+#[test]
+fn b03_b04_b10_b14_a_by_ref_parameter_unset_first_writes_a_local() {
+    for body in [
+        "unset($q); $q = [[3, 1]]; foreach ($q as &$v) { sort($v); }",
+        "unset($q); $q = [3, 1]; sort($q);",
+        "unset($q); $v = &$q; $v = [5, 4]; sort($v);",
+        "unset($q); $q = [[3, 1]]; [&$v] = $q; sort($v);",
+    ] {
+        gap_only(&function("array &$q", body));
+    }
 }
