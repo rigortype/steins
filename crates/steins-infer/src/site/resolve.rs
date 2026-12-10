@@ -154,7 +154,16 @@ impl<'a> Resolver<'a, '_, '_> {
 
     /// The site's receiver and arguments bound to the callee's `params` ([`Binding::of`]).
     fn binding(&self, params: Option<&[steins_syntax::Param]>) -> Binding {
-        Binding::of(self.site.places.as_ref(), params)
+        self.settled(Binding::of(self.site.places.as_ref(), params))
+    }
+
+    /// `binding` with each parameter object a call of the frame may rebind unplaced
+    /// ([`Binding::settled`]).
+    fn settled(&self, binding: Binding) -> Binding {
+        let (cx, frame) = (self.cx, self.frame);
+        binding.settled(|param| {
+            frame.params.get(usize::from(param)).is_none_or(|p| frame.rebound_by_call(cx, &p.name))
+        })
     }
 
     fn push(&mut self, target: Target) {
@@ -606,7 +615,8 @@ impl<'a> Resolver<'a, '_, '_> {
                 // `__call` receives the arguments as an array: no parameter binds one.
                 let recv = self.site.places.as_ref().map_or(RefTarget::Unplaced, |p| p.recv);
                 for sym in magic {
-                    self.push(Edge::call(sym, Binding::receiver(recv)));
+                    let binding = self.settled(Binding::receiver(recv));
+                    self.push(Edge::call(sym, binding));
                 }
                 return;
             }
