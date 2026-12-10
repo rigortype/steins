@@ -201,6 +201,39 @@ fn constructing_an_object_takes_none_of_its_constructor_s_writes() {
     );
 }
 
+/// ADR-0108 §4 (the review's `tx` witness, F17): a `new` object's slot bound to the
+/// caller's variable by a by-reference promoted parameter, and a write below a slot that
+/// holds what the caller handed in, both reach the caller (PHP 8.6), so neither class is
+/// claimed pure.
+#[test]
+fn a_fresh_object_s_bound_or_deep_write_keeps_its_class_from_all_methods_pure() {
+    let lib = concat!(
+        "<?php\n",
+        "final class Box {\n",
+        "    /** @param list<int> $items */\n",
+        "    public function __construct(public array &$items) {}\n",
+        "    public function popAll(): void { array_pop($this->items); }\n",
+        "}\n",
+        "final class Ops {\n",
+        "    /** @param list<int> $z */\n",
+        "    public function trim(array &$z): void { (new Box($z))->popAll(); }\n",
+        "    public function nothing(): int { return 1; }\n",
+        "}\n",
+        "final class Holder {\n",
+        "    /** @param list<list<int>> $items */\n",
+        "    public function __construct(public array $items) {}\n",
+        "    public function popFirst(): void { array_pop($this->items[0]); }\n",
+        "}\n",
+        "final class Ops2 {\n",
+        "    /** @param list<list<int>> $arr */\n",
+        "    public function trim(array $arr): void { (new Holder($arr))->popFirst(); }\n",
+        "}\n",
+    );
+    let out = applied("lib.php", lib);
+    assert!(!out.contains("@phpstan-all-methods-pure"), "{out}");
+    assert!(!out.contains("@phpstan-pure"), "{out}");
+}
+
 /// ADR-0108: a property of `$this` handed to a by-ref method is the caller's `$this`.
 #[test]
 fn a_property_of_this_handed_to_a_by_ref_method_is_writes_this() {
