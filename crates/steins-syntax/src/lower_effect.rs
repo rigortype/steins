@@ -303,7 +303,7 @@ fn const_arg_of(expr: &Expression<'_>) -> Option<CallTarget> {
 /// | a `global` or `static` name, a frame whose aliasing constructs are those and the bindings below | Global: the shared cell | Global |
 /// | `$v` bound by `foreach (E as [$k =>] &$v)`, `[&$v] = E;`, `['k' => &$v] = E;`, where it holds | `E[k]`'s place: [`ref_target_at`] of `E` at Path | the same |
 /// | `$v` bound by `$v = &E;`, where it holds | `E`'s place | `E[k]`'s place |
-/// | a bound `$v` where its binding need not hold, or bound twice, `unset`, a by-ref param, a `global`/`static` name, bound to a bound name's root | Unplaced: the binding met depends on the path taken | Unplaced |
+/// | a bound `$v` where its binding need not hold, or bound twice, `unset` where it holds, a by-ref param, a `global`/`static` name, bound to a bound name's root | Unplaced: the binding met depends on the path taken | Unplaced |
 /// | any other name of a frame binding a name as above | as in a frame with no aliasing construct | the same |
 /// | any other name of a frame with another aliasing construct, or with only `global`/`static` | Unplaced: any name may be rebound | Unplaced |
 /// | a by-ref param the frame also binds with `global` or `static` | Unplaced: statement order decides | Unplaced |
@@ -604,8 +604,13 @@ impl BoundName {
     /// The place of an occurrence of the name at byte offset `at`: `None` outside the
     /// region the binding must hold in.
     fn at(self, at: u32) -> Option<(ArgPlace, Depth)> {
-        self.place.filter(|_| self.holds.start <= at && at < self.holds.end)
+        self.place.filter(|_| within(self.holds, at))
     }
+}
+
+/// Whether byte offset `at` falls inside `span`.
+const fn within(span: Span, at: u32) -> bool {
+    span.start <= at && at < span.end
 }
 
 /// The per-frame context the site scan consults: the ADR-0033
@@ -729,13 +734,14 @@ impl EffectScanCx {
 
     /// Place every name `bindings` bind (issue #1277): at the root of what it is bound to,
     /// one offset below it for an element binding, where the binding holds. A name is
-    /// unplaced everywhere when two constructs bind it, an `unset` unbinds it, it is a
+    /// unplaced everywhere when two constructs bind it, an `unset` inside the region its
+    /// binding holds in unbinds it there (one outside it, after a loop, does not), it is a
     /// by-reference parameter or a `global`/`static` name, or what it is bound to is
     /// rooted at a bound name: in each the binding a write meets depends on the path taken.
     fn bound_names(
         &self,
         bindings: &[RefBinding<'_, '_>],
-        unset: &HashSet<String>,
+        unset: &[(String, u32)],
     ) -> HashMap<String, BoundName> {
         let mut count: HashMap<&str, usize> = HashMap::new();
         for b in bindings {
@@ -752,7 +758,7 @@ impl EffectScanCx {
             .iter()
             .map(|b| {
                 let unplaced = count[b.name.as_str()] > 1
-                    || unset.contains(&b.name)
+                    || unset.iter().any(|(name, at)| *name == b.name && within(b.holds, *at))
                     || self.byref_params.contains_key(&b.name)
                     || shared.is_some_and(|names| names.contains(&b.name))
                     || root_bound(b);
@@ -1015,8 +1021,9 @@ pub(crate) struct FrameRefs<'a, 'arena> {
     pub(crate) shared: HashSet<String>,
     /// Its reference bindings ([`ref_bindings_of`]).
     pub(crate) bindings: Vec<RefBinding<'a, 'arena>>,
-    /// The plain names an `unset` of the frame unbinds, when it binds any by reference.
-    pub(crate) unset: HashSet<String>,
+    /// The plain names an `unset` of the frame unbinds, with the `unset`'s offset, when the
+    /// frame binds any name by reference.
+    pub(crate) unset: Vec<(String, u32)>,
 }
 
 /// What a frame binds, when its `global` and `static` statements of plain variables
@@ -1058,7 +1065,7 @@ pub(crate) fn frame_refs<'a, 'arena: 'a>(
             return None;
         }
     }
-    let mut unset = HashSet::new();
+    let mut unset = Vec::new();
     if !bindings.is_empty() {
         // A `goto` can enter a region past its binding, or re-enter code before it.
         if statements.iter().any(|s| subtree_has_goto(&Node::Statement(s))) {
