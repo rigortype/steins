@@ -32,8 +32,8 @@ use crate::lower_expr::{
     method_name_of, trace_static_class,
 };
 use crate::lower_site::{
-    HintClasses, body_end, param_default_sites, promoted_hook_sites, scan_owner_sites,
-    scope_exit_sites,
+    HintClasses, body_end, param_default_sites, promoted_hook_sites, promoted_reference_sites,
+    scan_owner_sites, scope_exit_sites,
 };
 use crate::names::{
     PREG_FLAG_CONST_NAMES, RefResolver, ctx_of, name_ref, use_binds_php_version_id,
@@ -1538,6 +1538,9 @@ fn lower_enum(e: &mago_syntax::cst::Enum<'_>, aliases: &SteinsAttrAliases, docs:
 fn lower_method(m: &Method<'_>, aliases: &SteinsAttrAliases, docs: &DocIndex, rc: &RefResolver) -> MethodDecl {
     // A hooked promoted parameter runs its hook before the first statement.
     let mut sites = promoted_hook_sites(&m.parameter_list);
+    if m.name.value.eq_ignore_ascii_case(b"__construct") {
+        sites.extend(promoted_reference_sites(&m.parameter_list));
+    }
     if let MethodBody::Concrete(block) = &m.body {
         let cx = EffectScanCx::new(
             &m.parameter_list,

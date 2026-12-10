@@ -85,10 +85,15 @@ fn a_framework_exception_constructor_is_exhaustive() {
     // The `sprintf` call carries no setting read (ADR-0101 §3.2, D4): `' (code: %s)'`
     // shows no `f`, `g` or `G` conversion, and its `%s` renders `$code`, an
     // `int|string` parameter the frame writes only an integer into, which is no float.
+    //
+    // The `unset($this->frames[$key]['args'])` is a write through an offset of a slot the
+    // constructor filled, which may reach a reference element below it, so it is the
+    // `state-construct` gap since ADR-0108 §4 narrowed the creation exemption.
     let operator_only = |symbol: &str| {
         let s = summary(FRAMEWORK_EXCEPTION, symbol);
         assert!(s.labels.is_empty(), "{symbol}: {s:?}");
-        assert!(s.gaps.iter().all(|kind| kind.starts_with("operator-")), "{symbol}: {s:?}");
+        let allowed = |kind: &&str| kind.starts_with("operator-") || *kind == "state-construct";
+        assert!(s.gaps.iter().all(allowed), "{symbol}: {s:?}");
     };
     operator_only("Failure::__construct");
     // `new` follows the inherited constructor, so the `#[Pure]` caller inherits its gaps.
