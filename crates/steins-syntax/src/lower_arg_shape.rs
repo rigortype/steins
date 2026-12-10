@@ -1148,19 +1148,25 @@ fn element_root(lhs: &Expression<'_>) -> Option<String> {
 /// itself, or the one under an offset or property chain, which a callee
 /// taking the argument by reference writes through (`f($a['k'])` can turn a
 /// `null` into an array, or store an object into it). A value no reference
-/// can bind to has no root.
+/// can bind to has no root, and neither does a property read straight off the
+/// variable (`f($o->p)`, `f($o->p['k'])`): PHP fetches the variable for reading
+/// there, so it rebinds nothing (`null` raises "Attempt to modify property",
+/// ADR-0108), while `f($a['k']->p)` still writes `$a`'s element first.
 fn store_into_root(expr: &Expression<'_>, out: &mut Writes) {
     let mut cur = expr.unparenthesized();
+    let mut property = false;
     loop {
-        cur = match cur {
-            Expression::ArrayAccess(a) => a.array.unparenthesized(),
-            Expression::ArrayAppend(a) => a.array.unparenthesized(),
-            Expression::Access(Access::Property(p)) => p.object.unparenthesized(),
-            Expression::Access(Access::NullSafeProperty(p)) => p.object.unparenthesized(),
+        (cur, property) = match cur {
+            Expression::ArrayAccess(a) => (a.array.unparenthesized(), false),
+            Expression::ArrayAppend(a) => (a.array.unparenthesized(), false),
+            Expression::Access(Access::Property(p)) => (p.object.unparenthesized(), true),
+            Expression::Access(Access::NullSafeProperty(p)) => (p.object.unparenthesized(), true),
             _ => break,
         };
     }
-    if let Expression::Variable(Variable::Direct(dv)) = cur {
+    if let Expression::Variable(Variable::Direct(dv)) = cur
+        && !property
+    {
         record(out, strip_dollar(bytes_to_string(dv.name)), None);
     }
 }
