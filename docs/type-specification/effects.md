@@ -249,23 +249,35 @@ function's own local is no longer an effect".
 
 A project callee's write is judged again at each call to it (ADR-0108). Its `writes-this`
 is a write to the object the call runs it on, and its `writes-args` names the parameter it
-writes and how deep: the parameter itself (`sort($a)`), through an offset or append
-(`$a['k']`), or a property of the object a by-value parameter holds (`sort($o->items)`).
-Crossing the call, the write lands where the call put that receiver or argument, placed by
-the table above, so the caller is labelled as if it had spelled the write itself:
+writes. Each names how deep it reaches: the root itself (`sort($a)`), through an offset or
+append (`$a['k']`), a property of the object the root holds written whole
+(`sort($o->items)`, `sort($this->items)`), or below such a property (`$o->items[0]`,
+`$o->inner->items`). Crossing the call, the write lands where the call put that receiver or
+argument, placed by the table above, so the caller is labelled as if it had spelled the
+write itself:
 
 | What the call put there | The callee's write, in the caller |
 | --- | --- |
-| the caller's own variable or by-value parameter written whole (`byref($x)`), a temporary, a `new` (`new Sorted(...)`, `(new Box)->sortOwn()`, `u2(new Box)`), or nothing (an optional by-ref argument left out) | none |
+| the caller's own variable or by-value parameter written whole (`byref($x)`), a temporary, or nothing (an optional by-ref argument left out) | none |
+| a `new` object (`new Sorted(...)`, `(new Box)->sortOwn()`, `(string) new Box`, `u2(new Box)`), where the callee replaces or rearranges a property whole | none |
+| a `new` object, where the callee writes below a property (`array_pop($this->items[0])`): what the constructor stored there may be the caller's reference element or object | none, and the gap `unplaced-write` at the call |
+| a `clone` (`clone $b` running a `__clone` that writes the copy): the copy shares the original's reference slots | none, and the gap `unplaced-write` at the call |
 | `$this` or a property of it (`$this->helper($this->items)`, `u2($this)`, the receiver of `$this->m()`) | `writes-this` |
 | the caller's own by-ref parameter (`byref($a)` with `&$a`) | `writes-args` |
 | a by-value parameter's object, as the table above places it (`u2($p)`, `(string) $b`, `byref($o->items)`) | `writes-args` |
 | a superglobal, a static property, a `global` or `static` name (`byref($_SESSION['k'])`) | `writes-global` |
-| anything else: a local holding an object (`$b = new Box; u2($b)`), a path into a local or by-value parameter (`inner($x['k'])`), a local or by-value parameter the callee writes through a path, a spread, a callback an invoker calls with arguments of its own (`array_walk($xs, …)`), a closure an aliasing construct may rebind | none, and the gap `unplaced-write` at the call |
+| anything else: a local holding an object (`$b = new Box; u2($b)`), a path into a local or by-value parameter (`inner($x['k'])`), a local or by-value parameter the callee writes through a path, a by-reference variadic the callee writes below its array (`v($a, $b)` with `array &...$xs` writing `$xs[0]`) unless every argument is a temporary, a spread, a callback an invoker calls with arguments of its own (`array_walk($xs, …)`), a closure an aliasing construct may rebind | none, and the gap `unplaced-write` at the call |
 
 The report names the caller's label and still the write's origin: `u2() has effect
 writes-args (via sort at line 3)`. A constructor keeps its own `writes-this`, which is
-what `$this->__construct()` and `parent::__construct()` read; only a `new` drops it.
+what `$this->__construct()` and `parent::__construct()` read; only a `new` drops it, and
+only a write of a property whole. A callee writing its by-reference variadic array whole
+(`array_pop($xs)`) writes no argument. A `new` object's property can hold the caller's
+state only through code that bound it by reference, and that code reports the binding
+itself: a constructor's `$this->p = &$z`, a by-reference promoted parameter
+(`public array &$items`), a write or `unset` through an offset of `$this->p`, or a
+by-reference `foreach` over it is a `state-construct` gap in the constructor, which its
+`new` passes on (PENDING ratification, ADR-0108 §4).
 Summaries keep the bare label, so no `effects:` set names a parameter and the effect
 baseline keeps its version. A declaration cannot name a parameter yet, and a label
 imported from an interface envelope crosses a call unjudged (#1279).
@@ -416,7 +428,7 @@ Recognized origins in a body:
 | a higher-order builtin with a resolvable callback | the callback's effects, per the [invocation shape](closures.md) |
 | a `$fn()` call resolved to a known callback | the callback's effects |
 | a method call on a receiver whose declared type is a project **interface** | the interface method's envelope labels, in the **declared** lane (ADR-0067) |
-| a `global` or `static` declaration, a superglobal access, a static property access, or an instance property write (a constructor initializing `$this` excepted) | **no** effect yet, but exhaustiveness is tainted — interim, until the ADR-0055 labels are inferred (ADR-0055 amendment of 2026-09-26) |
+| a `global` or `static` declaration, a superglobal access, a static property access, or an instance property write (a constructor's value write to `$this->p` whole, or one append to it, excepted: ADR-0108 §4) | **no** effect yet, but exhaustiveness is tainted — interim, until the ADR-0055 labels are inferred (ADR-0055 amendment of 2026-09-26) |
 | anything else dynamic | **no** effect, but exhaustiveness is tainted |
 
 The `$this->`/`self::` edges are drawn under a **final/private guard**: a

@@ -9,8 +9,10 @@
 
 > Pointer 2026-12-10, ADR-0108 (#1276): `mutate.instance` "dissolves into the call-site
 > judgement" is ADR-0108's call edge; `mutate.arg` (`writes-args`) gains its first project-side
-> inference, a write to a never-written object parameter's property; §13's constructor carve-out
-> belongs at the `new` edge, which drops the constructor's `writes-this` while its own row keeps it.
+> inference, a write to a never-written object parameter's property; the `new` edge drops a
+> constructor's whole-property `writes-this` while its own row keeps it, and §13's creation
+> exemption narrows to a value write of `$this->p` whole and one append (ADR-0108 §4, PENDING
+> ratification).
 
 The effect system (ADR-0005/0006/0018) checks envelopes on the
 declarations that opt in, and the heap (ADR-0036) tracks property
