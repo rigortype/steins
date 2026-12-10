@@ -14,6 +14,12 @@
 > exemption narrows to a value write of `$this->p` whole and one append (ADR-0108 §4, PENDING
 > ratification).
 
+> Pointer 2026-12-10, ADR-0108 S4 (#1278): E2's first inference lands for `mutate.arg`
+> (`writes-args`): a statement writing through a by-reference parameter's own name (`$a = []`,
+> `$n++`, `$a[] = 1`, a destructuring, `foreach` or `catch` target, `unset($a['k'])`) is labelled,
+> where the frame cannot have rebound the name, and the gap `unplaced-write` where it may have.
+> Property writes (`mutate.self`, `mutate.instance`) are still unlabelled (PENDING ratification).
+
 The effect system (ADR-0005/0006/0018) checks envelopes on the
 declarations that opt in, and the heap (ADR-0036) tracks property
 writes precisely — by allocation identity, with `$this` as a

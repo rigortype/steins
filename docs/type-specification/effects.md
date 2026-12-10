@@ -282,6 +282,28 @@ Summaries keep the bare label, so no `effects:` set names a parameter and the ef
 baseline keeps its version. A declaration cannot name a parameter yet, and a label
 imported from an interface envelope crosses a call unjudged (#1279).
 
+A statement that writes through a by-reference parameter's own name writes the caller's
+variable, which PHP bound to it, and is placed as a by-reference builtin's argument is
+(ADR-0108 S4): `$a = []`, `$a .= 'x'`, `$n++`, `$a[] = 1`, `$a['k'] = 1`,
+`unset($a['k'])`, a destructuring target (`[$a, $b] = …`, `list('k' => $a) = …`), a
+by-value `foreach` target (`foreach ($xs as $a)`, the key too) and a `catch (E $a)` are
+`writes-args`, so `#[\Steins\Pure] function f(array &$a) { $a = []; }` is exceeded, and a
+class of such methods is no `@phpstan-all-methods-pure` class. A write in a branch or a
+loop counts as one in straight-line code. Where the frame may have rebound the name first
+the write is the gap `unplaced-write` instead, read without statement order: an aliasing
+construct anywhere in the frame (`$a = &$b` makes the caller's variable unchanged by a
+later `$a = [7]`; `global $a` and `static $a` likewise) and an `unset($a)` anywhere in it
+(after `unset($a); $a = [9];` the caller is unchanged, PHP 8.6). So is a closure's
+`use (&$a)` whose body writes `$a`, at the capture. Nothing is written by `unset($a)`
+itself, by a binding of the name (`$a = &$x`, `foreach ($xs as &$a)`, `[&$a] = $src`), or
+by a variadic `&...$xs` written whole, which is the callee's own array; below a variadic
+an offset writes an argument and an append or an `unset` does not, so such a write is the
+gap. A write to a property of the object the parameter holds (`$o->p = 1`) stays the
+`state-construct` gap of every property write. A caller is judged as for any callee's
+write: `assigns($x)` over the caller's own `$x` is clean. Where the callee also declares
+`@pure-unless-parameter-passed` for the parameter it assigns, the call reports the write
+once.
+
 `ffi` is a deliberate top-level escape hatch beside `exit`: FFI runs arbitrary C,
 so the catalog can prove nothing about it. No plain builtin is colored `ffi`
 (FFI is OO-only); the label exists so `#[\Steins\Effect('ffi')]` is valid.
