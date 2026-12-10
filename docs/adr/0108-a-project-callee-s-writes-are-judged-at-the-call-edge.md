@@ -200,14 +200,73 @@ the loop-to-`array_map` transform's region purity, which still joins callee labe
 
 | ADR | Says |
 |---|---|
-| 0107 | §4's by-reference bullet and §6's "until #1261": demotion 1 is restored by U2; 2-4 wait for S3; the fifth is a may-write and stays the gap |
+| 0107 | §4's by-reference bullet and §6's "until #1261": demotion 1 is restored by U2, 2-4 by §10 inside a binding's region; the fifth is a may-write and stays the gap |
 | 0055 | `mutate.instance` "dissolves into the call-site judgement" is this ADR; `mutate.arg` gains its first project-side inference; §13's creation exemption narrows to a slot written whole and one append (§4, PENDING) |
 | 0063 | §2.3's per-call-site out-parameter row now holds for a project callee; `@pure-unless-parameter-passed` is its declared twin |
 | 0082 | §4: the parameter list stays reserved; this ADR names what it would mean |
 | 0067 | declared-lane labels are imported unjudged; left open here |
 | 0092 | the own row carries bindings; the licence argument still holds; no bump |
+| 0001 | a reference binding the scan reads no longer gives a frame's write placement up; value tracking unchanged (§10) |
 
-## S4. An assignment through a by-reference parameter is `writes-args` (PENDING ratification)
+## 10. A reference binding is read where it must hold (S3, #1277; PENDING ratification, D8)
+
+ADR-0107 S3 placed nothing in a frame with any `&`: any name might be rebound. Write placement
+now reads the bindings a structural scan can see. Value tracking (ADR-0001) still gives such a
+frame up; only the place of a write moves.
+
+**Recognised**, when they and `global`/`static` of plain names are the frame's only aliasing
+constructs: `foreach (E as [$k =>] &$v)` anywhere in the frame, and a statement of the frame's
+own list that is `$v = &E;`, `[&$v, ...] = E;` or `['k' => &$v, ...] = E;`, each with a plain
+`$v`. Anything else that has a `&` leaves the frame aliased as before: an array literal's
+`['k' => &$x]`, `$this->r = &$x`, `use (&$x)`, a binding inside a branch or a loop, a nested
+destructuring, a destructuring `foreach` target. So does `extract()` or `$$v`. A frame with a
+`goto` recognises nothing.
+
+**Placed.** `$v` is placed as `E`'s root only where the binding must hold: inside the
+`foreach` body, or in the statements after the binding statement. `$v = &E` is `E` itself,
+written at `E`'s own depth. A `foreach` or destructuring binding is one element of `E`
+(`E[k]`), so a write lands at `E`'s path place. The object an element holds is shared, so a
+property of it is the gap. The depth a finding records composes the binding's depth below `E`'s
+root with the write's depth below `$v`, by the table §2 uses at an edge. So
+`foreach ($rows as &$r) { sort($r); }` over a by-ref `$rows` is `writes-args` at `Path`, and a
+caller handing it `(new Bag)->rows` meets the gap, not a drop.
+
+**Unplaced everywhere**, because the binding a write meets depends on the path taken:
+
+- a name two constructs bind;
+- a by-reference parameter (this corrects ADR-0107's cell, where `$a = &$b; sort($a)` over
+  `&$a` was a false `writes-args`; PHP 8.6 leaves the caller unchanged);
+- a `global` or `static` name;
+- a name bound to a bound name's root;
+- a name an `unset` unbinds **inside the binding's region**.
+
+The last item goes beyond #1277's wording, which unplaced a name on any `unset`: an `unset`
+outside the region cannot change which binding a write inside it meets. That covers the
+`unset($v)` after a by-reference `foreach` that the PHP manual recommends, and inside the body
+every iteration binds afresh. An `unset` inside the region unplaces the name everywhere, even
+for a write it follows. A loop inside the region can run the write again after the `unset`, and
+after the `unset` the name is a fresh local (PHP 8.6: `unset($v); $v = [3, 1]; sort($v);` in the
+body leaves the rows unchanged). Placing that write `Local` is sound and is left for later.
+
+**Every other name** of a frame that binds a name this way is placed as in a frame with no
+aliasing construct: no construct of the frame can rebind it. A frame with only
+`global`/`static` keeps its other names unplaced as before. This slice does not widen that
+cell.
+
+Soundness: inside the region every path to a write has executed the binding, and nothing the
+frame contains rebinds the name. A second binding, an `unset`, `global` or `static` would be the
+cases above. A `goto` disables recognition, and every other `&` disables it too. So the write
+lands where `E` is, and `E` is classified by the same table as a write the frame spells itself.
+A by-value closure or arrow function in the region is a frame of its own and writes its copy.
+
+Left open: a by-reference parameter of a frame this section does not recognise can still be
+rebound (an unrecognised `&`, `extract(..., EXTR_REFS)`, `$$v = &$x`) and is still placed
+`ByRefParam`, the RB hole outside recognised frames; a recognised frame's by-value parameters
+are still not `ParamObject` (their never-written test is value tracking); a write after an
+in-region `unset`; a nested destructuring; `global`/`static` names after the write (ADR-0107's
+over-approximation, which these regions could close).
+
+## 11. An assignment through a by-reference parameter is `writes-args` (PENDING ratification)
 
 Slice S4 (#1278), in the run by owner ruling of 2026-12-10; the decisions below are PENDING
 ratification. PHP binds a by-reference parameter to the caller's variable, so a statement

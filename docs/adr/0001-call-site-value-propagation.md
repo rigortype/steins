@@ -1,5 +1,11 @@
 # Call-site value propagation as the core analysis model
 
+> Pointer 2026-12-10, ADR-0108 §10 (#1277): for **write placement** only, a frame whose aliasing
+> constructs are `global`/`static` of plain names and the reference bindings it can read
+> (`foreach (E as &$v)`, a top-level `$v = &E;` or `[&$v] = E;`) is no longer given up whole: a
+> bound name is placed by what it is bound to where the binding must hold, every other name as
+> in a frame with no aliasing construct. Value tracking still gives such a frame up.
+
 Steins discourages hand-written structural phpdoc types (`array{foo: int}`,
 scattered `@var`), so shapes and literal values must cross function boundaries
 by inference. We therefore adopt Rigor's interprocedural model — actual
