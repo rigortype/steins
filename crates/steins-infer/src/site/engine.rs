@@ -32,7 +32,7 @@ pub(crate) fn by_ref_label(target: RefTarget) -> Result<Option<&'static str>, Ga
     match target {
         RefTarget::Local => Ok(None),
         RefTarget::This => Ok(Some("writes-this")),
-        RefTarget::ByRefParam => Ok(Some("writes-args")),
+        RefTarget::ByRefParam(_) | RefTarget::ParamObject(_) => Ok(Some("writes-args")),
         RefTarget::Superglobal | RefTarget::Static | RefTarget::Global => {
             Ok(Some("writes-global"))
         }

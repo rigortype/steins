@@ -18,8 +18,9 @@ use mago_syntax::cst::{
 };
 
 use crate::ast::{
-    ArgLiteral, ArgValue, CallExpr, CallTarget, CallbackRef, ConstArgs, ConstInt, NameRef,
-    OpaqueConstruct, RefKind, RefTarget, SUPERGLOBALS, Span, StaticClass,
+    ArgLiteral, ArgPlace, ArgValue, CallExpr, CallTarget, CallbackRef, ConstArgs, ConstInt,
+    Depth, NameRef, OpaqueConstruct, PlacedArg, RefKind, RefTarget, SUPERGLOBALS, Span,
+    StaticClass,
 };
 use crate::lower_arg_shape::{Captures, FrameBindings, object_free};
 use crate::lower_expr::{
@@ -308,9 +309,22 @@ fn const_arg_of(expr: &Expression<'_>) -> Option<CallTarget> {
 /// `$this->p[…]` and `Foo::$p[…]`: an `ArrayAccess` object the property holds is
 /// written, which other holders may share; the label names the state the path starts
 /// from, and the offset itself is the `operator-array-access` gap.
+///
+/// [`ref_target_at`] asks the same table one or two depths further down (issue #1275).
 fn ref_target_of_arg(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarget {
+    ref_target_at(expr, Depth::Whole, cx)
+}
+
+/// Where a write lands that reaches `depth` below `expr` (issue #1275): at
+/// [`Depth::Whole`] the expression as written, which is [`ref_target_of_arg`]'s table;
+/// at [`Depth::Path`] through one more offset, the table's right-hand column; at
+/// [`Depth::Object`] a property of the object the expression holds ([`object_place`]).
+pub(crate) fn ref_target_at(expr: &Expression<'_>, depth: Depth, cx: &EffectScanCx) -> RefTarget {
+    if depth == Depth::Object {
+        return object_place(expr, cx);
+    }
     let mut cur = expr.unparenthesized();
-    let mut peeled = false;
+    let mut peeled = depth == Depth::Path;
     loop {
         match cur {
             Expression::ArrayAccess(aa) => cur = aa.array.unparenthesized(),
@@ -335,6 +349,72 @@ fn ref_target_of_arg(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarget {
         expr if is_temporary(expr) && (!peeled || object_free(expr)) => RefTarget::Local,
         _ => RefTarget::Unplaced,
     }
+}
+
+/// Where a write to a property of the object `expr` holds lands (issue #1275): the
+/// place of a receiver, and of an argument at [`Depth::Object`].
+///
+/// | `expr` | place |
+/// |---|---|
+/// | `$this` | This |
+/// | a by-value parameter the frame never writes, no aliasing construct | ParamObject: the caller's object |
+/// | `new C(...)` | Local: nothing held the object before |
+/// | a temporary shown to hold no object | Local: no object is written |
+/// | anything else, a local holding an object included | Unplaced |
+///
+/// "Never writes" is the over-approximation of the declared-receiver gate
+/// ([`ReceiverWrites`]): a variable handed to any call counts as written.
+pub(crate) fn object_place(expr: &Expression<'_>, cx: &EffectScanCx) -> RefTarget {
+    match expr.unparenthesized() {
+        Expression::Variable(Variable::Direct(dv)) => {
+            let name = strip_dollar(bytes_to_string(dv.name));
+            if name == "this" {
+                return RefTarget::This;
+            }
+            match cx.value_params.get(&name) {
+                Some(&index) if !cx.frame_aliased && !cx.writes.writes_var(&name) => {
+                    RefTarget::ParamObject(index)
+                }
+                _ => RefTarget::Unplaced,
+            }
+        }
+        Expression::Instantiation(_) => RefTarget::Local,
+        expr if is_temporary(expr) && object_free(expr) => RefTarget::Local,
+        _ => RefTarget::Unplaced,
+    }
+}
+
+/// How far below its root an argument expression reaches ([`PlacedArg::depth`]): an
+/// offset or append path is [`Depth::Path`], a property under any such path is
+/// [`Depth::Object`], and anything else is the root itself.
+fn written_depth(expr: &Expression<'_>) -> Depth {
+    let mut cur = expr.unparenthesized();
+    let mut peeled = false;
+    loop {
+        match cur {
+            Expression::ArrayAccess(aa) => cur = aa.array.unparenthesized(),
+            Expression::ArrayAppend(aa) => cur = aa.array.unparenthesized(),
+            Expression::Access(Access::Property(_) | Access::NullSafeProperty(_)) => {
+                return Depth::Object;
+            }
+            _ => return if peeled { Depth::Path } else { Depth::Whole },
+        }
+        peeled = true;
+    }
+}
+
+/// One argument expression, placed at each depth ([`PlacedArg`]).
+pub(crate) fn placed_arg(
+    name: Option<String>,
+    expr: &Expression<'_>,
+    cx: &EffectScanCx,
+) -> PlacedArg {
+    let place = ArgPlace {
+        whole: ref_target_at(expr, Depth::Whole, cx),
+        path: ref_target_at(expr, Depth::Path, cx),
+        object: ref_target_at(expr, Depth::Object, cx),
+    };
+    PlacedArg { name, depth: written_depth(expr), place }
 }
 
 /// Whether a by-reference argument with this root is a **temporary**: a value no
@@ -375,8 +455,12 @@ fn variable_target(name: &str, cx: &EffectScanCx) -> RefTarget {
     // A by-ref parameter aliases the *caller's* binding: writing it is caller-observable.
     // One the frame also binds with `global` or `static` is the one or the other by
     // statement order, which this scan does not read.
-    if cx.byref_params.contains(name) {
-        return if shared == Some(true) { RefTarget::Unplaced } else { RefTarget::ByRefParam };
+    if let Some(&index) = cx.byref_params.get(name) {
+        return if shared == Some(true) {
+            RefTarget::Unplaced
+        } else {
+            RefTarget::ByRefParam(index)
+        };
     }
     if !cx.frame_aliased {
         return RefTarget::Local;
@@ -396,8 +480,12 @@ fn variable_target(name: &str, cx: &EffectScanCx) -> RefTarget {
 pub(crate) struct EffectScanCx {
     /// Body-local single-assignment `$var → CallbackRef` map (ADR-0033).
     pub(crate) locals: HashMap<String, CallbackRef>,
-    /// Names bound by a by-ref parameter: writes through them are caller-observable.
-    byref_params: HashSet<String>,
+    /// Names bound by a by-ref parameter, with the parameter's index: writes through them
+    /// are caller-observable.
+    byref_params: HashMap<String, u16>,
+    /// The by-value, non-variadic parameters, with their indices: the object one holds is
+    /// the caller's while the frame never writes the name ([`object_place`]).
+    value_params: HashMap<String, u16>,
     /// The names the frame binds to shared state with `global` or `static`, when such
     /// statements of plain names are the frame's only give-up constructs
     /// ([`shared_names`]); `None` otherwise.
@@ -434,17 +522,23 @@ impl EffectScanCx {
         frame_aliased: bool,
         writes: ReceiverWrites,
     ) -> Self {
-        let byref_params = params
-            .parameters
-            .iter()
-            .filter(|p| p.is_reference())
-            .map(|p| strip_dollar(bytes_to_string(p.variable.name)))
-            .collect();
+        let mut byref_params = HashMap::new();
+        let mut value_params = HashMap::new();
+        for (index, p) in params.parameters.iter().enumerate() {
+            let Ok(index) = u16::try_from(index) else { break };
+            let name = strip_dollar(bytes_to_string(p.variable.name));
+            if p.is_reference() {
+                byref_params.insert(name, index);
+            } else if p.ellipsis.is_none() {
+                value_params.insert(name, index);
+            }
+        }
         let bindings = FrameBindings::opaque();
         let drops = crate::lower_site::DropSubjects::new();
         Self {
             locals,
             byref_params,
+            value_params,
             shared_names: None,
             frame_aliased,
             writes,

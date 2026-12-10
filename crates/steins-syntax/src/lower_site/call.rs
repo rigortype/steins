@@ -4,25 +4,29 @@
 use mago_span::HasSpan;
 use mago_syntax::cst::{
     AnonymousClass, Argument, ArgumentList, ClassLikeMemberSelector, Expression, FunctionCall,
-    Instantiation, MethodCall, NullSafeMethodCall, StaticMethodCall,
+    Instantiation, MethodCall, NullSafeMethodCall, PartialArgument, PartialArgumentList,
+    StaticMethodCall,
 };
 
 use super::{SiteScope, coerce};
-use crate::ast::{ArgShape, ConstArgs, DynamicSite, SiteKind, SiteOrigin, Span, StaticClass};
+use crate::ast::{
+    ArgShape, CallPlaces, CallbackRef, ConstArgs, DynamicSite, PlacedArg, RefTarget, SiteKind,
+    SiteOrigin, Span, StaticClass,
+};
 use crate::lower_arg_shape::{
     arg_shapes_of, float_evidence_of_args, method_call_shapes, not_text_of_args,
     null_evidence_of_args, rendered_evidence_of_args,
 };
 use crate::lower_effect::{
-    AnonymousConstructor, anonymous_class_constructor, arg_targets_of_call, const_args_of_call,
-    const_int_of, direct_var_callee, higher_order_of_call, literals_of_args, literals_of_call,
-    pattern_list_of,
+    AnonymousConstructor, EffectScanCx, anonymous_class_constructor, arg_targets_of_call,
+    const_args_of_call, const_int_of, direct_var_callee, higher_order_of_call, literals_of_args,
+    literals_of_call, object_place, pattern_list_of, placed_arg,
 };
 use crate::lower_expr::{
     effect_recv_of_class, effect_recv_of_object_declared, method_name_of, trace_static_class,
 };
 use crate::names::name_ref;
-use crate::to_span;
+use crate::{bytes_to_string, to_span};
 
 /// The functions whose timestamp argument decides whether they read the clock (ADR-0101 §3.14).
 const TIME_FAMILY: [&str; 9] = [
@@ -140,13 +144,20 @@ pub(super) fn function_call(fc: &FunctionCall<'_>, sx: &SiteScope<'_>, out: &mut
         }
         site.operands = arg_shapes_of(&fc.argument_list, cx);
         site.args = coerce::call_args(&fc.argument_list, sx);
+        site.places = Some(places(RefTarget::Unplaced, &fc.argument_list, cx));
         out.push(site);
     } else {
         let var = direct_var_callee(fc);
         if let Some(cbref) = var.as_ref().and_then(|v| cx.locals.get(v).cloned()) {
-            // `$fn()` resolved to a body-local single-assignment closure.
+            // `$fn()` resolved to a body-local single-assignment closure. A closure defined
+            // in the frame runs on the frame's `$this`.
+            let recv = match cbref {
+                CallbackRef::Closure(_) => RefTarget::This,
+                CallbackRef::Named(_) => RefTarget::Unplaced,
+            };
             let mut site = sx.site(to_span(fc.span()), SiteKind::Callback { cbref });
             site.args = coerce::call_args(&fc.argument_list, sx);
+            site.places = Some(places(recv, &fc.argument_list, cx));
             out.push(site);
         } else {
             // A dynamic function call (`$f()`, `($cb)()`) — unprovable. The callee's
@@ -171,6 +182,7 @@ fn instance_call(
             let mut site = sx.site(span, SiteKind::MethodCall { receiver, method });
             site.operands = operands();
             site.args = coerce::call_args(list, sx);
+            site.places = Some(places(object_place(object, sx.cx), list, sx.cx));
             site
         }
         // `$var->m()` / `$o->$m()` — receiver or selector not resolvable.
@@ -210,6 +222,8 @@ pub(super) fn static_method_call(
         let mut site = sx.site(span, SiteKind::MethodCall { receiver, method });
         site.operands = method_call_shapes(sc.class, &sc.argument_list, sx.cx);
         site.args = coerce::call_args(&sc.argument_list, sx);
+        // `self::`, `parent::` and `Foo::` run on the frame's `$this`, if any.
+        site.places = Some(places(RefTarget::This, &sc.argument_list, sx.cx));
         if date_ctor {
             // `DateTime::createFromFormat(...)`, `parent::__construct(...)` (ADR-0101 §3.17).
             site.const_args = date_const_args(&sc.argument_list, sx);
@@ -242,6 +256,12 @@ pub(super) fn instantiation(
                     site.const_args = date_const_args(list, sx);
                 }
             }
+            // The object did not exist before the expression: nothing else holds it.
+            let args = match &inst.argument_list {
+                Some(list) => places(RefTarget::Local, list, sx.cx).args,
+                None => Some(Vec::new()),
+            };
+            site.places = Some(CallPlaces { recv: RefTarget::Local, args });
             out.push(site);
         }
         None => out.push(sx.site(span, SiteKind::Dynamic(DynamicSite::New))),
@@ -284,8 +304,50 @@ pub(super) fn anonymous_class(
             if let Some(list) = &ac.argument_list {
                 site.args = coerce::partial_call_args(list, sx);
             }
+            let args = match &ac.argument_list {
+                Some(list) => partial_placed_args(list, sx.cx),
+                None => Some(Vec::new()),
+            };
+            site.places = Some(CallPlaces { recv: RefTarget::Local, args });
             out.push(site);
         }
         AnonymousConstructor::None => {}
     }
+}
+
+/// The places of a call's receiver and arguments ([`CallPlaces`], issue #1275).
+fn places(recv: RefTarget, list: &ArgumentList<'_>, cx: &EffectScanCx) -> CallPlaces {
+    let args = list
+        .arguments
+        .iter()
+        .map(|argument| match argument {
+            Argument::Positional(p) if p.ellipsis.is_none() => Some(placed_arg(None, p.value, cx)),
+            Argument::Named(n) => {
+                Some(placed_arg(Some(bytes_to_string(n.name.value)), n.value, cx))
+            }
+            // A spread hides which parameter each element binds.
+            Argument::Positional(_) => None,
+        })
+        .collect();
+    CallPlaces { recv, args }
+}
+
+/// [`places`]'s arguments for the argument list of an anonymous class's `new`; a
+/// placeholder leaves them unread, as a spread does.
+fn partial_placed_args(
+    list: &PartialArgumentList<'_>,
+    cx: &EffectScanCx,
+) -> Option<Vec<PlacedArg>> {
+    list.arguments
+        .iter()
+        .map(|argument| match argument {
+            PartialArgument::Positional(p) if p.ellipsis.is_none() => {
+                Some(placed_arg(None, p.value, cx))
+            }
+            PartialArgument::Named(n) => {
+                Some(placed_arg(Some(bytes_to_string(n.name.value)), n.value, cx))
+            }
+            _ => None,
+        })
+        .collect()
 }

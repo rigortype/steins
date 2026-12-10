@@ -322,7 +322,7 @@ impl ParamTop {
 /// The codec carries a variant by index. A site list lives only in the trace
 /// payload, which is decoded past the analyzer gate, so reordering the variants
 /// takes no `SCHEMA_VERSION` bump.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub enum RefTarget {
     /// A binding **private to the calling frame**: a plain `$v` that is not a by-ref
@@ -340,8 +340,9 @@ pub enum RefTarget {
     /// `ArrayAccess` methods) → `writes-this`.
     This,
     /// A by-reference parameter of the enclosing function, written whole or through an
-    /// offset: the caller's binding → `writes-args`.
-    ByRefParam,
+    /// offset: the caller's binding → `writes-args`. Carries the parameter's index in the
+    /// frame's parameter list (issue #1275).
+    ByRefParam(u16),
     /// A static property (`self::$p`, `static::$p`, `Foo::$p`): state every later
     /// call shares → `writes-global`.
     Static,
@@ -355,6 +356,64 @@ pub enum RefTarget {
     /// property of an object other than `$this`, `$$v`, a call result. No label; the
     /// call site records the gap `unplaced-write`.
     Unplaced,
+    /// A property of the object a by-value parameter holds, where the frame never writes
+    /// the parameter and has no aliasing construct: the caller handed that object in, so
+    /// the write is the caller's → `writes-args`. Carries the parameter's index. Only an
+    /// argument's [`ArgPlace::object`] and a receiver's place answer it today (issue
+    /// #1275); appended last so no persisted variant index moves.
+    ParamObject(u16),
+}
+
+/// How far below an expression a write reaches (issue #1275): the expression itself
+/// (`sort($a)`), through an offset or an append (`$a['k']`, `$a[]`, an element a by-ref
+/// `foreach` binds), or a property of the object the expression holds (`$o->items`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum Depth {
+    Whole,
+    Path,
+    Object,
+}
+
+/// Where a write through one argument expression lands in the calling frame, at each
+/// depth the callee may write it (issue #1275): the [`RefTarget`] classifier asked about
+/// the expression as written, through one more offset, and through a property.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct ArgPlace {
+    pub whole: RefTarget,
+    pub path: RefTarget,
+    pub object: RefTarget,
+}
+
+/// One argument of a call-like site, placed ([`CallPlaces::args`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct PlacedArg {
+    /// The parameter name of a named argument (`f(s: $x)`), without the `$`.
+    pub name: Option<String>,
+    /// How far below its root the expression itself reaches: [`Depth::Whole`] for `$a`,
+    /// [`Depth::Path`] for `$a['k']` or `$a[]`, [`Depth::Object`] for `$o->p` and paths
+    /// under it. A write the callee makes to the whole argument lands at this depth of the
+    /// root's binding.
+    pub depth: Depth,
+    pub place: ArgPlace,
+}
+
+/// Where a call-like site put its receiver and each argument (issue #1275), for the call
+/// edge to place a callee's writes in the calling frame.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct CallPlaces {
+    /// The place of the object the callee runs on, as a write to its `$this` lands in
+    /// the calling frame: [`RefTarget::This`] for `$this->m()`, `self::`, `parent::`,
+    /// `Foo::m()` and a closure defined in the frame; [`RefTarget::Local`] for a `new` and
+    /// `(new C)->m()`; [`RefTarget::ParamObject`] for a never-written by-value parameter;
+    /// [`RefTarget::Unplaced`] for anything else, a function call included.
+    pub recv: RefTarget,
+    /// Each argument in source order, `None` when a spread hides which parameter an
+    /// argument binds.
+    pub args: Option<Vec<PlacedArg>>,
 }
 
 pub const SUPERGLOBALS: &[&str] = &[
@@ -1400,6 +1459,10 @@ pub struct SiteOrigin {
     /// or [`ArgShape::Array`] expression) and for every other kind of site. Appended after
     /// [`Self::const_args`].
     pub args: Vec<CallArg>,
+    /// Where the receiver and each argument of a named call, method or static call, `new`
+    /// or `$f(...)` over a body-local callback are placed ([`CallPlaces`], issue #1275);
+    /// `None` for every other kind of site. Appended after [`Self::args`].
+    pub places: Option<CallPlaces>,
 }
 
 /// One argument of a call-like site ([`SiteOrigin::args`]).

@@ -78,6 +78,7 @@ pub(crate) fn promoted_hook_sites(params: &FunctionLikeParameterList<'_>) -> Vec
             ref_targets: None,
             const_args: ConstArgs::default(),
             args: Vec::new(),
+            places: None,
         })
         .collect()
 }
