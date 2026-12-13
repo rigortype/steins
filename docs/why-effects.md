@@ -2,10 +2,11 @@
 
 > [!NOTE]
 > This document narrates why the effect system exists and where the idea
-> came from. As of 2026-09-21, the core model it describes — labels,
+> came from. As of 2026-12-13, the core model it describes — labels,
 > envelopes, propagation, interface Liskov widening, the PHPStan interop
 > bridge below, and the decomposed "one bit" — is implemented, including
-> the dead-statement finding (`statement.no-effect`) and the
+> the dead-statement finding (`statement.no-effect`), the discarded
+> `#[\NoDiscard]` result (`statement.result-discarded`) and the
 > argument-dependent narrowing of `file_get_contents` and
 > `print_r(…, true)`. A handful of illustrations stay forward-looking on
 > purpose (marked "could" or "a future rule"): project-specific semantic
@@ -273,8 +274,9 @@ type system.
 Finally, a clean report is not automatically a proof of purity. Dynamic dispatch,
 unresolved calls, an incomplete builtin catalog, or a propagation budget can
 leave the summary non-exhaustive. Steins records that state as "known effects,
-and possibly more" instead of treating the unknown as pure. Envelope diagnostics
-use proven effects only.
+and possibly more" instead of treating the unknown as pure. The envelope
+diagnostics use proven effects only; at `--profile strict`,
+`effect.maybe-envelope-exceeded` names what an envelope check could not verify.
 
 ## The intended value
 
