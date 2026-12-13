@@ -311,9 +311,9 @@ the ADR-0044/0045 packs.
 
 | Surface | ADR | Note |
 | --- | --- | --- |
-| Scoped policy — `[paths.sets]`, `[[policy]]` | 0023 | Designed in full, including semantic `where` matchers. The pipeline stage exists as a no-op with a seam. |
+| Scoped policy — `[paths.sets]`, `[[policy]]` | 0023 | `disable`, `in`, `reason` and `where` (`method`, `class`, `extends`) have **landed** (#15); `enable` and message matching are deferred and are config errors today. |
 | [`doctor` (full report)](#doctor) | 0054 | The minimal report, `--format json` and part of the C4 audit have **landed**; two counts are deferred. |
-| [`check --fix` fix-its](#fix-its) | 0010 | Fix payloads and `check --fix` have **landed** with one family; every further fix family is deferred. |
+| [`check --fix` fix-its](#fix-its) | 0010 | Fix payloads and `check --fix` have **landed** with two families; every further fix family is deferred. |
 | `lsp` | 0048, roadmap M6 | Position queries are *constrained* today (replay over retention, canonical entry states, no global-ordering dependence) but not built. The flagship capability is type-directed member completion. |
 | [`mcp`](#mcp) | 0010, roadmap M7 | `steins mcp` has **landed** with four tools; an `annotate` tool, resources, prompts and a fix-applying tool are deferred. |
 | `init` / config generators | 0020 | **Refused**, not deferred — zero-config is the banner. |
@@ -334,10 +334,12 @@ Autofix as a first-class diagnostic payload has **landed**: a finding may carry
 a `Fix` (a title plus byte-span `FixEdit`s), `--format json` shows it as an
 additive key, and `check --fix` pours a run's fixes into one atomic plan that
 writes only past the ADR-0034 dual-verification post-check — a refusal is named
-and nothing touches disk. One family ships: deleting a committed
+and nothing touches disk. Two families ship: deleting a committed
 `\PHPStan\dumpType()` / `\PHPStan\dumpPhpDocType()` statement (`debug.type`,
-`debug.phpdoc-type`), the remedy ADR-0053 names. Deferred: every further fix
-family. `debug.var-dump` carries no fix by decision, not by deferral — deleting
+`debug.phpdoc-type`), the remedy ADR-0053 names; and respelling a literal
+printf conversion that reads the locale (`%f` as `%F`, `%g` as `%h`, `%G` as
+`%H`) on the `effect.envelope-exceeded` or `effect.liskov-widened` finding it
+causes (ADR-0101, #1000). Deferred: every further fix family. `debug.var-dump` carries no fix by decision, not by deferral — deleting
 legal working PHP is the author's call.
 
 #### `mcp`
@@ -502,17 +504,24 @@ the refuting direction only.
   header. A `for`'s `init`-only names are forgotten at the fall-through like
   any other write; a by-reference `foreach` binds nothing (issue #677);
   destructuring and property/offset targets stay writes alone.
-- `try`/`catch`/`finally` is `Opaque` for value flow (catch *matching* works),
-  and it is the one construct whose body the trace does not enter.
+- `try`/`catch`/`finally` is walked (ADR-0027's 2026-10-11 amendment, issue
+  #943): the block like the code around it, a `catch` from what holds where an
+  exception can arrive, a `finally` the same way, and the code after the
+  statement from the join of the exits that complete normally. A `try` that
+  holds a `goto` or a label keeps the old opaque join, and a finding inside the
+  block is reported even where a `catch` would handle the error it predicts.
 - Reachability is decided **structurally only** (ADR-0078 §5, issue #199). Every
   statement carries a `BodyEnd` — `Terminates` / `FallsThrough` / `Unknown` —
   computed from the CST, and `body_end` folds a statement list to the same
   verdict. What it does not do is feed *value* flow: a construct that early-
   returns on every branch is now provably terminal, but a fact about a variable
   the dead tail never reads is still carried as if that tail ran. The judgment's
-  own silences are `try`/`catch`/`finally` (excluded whole — `finally` overwrites
-  the exit point), `goto`/labels, a `switch` with case-to-case fall-through, and
-  a provably-infinite loop containing a `break` whose target is unresolved.
+  own silences are a `try` holding a `goto` or a label, `goto`/labels
+  otherwise (a `goto` ends the code after it up to the next label, and no
+  further), a `switch` whose case body runs into the next case, and a
+  provably-infinite loop containing a `break` whose target is unresolved.
+  `try`/`catch`/`finally` itself is judged (#943), and so are multi-level
+  `break`/`continue` and a last `switch` case without `break` (#904, #944).
   A second, orthogonal question — `body_has_terminator`, does the body exit the
   function anywhere — splits a falling-through body into the unconditional and
   the conditional class. The `type.return-missing` pair is the only consumer
@@ -640,7 +649,13 @@ never read: no absence claim is ever premised on it.
 **Objects** ([object-model.md](object-model.md)):
 
 - `__get`/`__set` are not modeled; `__call` is an absence-proof obstacle.
-- Traits are an obstacle, not a modeled method source.
+- Traits compose into the classes that use them (ADR-0105, issue #940): the
+  class's own member first, then its traits', then its parent's. A composition
+  PHP rejects or reshapes — two traits giving one concrete method, an
+  `insteadof` or `as` adaptation, a missing, duplicate or conditional trait,
+  a `use` cycle — is still an obstacle, and a trait's method body is walked
+  with its receiver open, so nothing about `$this`, `self` or visibility is
+  judged there.
 - `@method`/`@property`/`@mixin` are absence-proof obstacles too, not member
   sources: `$obj->scopeActive()` still resolves to nothing.
 - A `Member` fact on a `final` class is not treated as exactness in v1.
@@ -752,7 +767,7 @@ pseudo-type aliasable and then convicted values the declaration accepts.
 **Case folders below PHP 8.2** (ADR-0101 §3.18, D-S6f). On PHP 8.1 under a
 German `LC_CTYPE`, `strtolower`, `strtoupper`, `ucfirst`, `ucwords`, `stripos`
 and `stristr` read the locale; PHP 8.2 made them locale-insensitive. The catalog
-colours them for the pinned PHP (8.5), where they read nothing, and has no
+colours them for the pinned PHP (8.6), where they read nothing, and has no
 version axis to colour them per floor. A project whose PHP floor is below 8.2
 therefore gets no locale label at these calls, and its effect set under-reports
 on 8.1. Closing it needs a floor-keyed row, which ADR-0021 does not provide.
