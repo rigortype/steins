@@ -752,6 +752,7 @@ fn walk_else(
                 if let Some(gc) = chain
                     && store.contract_narrowed(&gc.subject)
                     && !store.contract_emptied(&gc.subject)
+                    && store.contract.contains_key(&gc.subject)
                 {
                     w.uncovered_matches.borrow_mut().push(gc.span);
                 }
@@ -979,6 +980,7 @@ pub(crate) fn walk_match(
                         && let CondOperand::Var(name) = subject
                         && bclasses.contract_narrowed(name)
                         && !bclasses.contract_emptied(name)
+                        && bclasses.contract.contains_key(name)
                     {
                         w.uncovered_matches.borrow_mut().push(match_span);
                     }

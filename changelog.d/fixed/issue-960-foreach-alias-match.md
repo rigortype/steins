@@ -1,0 +1,1 @@
+- **An exhaustive `match (true)` over a foreach-bound docblock alias union no longer reports a false `throw.undeclared` for `UnhandledMatchError`.** A docblock-only type lane emptied by the arms is no longer read as a proven escape; a remaining residue or a surviving native value fact still reports.

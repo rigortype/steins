@@ -385,3 +385,35 @@ fn an_asserted_deletion_is_covered_by_a_runtime_test_of_the_deleted_type() {
     // PHP: `f(new Guest())` throws `\UnhandledMatchError`.
     assert_eq!(f("$v instanceof User => 1").len(), 1);
 }
+
+#[test]
+fn an_exhaustive_foreach_alias_union_match_is_silent() {
+    // Issue #960: a docblock alias union bound by foreach is narrowed arm by
+    // arm; covering every arm must silence the synthetic UnhandledMatchError.
+    let src = r#"<?php declare(strict_types=1);
+final class NodeA { public string $text = ""; }
+final class NodeB {}
+final class NodeC {}
+/** @phpstan-type Node NodeA|NodeB|NodeC */
+final class Walker {
+    /**
+     * @param list<Node> $nodes
+     * @throws \RuntimeException
+     */
+    public static function render(array $nodes): string {
+        $out = "";
+        foreach ($nodes as $node) {
+            $out .= match (true) {
+                $node instanceof NodeA => $node->text,
+                $node instanceof NodeB => "b",
+                $node instanceof NodeC => "c",
+            };
+        }
+        return $out;
+    }
+}
+"#;
+    assert_eq!(undeclared(src), Vec::new(), "exhaustive alias union should be silent");
+    let missing = src.replace("                $node instanceof NodeC => \"c\",\n", "");
+    assert_eq!(undeclared(&missing).len(), 1, "a missing alias arm should still report");
+}
