@@ -456,6 +456,7 @@ fn direct_pass(cx: &Cx, folder: &mut dyn Folder, dead_spans: &[Span], out: &mut 
                         | ArgValue::New(..)
                         | ArgValue::EnumCase(..)
                         | ArgValue::ClassConst(..)
+                        | ArgValue::EnumCaseProp { .. }
                 );
             if !native_fired
                 && env_free

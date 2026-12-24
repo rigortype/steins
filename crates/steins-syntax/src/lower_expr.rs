@@ -429,6 +429,20 @@ pub(crate) fn prop_fetch_of(object: &Expression<'_>, selector: &ClassLikeMemberS
     Some((var, prop))
 }
 
+/// `Class::CASE->value` / `->name` (issue #631): the two properties an enum case
+/// has, read straight off the constant fetch.
+fn lower_enum_case_prop(
+    object: &Expression<'_>,
+    selector: &ClassLikeMemberSelector<'_>,
+) -> Option<ArgValue> {
+    let Expression::Access(Access::ClassConstant(cc)) = object.unparenthesized() else {
+        return None;
+    };
+    let prop = method_name_of(selector).filter(|p| p == "value" || p == "name")?;
+    let case = class_const_name(&cc.constant).filter(|n| !n.eq_ignore_ascii_case("class"))?;
+    Some(ArgValue::EnumCaseProp { class: trace_static_class(cc.class)?, case, prop })
+}
+
 /// The constant `expr` fetches when it is exactly one: `FOO`, `Foo::BAR`, `self::BAR`, a
 /// parenthesized one too. `None` for `Foo::class` (a name, not a constant), a dynamic selector
 /// and every other expression.
@@ -676,7 +690,7 @@ pub(crate) fn lower_arg_value(expr: &Expression<'_>) -> ArgValue {
         // (object is itself an access) or a dynamic name lowers to `Other`.
         Expression::Access(Access::Property(pa)) => match prop_fetch_of(pa.object, &pa.property) {
             Some((var, prop)) => ArgValue::PropFetch { var, prop },
-            None => ArgValue::Other,
+            None => lower_enum_case_prop(pa.object, &pa.property).unwrap_or(ArgValue::Other),
         },
         // A class-constant / enum-case access `Class::NAME` (ADR-0043). The class
         // portion resolves through the same static-class path as `Class::m()`

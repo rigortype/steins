@@ -221,6 +221,7 @@ pub(crate) fn may_carry_unnamed_object(
         | ArgValue::Null
         | ArgValue::ClassConst(..)
         | ArgValue::EnumCase(..)
+        | ArgValue::EnumCaseProp { .. }
         | ArgValue::GlobalConst(_)
         | ArgValue::Isset(_)
         | ArgValue::Not(_)

@@ -319,6 +319,7 @@ pub(crate) fn mentioned_vars<'a>(value: &'a ArgValue, out: &mut Vec<&'a str>) {
         | ArgValue::PropFetch { .. }
         | ArgValue::ClassConst(..)
         | ArgValue::EnumCase(..)
+        | ArgValue::EnumCaseProp { .. }
         | ArgValue::GlobalConst(_)
         | ArgValue::Isset(_)
         | ArgValue::Other => {}

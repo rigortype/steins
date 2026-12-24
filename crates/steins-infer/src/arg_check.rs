@@ -212,6 +212,7 @@ pub(crate) fn is_type_error_in(cx: &Cx, ty: &NativeType, arg: &ArgValue, strict:
         | ArgValue::PropFetch { .. }
         | ArgValue::Clone(_)
         | ArgValue::ClassConst(..)
+        | ArgValue::EnumCaseProp { .. }
         // A concatenation reaching here did not resolve — an operand's value is
         // unknown, so the result string is too. (A resolved one arrives as `Str`.)
         | ArgValue::Concat(..)
