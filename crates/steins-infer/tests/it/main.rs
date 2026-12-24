@@ -89,6 +89,7 @@ mod engine_method_reach;
 mod enforced_top_return;
 mod enum_case_domain;
 mod every_arm_definite;
+mod exact_guard;
 mod exhaustiveness;
 mod existence_guard;
 mod method_exists_builtin;

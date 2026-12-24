@@ -12,7 +12,7 @@ use crate::fold::Folder;
 use crate::annotate::LineFact;
 use crate::branch::{apply_cond_side, forget_in_branch, unmodelled_tests};
 use crate::cond::eval_cond;
-use crate::condition_point::{self, Before, SideEntry, name_bits};
+use crate::condition_point::{self, Before, SideEntry, is_guarded, mark_guarded};
 use crate::env::{Descent, EscapeRecorder, Known, Store};
 use crate::foreach_bind::element_binding;
 use crate::header_reads::check_header;
@@ -230,7 +230,7 @@ fn walk_foreach(
     // Zero iterations are possible, so the body starts at a condition point; the
     // elements are the subject's, and carry its mark.
     let before = Before::read(w, &benv, &bstore);
-    let bits = subject.as_deref().map(|s| name_bits(s, &benv, &bstore));
+    let guarded = subject.as_deref().is_some_and(|s| is_guarded(s, &benv, &bstore));
     condition_point::mark_all(&mut benv, &mut bstore);
     bind_foreach_targets(
         w,
@@ -243,7 +243,7 @@ fn walk_foreach(
         &mut bstore,
     );
     for name in key_var.iter().chain(value_var) {
-        bits.unwrap_or_default().mark(name, &mut benv, &mut bstore);
+        mark_guarded(guarded, name, &mut benv, &mut bstore);
     }
     loop_fallthrough_forget(w, writes, reads, *poisons, *may_return, env, store);
     let swept = BodyMark::start(w);
@@ -552,7 +552,7 @@ fn apply_loop_exit_negation(
     let entry = SideEntry::read(w, cond, false, &[], env, store);
     apply_cond_side(w, folder, cond, false, env, store);
     run.forget_narrowed(env, store);
-    let decided = entry.decided_names(w, folder);
+    let decided = entry.decided_names(w, folder, env, store);
     LoopExit { before: entry.into_before(), decided }
 }
 

@@ -760,6 +760,23 @@ pub(crate) struct Store {
     /// the condition tested. A property of the path, so [`Self::clear`] leaves it; a join
     /// takes the union, and a join every live side reaches hands the earlier answer back.
     pub(crate) past_condition: bool,
+    /// The frame's by-value parameters that still hold what the caller passed (ADR-0109
+    /// §2.1, D18). The caller may pass any value of the declared type, so each one can
+    /// arrive; any other fact is an upper bound some value of which may never occur.
+    /// Seeded at entry and nowhere else, kept by a narrowing, dropped with the binding
+    /// ([`Self::release`]) and by a write into it. Read by [`crate::exact_guard`] alone. A
+    /// join takes the intersection.
+    pub(crate) roots: HashMap<String, Root>,
+}
+
+/// What a parameter in [`Store::roots`] is declared to hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Root {
+    /// A native type the walk holds a fact or a lane of, or one it holds nothing of.
+    Typed,
+    /// No type or `mixed`: every value there is, which is something held, where a name in
+    /// no lane at all is one the walk knows nothing of.
+    Top,
 }
 
 /// A condition a variable holds the result of (see [`Store::guard_vars`]).
@@ -1319,7 +1336,11 @@ impl Store {
     /// stored over `var`, or in it, are about that same value and stay (ADR-0106 §2.3).
     pub(crate) fn unbind_pinned(&mut self, var: &str) {
         let held = (!self.guard_vars.is_empty()).then(|| self.guard_vars.clone());
+        let root = self.roots.get(var).copied();
         self.unbind(var);
+        if let Some(root) = root {
+            self.roots.insert(var.to_owned(), root);
+        }
         if let Some(held) = held {
             self.guard_vars = held;
         }
@@ -1341,6 +1362,7 @@ impl Store {
         // narrowing carriers are scope-local and die with the value they described).
         self.members.remove(var);
         self.contract.remove(var);
+        self.roots.remove(var);
         // The narrowed mark describes THIS binding's guard history; a rebound var
         // starts a fresh one with none (issue #428).
         self.narrowed.remove(var);
@@ -1413,6 +1435,7 @@ impl Store {
         self.resources.clear();
         self.members.clear();
         self.contract.clear();
+        self.roots.clear();
         self.narrowed.clear();
         self.vouched
             .retain(|v| !matches!(v, Vouch::VarProperty { .. } | Vouch::VarMethod { .. }));
@@ -1749,10 +1772,11 @@ impl Known {
     }
 
     /// This binding holding `fact` instead, at `stratum`: a refinement, a narrowing or an
-    /// update of what the name held. `thinned` and `guarded` describe the path to the
-    /// binding, not its fact, so they come along; a closure does not.
+    /// update of what the name held. `guarded` describes the path to the binding, not its
+    /// fact, so it comes along. A closure does not, and neither does `thinned`: a set a
+    /// guard mints is a fresh one to the finite rung (ADR-0109 §2.2, issue #1309).
     pub(crate) fn derive(&self, fact: Fact, bound: Option<String>, stratum: Stratum) -> Self {
-        Known { fact: Some(fact), bound, closure: None, stratum, ..self.clone() }
+        Known { guarded: self.guarded, ..Self::value_strat(fact, self.line, bound, stratum) }
     }
 
     /// A closure binding (no scalar fact; a closure is never assert-derived).
@@ -2335,6 +2359,12 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
             .find_map(|s| s.reader.clone()),
         exposed: join_exposed(first, rest),
         past_condition: first.past_condition || rest.iter().any(|s| s.past_condition),
+        roots: first
+            .roots
+            .iter()
+            .filter(|(v, _)| rest.iter().all(|s| s.roots.contains_key(*v)))
+            .map(|(v, r)| (v.clone(), *r))
+            .collect(),
     }
 }
 

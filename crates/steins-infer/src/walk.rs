@@ -26,7 +26,7 @@ use crate::builtin_returns::{
     ResourceEffects, apply_resource_effects, escape_mentioned_resources, resource_call_effects,
 };
 use crate::by_value::by_value_survivors;
-use crate::condition_point::{self, SideEntry, path_bits};
+use crate::condition_point::{self, SideEntry, inherits_guarded, mark_guarded};
 use crate::conjunct_writes::{cond_rebinds, mask_stale_conjuncts};
 use crate::const_object::judge_const_write;
 use crate::cx::Cx;
@@ -862,22 +862,25 @@ fn walk_run(
             StmtKind::OffsetWrite { base, keys, value } => {
                 // A handle stored into an array escapes (ADR-0097 §2.4).
                 escape_mentioned_resources(value, store);
-                let bits = path_bits(value, None, env, store);
+                let guarded = inherits_guarded(value, None, env, store);
                 apply_offset_write(w, folder, base, keys, Some(value), env, store);
-                bits.mark(base, env, store);
+                store.roots.remove(base);
+                mark_guarded(guarded, base, env, store);
                 Flow::FellThrough
             }
             StmtKind::OffsetUnset { base, key } => {
                 apply_offset_write(w, folder, base, std::slice::from_ref(key), None, env, store);
+                store.roots.remove(base);
                 Flow::FellThrough
             }
             // `$var[] = v` (issue #636): the same containment, with the landing
             // key computed rather than read from the source.
             StmtKind::OffsetAppend { base, value } => {
                 escape_mentioned_resources(value, store);
-                let bits = path_bits(value, None, env, store);
+                let guarded = inherits_guarded(value, None, env, store);
                 apply_offset_append(w, folder, base, value, env, store);
-                bits.mark(base, env, store);
+                store.roots.remove(base);
+                mark_guarded(guarded, base, env, store);
                 Flow::FellThrough
             }
             // `echo` assigns nothing on its own; anything it *can* mutate (embedded

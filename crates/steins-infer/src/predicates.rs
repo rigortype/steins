@@ -9,7 +9,7 @@ use steins_contract::normalize::ArmFate;
 use steins_domain::{Base, Certainty, Fact, Refinement, StrPreds, UnionArm, Val, php_is_numeric};
 use steins_syntax::{ArgValue, CallExpr, CondExpr};
 
-use crate::condition_point::name_bits;
+use crate::condition_point::{is_guarded, mark_guarded};
 use crate::cx::Cx;
 use crate::env::{HandleState, Known, Store, Stratum, cut_arms, val_of};
 use crate::existence::global_function_callee;
@@ -177,7 +177,7 @@ fn pred_kind_sets(pred: TypePred) -> (&'static [RtKind], &'static [RtKind]) {
 ///
 /// `Yes` licenses the FALSE branch to delete the arm, `No` licenses the TRUE
 /// branch to; `Maybe` keeps it on both (ADR-0052 §2).
-fn pred_holds_on_arm(pred: TypePred, arm: &ContractTy) -> Certainty {
+pub(crate) fn pred_holds_on_arm(pred: TypePred, arm: &ContractTy) -> Certainty {
     use Certainty::{Maybe, No, Yes};
     // A union answers only where every member agrees; an intersection is a subset
     // of each member, so one deciding member decides it.
@@ -826,7 +826,7 @@ pub(crate) fn apply_type_narrowing(
                 // can prove refutes the positive side outright (issue #445), and
                 // `subtract_pred_arms` is about to empty and drop that same lane.
                 let refuted = *positive && arms_refute_pred(store, var, *pred);
-                let bits = name_bits(var, env, store);
+                let guarded = is_guarded(var, env, store);
                 subtract_pred_arms(store, var, *pred, *positive);
                 // An arm lane collapsed to a single array arm mints its shape fact
                 // through the same gated helper `is_array`'s S4 siblings use.
@@ -839,7 +839,7 @@ pub(crate) fn apply_type_narrowing(
                     leave_empty_domain(env, store, var);
                 } else {
                     refine_fact_for_pred(env, var, *pred, *positive);
-                    bits.mark(var, env, store);
+                    mark_guarded(guarded, var, env, store);
                 }
                 if *pred == TypePred::Resource {
                     // What `is_resource` decides is the handle's STATE (ADR-0097
@@ -897,9 +897,9 @@ pub(crate) fn apply_type_narrowing(
                 {
                     leave_empty_domain(env, store, var);
                 } else {
-                    let bits = name_bits(var, env, store);
+                    let guarded = is_guarded(var, env, store);
                     refine_fact_for_in_array(env, var, lits, *positive);
-                    bits.mark(var, env, store);
+                    mark_guarded(guarded, var, env, store);
                 }
             }
         }
