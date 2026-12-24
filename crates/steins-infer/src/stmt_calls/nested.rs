@@ -299,10 +299,16 @@ impl Site<'_, '_, '_> {
                     return;
                 }
                 if self.reach == Reach::Value {
-                    check_call_on_null(self.w, call, self.env, store, out);
-                    check_call_on_non_object(self.w, call, self.env, store, out);
+                    let on_null = check_call_on_null(self.w, call, self.env, store, out);
+                    let on_non_object =
+                        check_call_on_non_object(self.w, call, self.env, store, out);
                     check_inaccessible_method(self.w, call, store, out);
-                    check_phpdoc_undefined_method(cx, self.folder, call, store, poisoned, out);
+                    // The value lane's verdict on this call goes first, as in [`super`].
+                    if !on_null && !on_non_object {
+                        check_phpdoc_undefined_method(
+                            cx, self.folder, call, store, poisoned, out,
+                        );
+                    }
                 }
                 self.member_exists(out);
                 check_arity(cx, self.folder, call, store, poisoned, out);

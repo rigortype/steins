@@ -18,7 +18,6 @@ use std::time::Instant;
 use steins_db::{EffectsPolicy, PluginFacts, ProjectLayout};
 
 use crate::dam::{DamFacts, DamRow};
-use crate::declared_receiver::drop_doubled_receiver_findings;
 use crate::file_walk::{FileSink, WalkInputs, fan_out};
 use crate::fold::Folder;
 use crate::fold_args::effective_php_view;
@@ -466,7 +465,6 @@ fn report(
         out.retain(|d| d.id == SYNTAX_UNPARSABLE_ID || !unparsable.contains(d.path.as_str()));
     }
 
-    drop_doubled_receiver_findings(out);
     dedup(out);
 }
 

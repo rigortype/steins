@@ -22,7 +22,7 @@ use crate::coerce::php_cast_fact;
 use crate::compare::{php_identical, php_loose_eq, php_truthy};
 use crate::contract::IsA;
 use crate::cx::Cx;
-use crate::env::{Known, Member, Store, Stratum, arg_of_val, singleton_fact};
+use crate::env::{Known, Member, Store, Stratum, arg_of_val, arms_stratum, singleton_fact};
 use crate::absence::callable_class_absent;
 use crate::predicates::{TypePred, pred_holds_on_fact, type_predicate};
 use crate::existence::{eval_existence_call, global_function_callee};
@@ -399,8 +399,7 @@ fn cmp_operand_candidates(
     for arm in arms {
         vals.push(contract_literal_value(&arm.ty)?);
     }
-    let strat = arms.iter().fold(Stratum::Verified, |acc, a| acc.min(a.stratum));
-    Some((vals, strat))
+    Some((vals, arms_stratum(arms)))
 }
 
 /// Evaluate a **value-position comparison** (issue #260) to an env [`Fact`].
@@ -1479,11 +1478,7 @@ fn cond_read_stratum(cond: &CondExpr, env: &HashMap<String, Known>, store: &Stor
     collect_reads(cond, &mut reads);
     reads.iter().fold(Stratum::Verified, |acc, v| {
         let bound = env.get(v).map_or(Stratum::Verified, |k| k.stratum);
-        let lane = store
-            .contract_arms(v)
-            .unwrap_or(&[])
-            .iter()
-            .fold(Stratum::Verified, |acc, a| acc.min(a.stratum));
+        let lane = arms_stratum(store.contract_arms(v).unwrap_or(&[]));
         acc.min(bound).min(lane)
     })
 }

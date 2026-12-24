@@ -116,10 +116,12 @@ arm fails, so one arm that may pass — a `null` under `?->`, a class with `__ca
 `object`, `callable`, `resource` — is silence. With a class arm in the lane the id is the
 undefined-method pair; a type only a docblock keeps out of the lane that may hold the
 method puts the finding on the contract id, or silences a lane with no class arm. That
-type is remembered through every guard, join and copy until a runtime test deletes it,
-and a guard that lets it through leaves no lane at all. A held `is_callable([$v, 'm'])`
-vouches `$v->m()` for the binding it tested. Where the value lane already reports the
-same call, its finding is the one that stays. A lane of class arms alone is still not
+type is remembered through every guard, join and copy until a runtime test deletes it.
+Where a guard leaves only such types, the lane claims nothing of the value, but it is not
+empty: only a test that deletes them too proves that no value is left. A held `is_callable([$v, 'm'])`
+vouches `$v->m()` for the binding it tested. Where the value lane reports the same call
+in the same walk, this lane says nothing of it; a call that binds a value is walked
+apart, and its finding stands beside this lane's. A lane of class arms alone is still not
 read under `?->`.
 
 The arity table is **asymmetric on purpose**, and every row was `php -r`-verified

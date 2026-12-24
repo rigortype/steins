@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use steins_contract::normalize::ArmFate;
 use steins_contract::{ContractTy, normalize};
 use steins_domain::{Base, Certainty, Fact, IntRange, PhpStr, Refinement, StrPreds, Val};
 use steins_phpdoc::{Type as PType, TagKind, scan_docblock};
@@ -116,24 +117,27 @@ pub(crate) fn seed_contract_arms(
 ///
 /// A no-op for every non-enum lane, which is nearly all of them.
 pub(crate) fn expand_enum_case_arms(cx: &Cx, arms: &mut Vec<ContractArm>) {
-    if !arms.iter().any(|a| matches!(a.ty, ContractTy::Class(_)) && a.stratum == Stratum::Verified)
-    {
-        return;
-    }
+    let cases_of = |ty: &ContractTy| match ty {
+        ContractTy::Class(fqn) => cx.enum_case_names(fqn).map(|cases| {
+            let case_arm = |case| ContractTy::EnumCase { enum_fqn: fqn.clone(), case };
+            cases.into_iter().map(case_arm).collect::<Vec<_>>()
+        }),
+        _ => None,
+    };
     let mut out: Vec<ContractArm> = Vec::with_capacity(arms.len());
-    for arm in arms.drain(..) {
-        let expanded = match (&arm.ty, arm.stratum) {
-            (ContractTy::Class(fqn), Stratum::Verified) => {
-                cx.enum_case_names(fqn).map(|cases| (fqn.clone(), cases))
-            }
-            _ => None,
-        };
-        match expanded {
+    for mut arm in arms.drain(..) {
+        // The record is the native hint's own type, so it expands as a `Verified` arm does
+        // and the same guards delete it.
+        arm.unspelled = std::mem::take(&mut arm.unspelled)
+            .into_iter()
+            .flat_map(|ty| cases_of(&ty).unwrap_or_else(|| vec![ty]))
+            .collect();
+        let cases = if arm.stratum == Stratum::Verified { cases_of(&arm.ty) } else { None };
+        match cases {
             // Each case arm keeps what the class arm carries, the record above all.
-            Some((fqn, cases)) => out.extend(cases.into_iter().map(|case| ContractArm {
-                ty: ContractTy::EnumCase { enum_fqn: fqn.clone(), case },
-                ..arm.clone()
-            })),
+            Some(cases) => {
+                out.extend(cases.into_iter().map(|ty| ContractArm { ty, ..arm.clone() }));
+            }
             None => out.push(arm),
         }
     }
@@ -376,7 +380,8 @@ pub(crate) fn refine_declared_arms(
             } else {
                 Stratum::Asserted
             };
-            Some(ContractArm::new(ty, stratum))
+            // Under a native hint the record below names what the docblock leaves out.
+            Some(ContractArm { open: native.is_empty(), ..ContractArm::new(ty, stratum) })
         })
         .collect();
     // Canonicalize before it enters the lane: a mined row like `strpos`'s
@@ -888,7 +893,7 @@ fn collect_enum_identity<'a>(
 ///    it whole — the gap has no arm spelling) and, since issue #443, a general
 ///    `bool` arm's one of two literals — `!== false` narrows `bool` to `true`,
 ///    because `bool` has no interior point to protect and every non-covering
-///    subtrahend of it is the other literal ([`normalize::ArmFate::Narrows`]).
+///    subtrahend of it is the other literal ([`ArmFate::Narrows`]).
 ///
 /// 6. A bare truthiness test subtracts the falsy set from the contract lane on
 ///    the branch where it holds ([`normalize::Subtrahend::Falsy`], issue #557):
@@ -1088,12 +1093,12 @@ pub(crate) fn subtract_contract_lane_at(
         let claimed = guard_stratum == Stratum::Asserted;
         let left = |ty: &ContractTy| normalize::subtract_arm(sub, ty, oracle);
         let cut = cut_arms(arms, claimed, &left, |a| match left(&a.ty) {
-            normalize::ArmFate::Survives => true,
-            normalize::ArmFate::Dies => {
+            ArmFate::Survives => true,
+            ArmFate::Dies => {
                 changed = true;
                 false
             }
-            normalize::ArmFate::Narrows(narrowed) => {
+            ArmFate::Narrows(narrowed) => {
                 a.ty = narrowed;
                 changed = true;
                 true
@@ -1108,19 +1113,29 @@ pub(crate) fn subtract_contract_lane_at(
 /// Delete the arms of `var`'s contract lane at the positions `dead` marks, strata of the
 /// survivors kept, under the emptied-carrier rule [`subtract_contract_lane_at`] keeps.
 /// Returns whether an arm died.
-pub(crate) fn delete_contract_arms(store: &mut Store, var: &str, dead: &[bool]) -> bool {
+///
+/// `dead_records` are the types off the lane ([`ContractArm::unspelled`],
+/// [`ContractArm::asserted_deleted`]) that the same test deletes.
+pub(crate) fn delete_contract_arms(
+    store: &mut Store,
+    var: &str,
+    dead: &[bool],
+    dead_records: &[ContractTy],
+) -> bool {
     let Some(arms) = store.contract.get_mut(var) else { return false };
-    if !dead.iter().any(|d| *d) || dead.len() != arms.len() {
+    if dead.len() != arms.len() {
         return false;
     }
     let mut i = 0;
-    // The caller judged the arms, not the recorded types, so every one stays.
-    let cut = cut_arms(arms, false, &|_| normalize::ArmFate::Survives, |_| {
+    let left = |ty: &ContractTy| {
+        if dead_records.contains(ty) { ArmFate::Dies } else { ArmFate::Survives }
+    };
+    let cut = cut_arms(arms, false, &left, |_| {
         i += 1;
         !dead[i - 1]
     });
-    settle_lane(store, var, &cut, true);
-    true
+    settle_lane(store, var, &cut, cut.deleted);
+    cut.deleted
 }
 
 /// What follows an arm-wise change to `var`'s contract lane: the emptied carrier and
@@ -1138,12 +1153,12 @@ pub(crate) fn settle_lane(store: &mut Store, var: &str, cut: &Cut, changed: bool
     // no-fact: emptying a docblock's claim proves nothing, and a consumer must
     // not read a lying `@param` as an exhaustion.
     //
-    // So does one whose arms are all `Verified` while a docblock alone keeps another
-    // type off it that the guard lets through (issue #1289): `@param int|null` over
-    // `Foo|int|null`, inside `instanceof Foo`. The lane is out of arms, and a value is
-    // here.
-    let exhausted = cut.all_verified && !cut.reached_off_lane;
-    if !exhausted && store.contract.get(var).is_some_and(Vec::is_empty) {
+    // Where a native hint backs the docblock, the record names what the docblock leaves
+    // out, so a lane that lost its arms *and* its record is kept, empty, whatever the
+    // strata were ([`cut_arms`], issue #1289). A record that remains leaves the lane out
+    // of declared arms and not empty: `@param int|null` over `Foo|int|null`, inside
+    // `instanceof Foo`.
+    if !cut.closed && store.contract.get(var).is_some_and(Vec::is_empty) {
         store.contract.remove(var);
     }
     if changed {

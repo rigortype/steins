@@ -31,6 +31,13 @@ impl Folder for Boot {
     ) -> Option<steins_syntax::ArgValue> {
         None
     }
+    /// `settype(mixed &$var, string $type): bool`, as PHP reflects it.
+    fn builtin_return_type(&mut self, name: &str) -> Option<String> {
+        name.eq_ignore_ascii_case("settype").then(|| "bool".to_owned())
+    }
+    fn builtin_param_counts(&mut self, name: &str) -> Option<(u32, u32)> {
+        name.eq_ignore_ascii_case("settype").then_some((2, 2))
+    }
     fn absence_family_available(&mut self) -> bool {
         self.available
     }
@@ -261,13 +268,22 @@ fn a_member_guard_no_arm_passes_is_a_dead_body() {
     ]);
 }
 
-/// The value lane reports the same `Error` from a proven value, in the scope's own walk or
-/// from a call that binds one. Its finding stays and this lane's goes.
+/// In one walk of one scope the value lane goes first: where it reports the call, this lane
+/// says nothing of it. A call that binds a value is walked apart from the scope's own pass,
+/// and each says what it proved: the first of that value, the second of every value.
 #[test]
-fn one_site_gets_one_finding() {
+fn the_value_lane_goes_first_within_one_walk() {
     rows(&[
-        ("null bound", "function f(?int $v): void { $v->m(); }\nf(null);", &[CALL_ON_NULL_ID]),
-        ("int bound", "function f(User|int $v): void { $v->missing(); }\nf(3);", NON_OBJECT),
+        (
+            "narrowed to int",
+            "function f(User|int $v): void { if (is_int($v)) { $v->missing(); } }",
+            NON_OBJECT,
+        ),
+        (
+            "narrowed to int, in an argument",
+            "function f(User|int $v): void { if (is_int($v)) { set($v->missing()); } }",
+            NON_OBJECT,
+        ),
         (
             "narrowed to null",
             "function f(?User $v): void { if ($v === null) { $v->missing(); } }",
@@ -276,13 +292,24 @@ fn one_site_gets_one_finding() {
         (
             "two sites",
             "function f(?User $v): void { $v->missing(); }\nfunction g(?User $v): void { $v->missing(); }\nf(null);",
-            &[CALL_ON_NULL_ID, CALL_UNDEFINED_METHOD_ID],
+            &[CALL_ON_NULL_ID, CALL_UNDEFINED_METHOD_ID, CALL_UNDEFINED_METHOD_ID],
+        ),
+        (
+            "null bound",
+            "function f(?int $v): void { $v->m(); }\nf(null);",
+            &[CALL_ON_NULL_ID, CALL_ON_NON_OBJECT_ID],
+        ),
+        (
+            "int bound",
+            "function f(User|int $v): void { $v->missing(); }\nf(3);",
+            &[CALL_ON_NON_OBJECT_ID, CALL_UNDEFINED_METHOD_ID],
         ),
     ]);
     // The binding call in another file.
     let callee = format!("{PRELUDE}function f(?User $v): void {{ $v->missing(); }}\n");
     let got = check_files(&[("a.php", &callee), ("b.php", "<?php\nf(null);\n")], true);
-    assert_eq!(got.iter().map(|d| d.id).collect::<Vec<_>>(), [CALL_ON_NULL_ID], "{got:?}");
+    let got: Vec<_> = got.iter().map(|d| d.id).collect();
+    assert_eq!(got, [CALL_UNDEFINED_METHOD_ID, CALL_ON_NULL_ID]);
 }
 
 #[test]
@@ -326,7 +353,8 @@ fn a_type_only_a_docblock_keeps_off_the_lane_is_never_forgotten() {
     let scalars = |body: &str| ids(&format!("{DOC}{{ {body} }}"));
     let mixed = |body: &str| ids(&format!("{MIXED}{{ {body} }}"));
 
-    // A guard empties the lane on one side and the join meets the other side's arms.
+    // A guard empties the lane on one side and the join meets the other side's arms. With no
+    // class arm the id would be a proof's, so the record silences it.
     for body in [
         "if ($v instanceof Guest) { echo ''; } $v->missing();",
         "if (!$v instanceof Guest) { echo ''; } $v->missing();",
@@ -346,16 +374,13 @@ fn a_type_only_a_docblock_keeps_off_the_lane_is_never_forgotten() {
     ] {
         assert_eq!(scalars(body), SILENT, "{body}");
     }
+    // With a class arm left, the join is the lane the guard split, and the finding rests on
+    // the docblock as it does with no guard at all.
     for body in [
+        "$v->missing();",
         "if ($v instanceof Guest) { $n = 'g'; } else { $n = 'o'; } $v->missing();",
         "if (!$v instanceof Guest) { echo ''; } $v->missing();",
         "switch (true) { case $v instanceof Guest: echo ''; break; default: } $v->missing();",
-        "if ($v === null) { $k = 0; } elseif (method_exists($v, 'missing')) { $k = 1; } else { $k = 2; } $v->missing();",
-    ] {
-        assert_eq!(mixed(body), SILENT, "{body}");
-    }
-    // The lane survives whole or in part: the finding rests on the docblock.
-    for body in [
         "$b = $v instanceof Guest ? 1 : 2; $v->missing();",
         "while ($v instanceof Guest) { break; } $v->missing();",
         // PHP: only a `Guest` arrives, clean; the docblock says none does.
@@ -366,17 +391,23 @@ fn a_type_only_a_docblock_keeps_off_the_lane_is_never_forgotten() {
         assert_eq!(mixed(body), ASSERTED, "{body}");
     }
 
+    // `=== null` pins the value and drops the lane on its side, so the join has none.
+    assert_eq!(
+        mixed("if ($v === null) { $k = 0; } elseif (method_exists($v, 'missing')) { $k = 1; } else { $k = 2; } $v->missing();"),
+        SILENT
+    );
+
     rows(&[
         (
             "a declared return",
             "/** @return User|null */ function mk(): User|Guest|null { return new Guest(); }\nfunction f(): void { $x = mk(); if ($x instanceof Guest) { $k = 1; } $x->missing(); }",
-            SILENT,
+            ASSERTED,
         ),
         // An assertion helper checks nothing, so what it deletes is a docblock's word too.
         (
             "an assertion, then a test",
             "function f(Guest|User|int $v): void { notGuest($v); if ($v instanceof Guest) { echo ''; } $v->missing(); }",
-            SILENT,
+            ASSERTED,
         ),
         (
             "an assertion, then a test, scalars left",
@@ -387,7 +418,7 @@ fn a_type_only_a_docblock_keeps_off_the_lane_is_never_forgotten() {
         (
             "a test, then an assertion",
             "function f(User|Guest|null $v): void { if ($v instanceof Guest) { notGuest($v); } $v->missing(); }",
-            SILENT,
+            ASSERTED,
         ),
         (
             "a test, then an assertion, scalars left",
@@ -403,7 +434,7 @@ fn a_type_only_a_docblock_keeps_off_the_lane_is_never_forgotten() {
         (
             "classes alone, joined",
             "/** @param User $v */ function f(User|Guest $v): void { if ($v instanceof Guest) { echo ''; } $v->missing(); }",
-            SILENT,
+            ASSERTED,
         ),
         // A shape guard deletes the array arm. PHP: a `Bag` answers `isset` with false.
         (
@@ -493,6 +524,36 @@ fn a_held_is_callable_vouches_the_call_it_guards() {
         (
             "an ancestor-qualified name",
             "function f(?Sub $v): void { if (is_callable([$v, 'Open::nm'])) { $z = null; $z->zap(); } }",
+            &[CALL_ON_NULL_ID],
+        ),
+    ]);
+}
+
+/// PHP: `true` or a `Guest` takes the object branch and runs clean; only `null` and `false`
+/// raise. An out-parameter reads its input off the lane, and the docblock that names `null`
+/// alone is no proof of it.
+#[test]
+fn an_out_parameter_input_rests_on_the_docblock_that_names_it() {
+    rows(&[
+        (
+            "a bool beside",
+            "/** @param null $v */ function f(User|bool|null $v): void { settype($v, 'bool'); $x = $v ? new Guest() : null; $x->missing(); }",
+            SILENT,
+        ),
+        (
+            "a nullable bool",
+            "/** @param null $v */ function f(?bool $v): void { settype($v, 'bool'); $x = $v ? new Guest() : null; $x->missing(); }",
+            SILENT,
+        ),
+        (
+            "an object and a string beside",
+            "/** @param null $v */ function f(Guest|string|null $v): void { settype($v, 'bool'); $x = $v ? new Guest() : null; $x->missing(); }",
+            SILENT,
+        ),
+        // PHP: `false` stays `false`, so every call raises.
+        (
+            "a native hint alone",
+            "function f(false $v): void { settype($v, 'bool'); $x = $v ? new Guest() : null; $x->missing(); }",
             &[CALL_ON_NULL_ID],
         ),
     ]);

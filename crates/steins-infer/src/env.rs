@@ -876,17 +876,37 @@ pub(crate) struct ContractArm {
     /// ([`dedup_contract_arms`], the union: a record only weakens a finding); a later
     /// `Verified` subtraction that would also delete an entry clears it, and a deleted
     /// arm hands its entries to the arms that stay ([`cut_arms`]).
-    /// Provenance, not part of what the arm
-    /// denotes, so equality ignores it.
+    /// Provenance, not part of what the arm denotes, so equality ignores it.
     pub(crate) asserted_deleted: Vec<steins_contract::ContractTy>,
     /// The types the **native declaration admits and this lane does not spell** (issue
     /// #1289): a native arm the docblock leaves out (`@param int $v` over `User|int $v`),
     /// and the `null` an implicitly nullable default adds. The surviving arms may still
     /// be `Verified`, but "every arm fails" is then a claim about the docblock's truth.
     ///
-    /// Read only by the declared-receiver method lane's reading of a non-class arm.
-    /// Carried, joined and cleared exactly as [`Self::asserted_deleted`] is.
+    /// Read by the declared-receiver method lane and by whatever lifts the lane to a
+    /// value fact ([`arms_stratum`]). Carried, joined and cleared exactly as
+    /// [`Self::asserted_deleted`] is.
     pub(crate) unspelled: Vec<steins_contract::ContractTy>,
+    /// Which record this arm came out of, on a lane **out of declared arms** ([`cut_arms`]):
+    /// a value may be here, and a docblock says none is. `None` on a declared arm.
+    ///
+    /// Such an arm never stands beside a declared one ([`fold_off_lane_arms`]), and
+    /// [`Store::contract_arms`] does not show it. The guards still narrow it, so a lane
+    /// they take to nothing has no value left in truth.
+    pub(crate) off_lane: Option<Record>,
+    /// The lane may hold a value that **neither its arms nor its record name**: a docblock
+    /// over no native hint, which no engine check backs. Under a hint every value is in an
+    /// arm or in the record, so a lane that loses both holds none, whatever its strata.
+    pub(crate) open: bool,
+}
+
+/// The two records of a [`ContractArm`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Record {
+    /// [`ContractArm::asserted_deleted`].
+    AssertedDeleted,
+    /// [`ContractArm::unspelled`].
+    Unspelled,
 }
 
 /// One class guard on a [`ContractArm`] ([`ContractArm::guards`] or
@@ -899,7 +919,7 @@ pub(crate) struct ArmGuard {
 }
 
 impl ContractArm {
-    /// An unguarded arm.
+    /// An unguarded arm, [`Self::open`] when a docblock alone states it.
     pub(crate) fn new(ty: steins_contract::ContractTy, stratum: Stratum) -> Self {
         ContractArm {
             ty,
@@ -908,6 +928,8 @@ impl ContractArm {
             excluded: Vec::new(),
             asserted_deleted: Vec::new(),
             unspelled: Vec::new(),
+            off_lane: None,
+            open: stratum == Stratum::Asserted,
         }
     }
 
@@ -988,7 +1010,7 @@ impl ContractArm {
     }
 
     /// Take the recorded types through a runtime test: `left` is what the test leaves of
-    /// one, `None` when it deletes it. A `Verified` test holds that type out whatever the
+    /// one. A `Verified` test holds that type out whatever the
     /// docblock said, so nothing rests on the claim any more.
     fn test_records(&mut self, left: &dyn Fn(&steins_contract::ContractTy) -> normalize::ArmFate) {
         for records in [&mut self.asserted_deleted, &mut self.unspelled] {
@@ -1006,10 +1028,11 @@ impl ContractArm {
 
 /// What [`cut_arms`] did to a lane.
 pub(crate) struct Cut {
-    /// Every arm was `Verified` before the cut.
-    pub(crate) all_verified: bool,
-    /// No arm is left, but a value a docblock alone kept off the lane may be here.
-    pub(crate) reached_off_lane: bool,
+    /// Whether an arm died.
+    pub(crate) deleted: bool,
+    /// Whether a lane with no arm left is one no value reaches: every value the lane could
+    /// hold was in an arm or in the record ([`ContractArm::open`]).
+    pub(crate) closed: bool,
 }
 
 /// Delete the arms of a lane that `keep` refuses (it may narrow one it keeps), and carry
@@ -1023,15 +1046,29 @@ pub(crate) struct Cut {
 /// - A docblock's assertion (`claimed` true) clears nothing, and the arms it deletes
 ///   join the record.
 /// - A dying arm hands its record to the arms that stay.
-/// - With no arm left to carry a remaining record, [`Cut::reached_off_lane`] says so: the
-///   lane is out of arms, not out of values.
+///
+/// A lane is then in one of four states, and this is what its readers conclude:
+///
+/// | the lane | [`Store::contract_arms`] | [`Store::contract_emptied`] | a guard | a join |
+/// | --- | --- | --- | --- | --- |
+/// | declared arms, maybe a record | the arms | no | cuts arms and record | arms and records united |
+/// | off-lane arms ([`ContractArm::off_lane`]) | none: nothing is claimed of the value | no: a value may be here | cuts them | back into the record beside a declared arm |
+/// | kept, empty | none | yes: no value is here | nothing to cut | the other side's |
+/// | absent | none | no | nothing to cut | absent |
+///
+/// Losing the last declared arm goes to the second state when a record remains, else to
+/// the third when the lane was closed and to the fourth when it was open. An off-lane arm
+/// is `Verified` on a closed lane, by whichever record it left: the engine admits only
+/// what the arms and the record name, and the arms are gone. It carries no record of its
+/// own, since every recorded type is now an arm.
 pub(crate) fn cut_arms(
     arms: &mut Vec<ContractArm>,
     claimed: bool,
     left: &dyn Fn(&steins_contract::ContractTy) -> normalize::ArmFate,
     mut keep: impl FnMut(&mut ContractArm) -> bool,
 ) -> Cut {
-    let all_verified = arms.iter().all(|a| a.stratum == Stratum::Verified);
+    let closed = !arms.iter().any(|a| a.open);
+    let before = arms.len();
     let mut dead: Vec<ContractArm> = Vec::new();
     arms.retain_mut(|a| {
         if !claimed {
@@ -1047,10 +1084,43 @@ pub(crate) fn cut_arms(
         }
         stays
     });
+    let deleted = arms.len() != before;
     for a in arms.iter_mut() {
         dead.iter().for_each(|d| a.join_records(d));
     }
-    Cut { all_verified, reached_off_lane: arms.is_empty() && !dead.is_empty() }
+    if arms.is_empty() {
+        *arms = off_lane_arms(&dead, closed);
+    }
+    Cut { deleted, closed }
+}
+
+/// The records of a lane's `dead` arms as the lane itself, one arm per type
+/// ([`ContractArm::off_lane`]).
+fn off_lane_arms(dead: &[ContractArm], closed: bool) -> Vec<ContractArm> {
+    let stratum = if closed { Stratum::Verified } else { Stratum::Asserted };
+    let asserted = dead.iter().flat_map(|d| &d.asserted_deleted);
+    let asserted = asserted.map(|ty| (ty, Record::AssertedDeleted));
+    let unspelled = dead.iter().flat_map(|d| &d.unspelled).map(|ty| (ty, Record::Unspelled));
+    let mut out: Vec<ContractArm> = Vec::new();
+    for (ty, record) in asserted.chain(unspelled) {
+        if out.iter().all(|a| a.ty != *ty) {
+            let mut arm = ContractArm::new(ty.clone(), stratum);
+            arm.off_lane = Some(record);
+            arm.open = !closed;
+            out.push(arm);
+        }
+    }
+    out
+}
+
+/// The stratum a claim about the **value** takes from a lane: the weakest arm's, and
+/// `Asserted` where a type stays off the lane on a docblock's word alone, since the arms'
+/// union then says nothing of a value of that type (issue #1289).
+pub(crate) fn arms_stratum(arms: &[ContractArm]) -> Stratum {
+    if arms.iter().any(ContractArm::has_record) {
+        return Stratum::Asserted;
+    }
+    arms.iter().fold(Stratum::Verified, |acc, a| acc.min(a.stratum))
 }
 
 impl PartialEq for ContractArm {
@@ -1342,7 +1412,8 @@ impl Store {
     /// on the live branch (e.g. `{Guest}` after the else of `instanceof User` over
     /// `User|Guest`); each carries its stratum for the min-premise rule.
     pub(crate) fn contract_arms(&self, var: &str) -> Option<&[ContractArm]> {
-        self.contract.get(var).map(Vec::as_slice).filter(|a| !a.is_empty())
+        let arms = self.contract.get(var)?;
+        arms.iter().any(|a| a.off_lane.is_none()).then_some(arms)
     }
 
     /// Whether `var`'s declared lane has been **subtracted to nothing** on this
@@ -1927,14 +1998,7 @@ fn lane_claim(store: &Store, name: &str) -> Option<(Fact, Stratum)> {
     let fact = steins_contract::to_fact(&ContractTy::Union(
         arms.iter().map(|a| a.ty.clone()).collect(),
     ))?;
-    // A type a docblock alone keeps off the lane makes the arms' union a claim too
-    // (issue #1289).
-    let stratum = if arms.iter().any(|a| a.stratum == Stratum::Asserted || a.has_record()) {
-        Stratum::Asserted
-    } else {
-        Stratum::Verified
-    };
-    Some((fact, stratum))
+    Some((fact, arms_stratum(arms)))
 }
 
 thread_local! {
@@ -2235,10 +2299,32 @@ fn join_contract(first: &Store, rest: &[&Store]) -> HashMap<String, Vec<Contract
                 merged.extend(arms.iter().cloned());
             }
         }
+        fold_off_lane_arms(&mut merged);
         dedup_contract_arms(&mut merged);
         contract.insert(var.clone(), merged);
     }
     contract
+}
+
+/// Put a merged lane back in its two-part form: beside a declared arm, an arm that came
+/// out of a record ([`ContractArm::off_lane`]) goes back into it. The join of a guard's
+/// two sides is then the lane the guard split, record and all.
+pub(crate) fn fold_off_lane_arms(arms: &mut Vec<ContractArm>) {
+    if arms.iter().all(|a| a.off_lane.is_some()) {
+        return;
+    }
+    let (off, mut declared): (Vec<_>, Vec<_>) =
+        arms.drain(..).partition(|a| a.off_lane.is_some());
+    for arm in &mut declared {
+        for o in &off {
+            arm.join_records(o);
+            match o.off_lane {
+                Some(Record::AssertedDeleted) => arm.record_asserted_deleted(&o.ty),
+                _ => arm.record_unspelled(&o.ty),
+            }
+        }
+    }
+    *arms = declared;
 }
 
 /// The path-capped names of a join (ADR-0106 §2.1): the union, since a joined fact
@@ -2280,6 +2366,7 @@ pub(crate) fn dedup_contract_arms(arms: &mut Vec<ContractArm>) {
             kept.iter_mut().find(|k| k.ty == arm.ty || normalize::arm_eq(&k.ty, &arm.ty))
         {
             k.stratum = k.stratum.min(arm.stratum);
+            k.open |= arm.open;
             // A guard holds after the merge only where every copy held it.
             k.meet_guards(&arm);
             k.join_records(&arm);
@@ -2289,6 +2376,7 @@ pub(crate) fn dedup_contract_arms(arms: &mut Vec<ContractArm>) {
         // it replaces them (widening), inheriting the min stratum of all it covers
         // and only the guards all of them hold.
         if let Some(k) = kept.iter_mut().find(|k| normalize::subsumes(&k.ty, &arm.ty).is_yes()) {
+            k.open |= arm.open;
             k.meet_guards(&arm);
             k.join_records(&arm);
             continue;
@@ -2297,6 +2385,7 @@ pub(crate) fn dedup_contract_arms(arms: &mut Vec<ContractArm>) {
         kept.retain(|k| {
             if normalize::subsumes(&wide.ty, &k.ty).is_yes() {
                 wide.stratum = wide.stratum.min(k.stratum);
+                wide.open |= k.open;
                 wide.meet_guards(k);
                 wide.join_records(k);
                 false
@@ -2327,6 +2416,8 @@ pub(crate) fn absorb_contract_arms(arms: &mut Vec<ContractArm>) {
             for j in (i + 1)..arms.len() {
                 if let Some(ty) = normalize::merge_int_arms(&arms[i].ty, &arms[j].ty) {
                     let mut m = ContractArm::new(ty, arms[i].stratum.min(arms[j].stratum));
+                    m.open = arms[i].open || arms[j].open;
+                    m.off_lane = arms[i].off_lane;
                     m.guards = arms[i].guards.clone();
                     m.excluded = arms[i].excluded.clone();
                     m.meet_guards(&arms[j]);

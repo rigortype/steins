@@ -98,7 +98,9 @@ use crate::asserts::cond_invalidations;
 use crate::builtin_returns::{BuiltinRung, OptionalRungs, builtin_call_rung, floor_value_fact};
 use crate::by_value::arg_is_by_value;
 use crate::cx::Cx;
-use crate::env::{ContractArm, Known, Store, Stratum, arg_of_val, dedup_contract_arms};
+use crate::env::{
+    ContractArm, Known, Store, Stratum, arg_of_val, dedup_contract_arms, fold_off_lane_arms,
+};
 use crate::fold::Folder;
 use crate::project::FnResolution;
 use crate::refine::{
@@ -611,6 +613,7 @@ fn join_lanes(a: &Lanes, b: &Lanes) -> Option<Lanes> {
         (Some(x), Some(y)) => {
             let mut merged = x.clone();
             merged.extend(y.iter().cloned());
+            fold_off_lane_arms(&mut merged);
             dedup_contract_arms(&mut merged);
             Some(merged)
         }

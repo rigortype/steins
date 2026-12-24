@@ -517,9 +517,11 @@ fn object_bound(store: &Store, var: &str) -> bool {
     store.refs.contains_key(var)
         || store.members.contains_key(var)
         || store.contract.get(var).is_some_and(|arms| {
-            arms.iter().any(|a| {
+            // What a docblock keeps off the lane may still be the value.
+            let recorded = arms.iter().flat_map(|a| a.asserted_deleted.iter().chain(&a.unspelled));
+            arms.iter().map(|a| &a.ty).chain(recorded).any(|ty| {
                 matches!(
-                    a.ty,
+                    ty,
                     ContractTy::Class(_)
                         | ContractTy::EnumCase { .. }
                         | ContractTy::ObjectAny
@@ -924,15 +926,13 @@ pub(crate) fn apply_type_narrowing(
 /// [`subtract_contract_lane`]: crate::refine::subtract_contract_lane
 fn subtract_pred_arms(store: &mut Store, var: &str, pred: TypePred, positive: bool) {
     let Some(arms) = store.contract.get_mut(var) else { return };
-    let before = arms.len();
     let passes = |ty: &ContractTy| {
         let holds = pred_holds_on_arm(pred, ty);
         if positive { holds != Certainty::No } else { !holds.is_yes() }
     };
     let left = |ty: &ContractTy| if passes(ty) { ArmFate::Survives } else { ArmFate::Dies };
     let cut = cut_arms(arms, false, &left, |a| passes(&a.ty));
-    let narrowed = arms.len() != before;
-    settle_lane(store, var, &cut, narrowed);
+    settle_lane(store, var, &cut, cut.deleted);
 }
 
 /// **Does the arm lane already refute this predicate?** (issue #445) — the

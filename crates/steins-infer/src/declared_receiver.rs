@@ -7,7 +7,6 @@ use steins_domain::Base;
 use steins_syntax::{CallExpr, Callee, ClassDecl, Receiver};
 
 use std::cell::Cell;
-use std::collections::HashSet;
 
 use crate::contract::{IsA, ProjectIsa};
 use crate::cx::Cx;
@@ -16,7 +15,7 @@ use crate::env::{ArmGuard, ContractArm, Store, Stratum};
 use crate::project::{Diagnostic, Res};
 use crate::fold::Folder;
 use crate::{
-    CALL_ON_NON_OBJECT_ID, CALL_ON_NULL_ID, CALL_UNDEFINED_METHOD_ID, PHPDOC_UNDEFINED_METHOD_ID,
+    CALL_ON_NON_OBJECT_ID, CALL_UNDEFINED_METHOD_ID, PHPDOC_UNDEFINED_METHOD_ID,
 };
 use crate::absence::{ChainWalk, magic_obstacles_in_reach, walk_method_chain};
 
@@ -1043,7 +1042,7 @@ pub(crate) fn check_phpdoc_undefined_method(
         (classes.clone(), String::new())
     } else {
         let others = lane.non_objects.join("|");
-        let tail = format!("; {OTHER_ARMS_FAIL} (Call to a member function on {others})");
+        let tail = format!("; every other arm is an Error (Call to a member function on {others})");
         (format!("{classes}|{others}"), tail)
     };
     let message = format!(
@@ -1053,17 +1052,10 @@ pub(crate) fn check_phpdoc_undefined_method(
     push_receiver_finding(cx, call, id, message, out);
 }
 
-/// The clause that opens the tail of a finding whose lane mixes class arms with others.
-const OTHER_ARMS_FAIL: &str = "every other arm is an Error";
-
-/// The clause a [`check_non_object_lane`] finding carries.
-const NO_OBJECT_ARM: &str = "no object arm left in its declared type";
-
 /// The finding for a lane with no class arm at all (`?int $v; $v->m()`, issue #1289):
 /// `call.on-non-object`, whose premise is `Verified` alone (ADR-0052 §5), so any
 /// `Asserted` arm, and any type a docblock keeps off the lane that may be an object, is
-/// silence. A lane of `null` alone is
-/// [`CALL_ON_NULL_ID`]'s, which reads the value lane.
+/// silence. A lane of `null` alone is `call.on-null`'s, which reads the value lane.
 fn check_non_object_lane(
     cx: &Cx,
     call: &CallExpr,
@@ -1083,7 +1075,7 @@ fn check_non_object_lane(
     let op = if nullsafe { "?->" } else { "->" };
     let ty = non_objects.join("|");
     let message = format!(
-        "method call ${var}{op}{method}() — ${var} is proven {ty} on this path, {NO_OBJECT_ARM} — \
+        "method call ${var}{op}{method}() — ${var} is proven {ty} on this path, no object arm left in its declared type — \
          proven Error (Call to a member function on {ty})"
     );
     push_receiver_finding(cx, call, CALL_ON_NON_OBJECT_ID, message, out);
@@ -1107,33 +1099,6 @@ fn push_receiver_finding(
         facet: None,
         fix: None,
     });
-}
-
-/// Drop a non-class-arm finding of this lane where the value lane already reported the
-/// same call (issue #1289): `call.on-null` or `call.on-non-object`, from the scope's own
-/// walk or from a binding descent out of any file, names the receiver's value and says
-/// the same `Error`. One site gets one finding, and the more specific one stays.
-///
-/// Read off the finished findings because a descent's finding lands in its caller's
-/// block; the clause in the message is the lane's mark, since a persisted finding carries
-/// nothing else to tell the two emitters apart.
-pub(crate) fn drop_doubled_receiver_findings(out: &mut Vec<Diagnostic>) {
-    let folded = |d: &Diagnostic| match d.id {
-        CALL_ON_NON_OBJECT_ID => d.message.contains(NO_OBJECT_ARM),
-        CALL_UNDEFINED_METHOD_ID | PHPDOC_UNDEFINED_METHOD_ID => {
-            d.message.contains(OTHER_ARMS_FAIL)
-        }
-        _ => false,
-    };
-    if !out.iter().any(&folded) {
-        return;
-    }
-    let by_value: HashSet<(String, u32, u32)> = out
-        .iter()
-        .filter(|d| matches!(d.id, CALL_ON_NULL_ID | CALL_ON_NON_OBJECT_ID) && !folded(d))
-        .map(|d| (d.path.clone(), d.line, d.column))
-        .collect();
-    out.retain(|d| !folded(d) || !by_value.contains(&(d.path.clone(), d.line, d.column)));
 }
 
 /// What [`lane_lacks_member`] proved: the display names of the live arms, and
