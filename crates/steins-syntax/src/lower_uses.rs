@@ -16,7 +16,7 @@
 //! | `[$v, 'k' => $w] = e`, `list($v) = e` | every variable of the pattern written |
 //! | `$GLOBALS['v'] = e` | `v` written |
 //! | `f($v)`, `f($v[k])`, `f(n: $v)`, `f(...$v)`, the same for `$o->m`, `C::m`, `new C`, `$f` | `$v` handed |
-//! | `new class($v) {…}` | `$v` handed, unless the class's own constructor takes it by value |
+//! | `new class($v) {…}` | `$v` handed, unless the class writes a constructor that takes it by value |
 //! | `f($v, ?)` | `$v` handed to a callee that keeps it |
 //! | `$o->p = e`, `C::$p .= e`, `$GLOBALS['v'] = e`, `$a[k] = e`, `[$o->p] = e`, `foreach (e as $o->p)` | a slot write |
 //! | `settype($o->p, …)`, `sort($a[k])` | a slot handed |
@@ -29,8 +29,9 @@ use std::collections::HashMap;
 
 use mago_span::HasSpan;
 use mago_syntax::cst::{
-    AnonymousClass, Argument, ArgumentList, ClassLikeMember, Expression, Node, PartialArgument,
-    PartialArgumentList, Statement, UnaryPrefixOperator, Variable,
+    AnonymousClass, Argument, ArgumentList, ClassLikeMember, Expression,
+    FunctionLikeParameterList, Node, PartialArgument, PartialArgumentList, Statement,
+    TraitUseSpecification, UnaryPrefixOperator, Variable,
 };
 
 use crate::ast::{
@@ -369,18 +370,35 @@ impl Scan {
         }
     }
 
-    /// A `new class(…) {…}`: its arguments belong to this frame, its body does not.
+    /// A `new class(…) {…}`: its arguments belong to this frame, its body does not. A
+    /// constructor the class writes is read here, so an argument it takes by value is not
+    /// handed; one it inherits is named for the reader that holds the index.
     fn anonymous_class(&mut self, ac: &AnonymousClass<'_>) {
-        if !matches!(anonymous_class_constructor(ac), AnonymousConstructor::None) {
-            self.calls += 1;
-        }
-        for value in anonymous_class_ref_args(ac) {
-            self.hand(value, &HandedTo::Unknown, HandedSlot::Unknown);
-        }
-        for arg in ac.argument_list.iter().flat_map(|l| l.arguments.iter()) {
-            if let Some(value) = partial_argument_value(arg) {
-                self.node(&Node::Expression(value));
+        let brings_none = matches!(anonymous_class_constructor(ac), AnonymousConstructor::None);
+        self.calls += u32::from(!brings_none);
+        let own = own_constructor(ac);
+        let to = if own.is_some() || adapts_a_trait(ac) {
+            HandedTo::Unknown
+        } else {
+            HandedTo::Anonymous(to_span(ac.span()))
+        };
+        let mut unpacked = false;
+        for (at, arg) in ac.argument_list.iter().flat_map(|l| l.arguments.iter()).enumerate() {
+            let Some(value) = partial_argument_value(arg) else { continue };
+            let slot = match arg {
+                PartialArgument::Named(n) => HandedSlot::Named(bytes_to_string(n.name.value)),
+                PartialArgument::Positional(p) if p.ellipsis.is_none() && !unpacked => {
+                    HandedSlot::Position(at as u32)
+                }
+                _ => {
+                    unpacked = true;
+                    HandedSlot::Unknown
+                }
+            };
+            if !brings_none && own.is_none_or(|params| fills_a_reference(params, &slot)) {
+                self.hand(value, &to, slot);
             }
+            self.node(&Node::Expression(value));
         }
     }
 }
@@ -395,42 +413,43 @@ fn partial_argument_value<'a, 'arena>(
     }
 }
 
-/// The arguments of a `new class(…) {…}` its constructor may take by reference. The class
-/// is never indexed, so the constructor is read here: the class's own where it writes one,
-/// none where it can have none, and otherwise (a parent's, a trait's) not seen.
-pub(crate) fn anonymous_class_ref_args<'a, 'arena>(
+/// The parameters of the constructor an anonymous class writes itself.
+fn own_constructor<'a, 'arena>(
     ac: &'a AnonymousClass<'arena>,
-) -> Vec<&'a Expression<'arena>> {
-    let constructor = anonymous_class_constructor(ac);
-    let Some(list) = &ac.argument_list else { return Vec::new() };
-    if matches!(constructor, AnonymousConstructor::None) {
-        return Vec::new();
-    }
-    let own = ac.members.iter().find_map(|m| match m {
+) -> Option<&'a FunctionLikeParameterList<'arena>> {
+    ac.members.iter().find_map(|m| match m {
         ClassLikeMember::Method(m)
             if bytes_to_string(m.name.value).eq_ignore_ascii_case("__construct") =>
         {
-            Some(&m.parameter_list.parameters)
+            Some(&m.parameter_list)
         }
         _ => None,
-    });
-    let by_value = |at: usize| {
-        own.is_some_and(|params| {
-            let last = params.iter().last().filter(|p| p.ellipsis.is_some());
-            params.iter().nth(at).or(last).is_none_or(|p| p.ampersand.is_none())
-        })
+    })
+}
+
+/// Whether an anonymous class's `use` renames or excludes a trait's method, which may make
+/// any of them the constructor.
+fn adapts_a_trait(ac: &AnonymousClass<'_>) -> bool {
+    ac.members.iter().any(|m| {
+        matches!(m, ClassLikeMember::TraitUse(tu)
+            if matches!(&tu.specification, TraitUseSpecification::Concrete(c)
+                if !c.adaptations.is_empty()))
+    })
+}
+
+/// Whether an argument in `slot` fills a by-reference parameter of `list`.
+fn fills_a_reference(list: &FunctionLikeParameterList<'_>, slot: &HandedSlot) -> bool {
+    let params = &list.parameters;
+    let tail = params.iter().last().filter(|p| p.ellipsis.is_some());
+    let filled = match slot {
+        HandedSlot::Position(at) => params.iter().nth(*at as usize).or(tail),
+        HandedSlot::Named(name) => params
+            .iter()
+            .find(|p| strip_dollar(bytes_to_string(p.variable.name)) == *name)
+            .or(tail),
+        HandedSlot::Unknown => params.iter().find(|p| p.ampersand.is_some()),
     };
-    let mut positional = true;
-    let mut out = Vec::new();
-    for (at, arg) in list.arguments.iter().enumerate() {
-        positional &= matches!(arg, PartialArgument::Positional(p) if p.ellipsis.is_none());
-        if let Some(value) = partial_argument_value(arg)
-            && !(positional && by_value(at))
-        {
-            out.push(value);
-        }
-    }
-    out
+    filled.is_some_and(|p| p.ampersand.is_some())
 }
 
 /// The locals an assignment to `lhs` rebinds (the module's table).
@@ -445,7 +464,7 @@ fn assigned_locals(lhs: &Expression<'_>, out: &mut Vec<String>) {
 
 /// The local a variable or an offset chain is rooted at (`$v`, `$v['k'][]`), a
 /// `$GLOBALS['v']` fetch included; `None` for a property or a call result.
-pub(crate) fn offset_root(expr: &Expression<'_>) -> Option<String> {
+fn offset_root(expr: &Expression<'_>) -> Option<String> {
     if let Some(GlobalsKey::Literal(name)) = argument_globals(expr) {
         return Some(name);
     }

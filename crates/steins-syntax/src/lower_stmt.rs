@@ -38,10 +38,7 @@ use crate::lower_pure::{is_pure_expr, is_pure_statement};
 use crate::lower_scope::node_is_generator;
 use crate::lower_jump::{arm_landing, body_has_jump, ends_own_switch, jump_level};
 use crate::lower_try::{lower_try, try_end};
-use crate::lower_uses::{
-    anonymous_class_ref_args, fill_statement_uses, offset_root, statement_uses, target_slots,
-    uses_of,
-};
+use crate::lower_uses::{fill_statement_uses, statement_uses, target_slots, uses_of};
 use crate::memo::{self, TryScan};
 use crate::names::name_ref;
 use crate::utf8_loss;
@@ -2318,10 +2315,6 @@ fn collect_call_vars_walk(node: &Node<'_, '_>, out: &mut Vec<String>) {
             }
         }
     }
-    if let Node::AnonymousClass(ac) = node {
-        let names = anonymous_class_ref_args(ac).into_iter().filter_map(offset_root);
-        merge_names(out, &names.collect::<Vec<_>>());
-    }
     for child in children(node) {
         collect_call_vars_walk(&child, out);
     }
@@ -2418,13 +2411,6 @@ fn scan_invalidated(node: &Node<'_, '_>, out: &mut Vec<InvalidatedVar>, nested: 
                 };
                 note_occurrence(out, var, site);
             }
-        }
-    }
-    // `new class($v) {…}`: a constructor that may take `&$v` rebinds it, and no site can
-    // name a class the index never sees.
-    if let Node::AnonymousClass(ac) = node {
-        for name in anonymous_class_ref_args(ac).into_iter().filter_map(offset_root) {
-            note_occurrence(out, name, None);
         }
     }
     for child in children(node) {

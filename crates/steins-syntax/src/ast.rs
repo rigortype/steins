@@ -4060,6 +4060,9 @@ pub enum HandedTo {
     New(NameRef),
     /// The instance or static call at this span ([`Scope::method_call_at`]).
     Method(Span),
+    /// The constructor the anonymous class at this span does not write itself: a trait's
+    /// or its parent's ([`AnonClassEdge`]).
+    Anonymous(Span),
     /// A call through a value, a constructor nothing names, a partial application.
     Unknown,
     /// A call of the value a variable holds (`$f($v)`).
