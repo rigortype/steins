@@ -49,7 +49,7 @@
 //!
 //! The flag travels with the value. Every binding is marked at the event above, not
 //! only a `OneOf`, and an assignment inherits the flag of every variable its right-hand
-//! side mentions (`condition_point::path_bits`): a copy, a shape element read back, a closure
+//! side mentions (`inherits_thinned`): a copy, a shape element read back, a closure
 //! called, a concatenation, a fold, a call's arguments. A binding built from nothing
 //! thinned is fresh. So a set stored in a shape or captured by a closure *before* the
 //! exit is thinned when it comes back out *after* it, with no per-site plumbing.
@@ -76,13 +76,14 @@
 use std::collections::HashMap;
 
 use steins_domain::{Certainty, Fact, Val};
-use steins_syntax::{ArgValue, CondExpr, CondOperand};
+use steins_syntax::{ArgValue, CallExpr, Callee, CondExpr, CondOperand, Receiver};
 
 use crate::branch::atom_verdict;
 use crate::cond::eval_cond;
 use crate::predicates::in_array_literals;
 use crate::env::{Known, Store};
 use crate::fold::Folder;
+use crate::resource::mentioned_vars;
 use crate::walk::WalkCx;
 
 /// What a condition says about one `OneOf` variable it reads.
@@ -266,13 +267,46 @@ pub(crate) fn narrow_side(guards: &[OneOfGuard], then: bool, benv: &mut HashMap<
 /// undecided branch with an exit, so a member of any set a binding holds, or a value
 /// derived from one, may not reach the current point (the path rule in the module doc).
 /// Every binding, not only a `OneOf`: a shape, a closure or a heap value built from a
-/// set before the exit hands the flag on to what is derived from it ([`path_bits`]).
-///
-/// [`path_bits`]: crate::condition_point::path_bits
+/// set before the exit hands the flag on to what is derived from it ([`inherits_thinned`]).
 pub(crate) fn mark_thinned(env: &mut HashMap<String, Known>, except: &[String]) {
     for (name, k) in env.iter_mut() {
         if !except.contains(name) {
             k.thinned = true;
         }
     }
+}
+
+/// Whether a value being bound mentions a thinned binding: an assignment inherits the
+/// flag of every variable its right-hand side reads (a copy, a shape element, a
+/// concatenation, a fold, a call's arguments, a closure's captures and the closure
+/// called). A binding derived from nothing thinned is a fresh one.
+pub(crate) fn inherits_thinned(
+    value: &ArgValue,
+    call: Option<&CallExpr>,
+    env: &HashMap<String, Known>,
+) -> bool {
+    names_read(value, call).iter().any(|n| env.get(*n).is_some_and(|k| k.thinned))
+}
+
+/// The variables a bound value is computed from, `call` being the statement's own call.
+pub(crate) fn names_read<'v>(value: &'v ArgValue, call: Option<&'v CallExpr>) -> Vec<&'v str> {
+    let mut names: Vec<&str> = Vec::new();
+    mentioned_vars(value, &mut names);
+    // `$f()` lowers to no value at all; the statement's call carries the closure
+    // variable called and the arguments passed.
+    if let Some(c) = call {
+        match &c.receiver {
+            Callee::DynamicVar(v) | Callee::Method { receiver: Receiver::Var(v), .. } => names.push(v),
+            _ => {}
+        }
+        for a in &c.args {
+            mentioned_vars(&a.value, &mut names);
+        }
+    }
+    match value {
+        ArgValue::MethodCall { callee: Callee::DynamicVar(v), .. } => names.push(v),
+        ArgValue::PropFetch { var, .. } => names.push(var),
+        _ => {}
+    }
+    names
 }

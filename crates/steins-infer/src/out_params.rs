@@ -457,7 +457,7 @@ fn seed_out_param(
     store: &mut Store,
 ) {
     let mut known = Known::value_strat(fact, line, Some(bound.to_owned()), stratum);
-    // The call may be what the condition behind it tested (`condition_point::path_bits`).
+    // The call may be what the condition behind it tested (`condition_point::inherits_guarded`).
     known.guarded = store.past_condition;
     env.insert(var.to_owned(), known);
     // The callee assigned the whole variable, so the guard-derived class facts and

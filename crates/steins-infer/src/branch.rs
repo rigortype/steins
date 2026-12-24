@@ -19,12 +19,13 @@ use crate::asserts::{
     guard_assert_kept_lanes,
 };
 use crate::cond::{eval_cmp, eval_cond, operand_values};
-use crate::condition_point::{self, Before, SideEntry, held, narrowed};
+use crate::condition_point::{self, Before, SideEntry};
 use crate::conjunct_writes::mask_stale_conjuncts;
 use crate::contract::ProjectIsa;
 use crate::descent::escape_and_sweep_calls;
 use crate::enum_case_guard::{case_arm_verdict, unmodelled_match_cases};
 use crate::env::{CaseProps, ContractArm, Descent, Known, Store, Stratum, join_envs, val_of};
+use crate::exact_guard::matched_exactly;
 use crate::existence::{existence_vouch, with_stored_conditions};
 use crate::oneof_guard::{OneOfGuard, collect_reads, mark_thinned, narrow_side, oneof_guards};
 use crate::out_params::{check_preg_pattern, seed_out_params, seed_produced_places};
@@ -954,17 +955,19 @@ pub(crate) fn walk_match(
     // records a live `goto` landing, which carries no env (see `landing_env`).
     let mut fell: Vec<(HashMap<String, Known>, Store)> = Vec::new();
     let mut goto_lands = false;
-    // An arm reached under `Maybe` starts at a condition point (ADR-0109 §2.1); the subject
-    // is decided where the arm narrowed it and every arm up to it is a list of literals.
+    // An arm reached under `Maybe` starts at a condition point (ADR-0109 §2.1).
     let before = Before::read(w, env, store);
     let live = takens.iter().filter(|t| **t != Certainty::No).count()
         + usize::from(no_match_taken != Certainty::No);
-    let mut literal_so_far = true;
     let forgotten = unmodelled_match_cases(w, subject, arms, loose, store);
     let mut entry = store.clone();
     entry.cases.retain(|v, _| !forgotten.contains(v));
-    for (arm, taken) in arms.iter().zip(&takens) {
-        literal_so_far &= arm.conditions.iter().all(|c| matches!(c, CondOperand::Literal(_)));
+    // The subject, where the arm at `at` (or the path past every arm) narrowed it exactly.
+    let decided = |at, benv: &HashMap<String, Known>, bstore: &Store| -> Vec<String> {
+        let exact = || matched_exactly(subject, arms, at, (&*env, &*store), (benv, bstore));
+        if loose { Vec::new() } else { exact().into_iter().collect() }
+    };
+    for (at, (arm, taken)) in arms.iter().zip(&takens).enumerate() {
         if *taken == Certainty::No {
             mark_dead(w, &[arm.trace.as_slice()]);
             continue;
@@ -989,7 +992,7 @@ pub(crate) fn walk_match(
             );
         }
         if *taken == Certainty::Maybe {
-            let decided = decided_subject(subject, literal_so_far, (env, store), &benv, &bclasses);
+            let decided = decided(Some(at), &benv, &bclasses);
             before.mark_side(&decided, &mut benv, &mut bclasses);
         }
         let landed = arm
@@ -1015,8 +1018,7 @@ pub(crate) fn walk_match(
                 let mut bclasses = entry.clone();
                 let _ = subtract_no_match_path(w, subject, arms, loose, &mut benv, &mut bclasses);
                 if no_match_taken == Certainty::Maybe {
-                    let decided =
-                        decided_subject(subject, literal_so_far, (env, store), &benv, &bclasses);
+                    let decided = decided(None, &benv, &bclasses);
                     before.mark_side(&decided, &mut benv, &mut bclasses);
                 }
                 let landed = dlands.and_then(|l| landing_env(w, folder, l, dtrace, &benv, &bclasses));
@@ -1042,10 +1044,7 @@ pub(crate) fn walk_match(
                     subtract_no_match_path(w, subject, arms, loose, &mut benv, &mut bclasses);
                 if loose {
                     if no_match_taken == Certainty::Maybe {
-                        let from = (&*env, &*store);
-                        let decided =
-                            decided_subject(subject, literal_so_far, from, &benv, &bclasses);
-                        before.mark_side(&decided, &mut benv, &mut bclasses);
+                        before.mark_side(&[], &mut benv, &mut bclasses);
                     }
                     fell.push((benv, bclasses));
                 } else {
@@ -1118,23 +1117,6 @@ pub(crate) fn walk_match(
     *env = jenv;
     *store = jclasses;
     Flow::FellThrough
-}
-
-/// The subject of a `match` or `switch`, where its arm (or the path past every arm)
-/// narrowed it by literals alone from what `from` held.
-fn decided_subject(
-    subject: &CondOperand,
-    literal: bool,
-    (env, store): (&HashMap<String, Known>, &Store),
-    benv: &HashMap<String, Known>,
-    bstore: &Store,
-) -> Vec<String> {
-    match subject {
-        CondOperand::Var(v) if literal && narrowed(v, &held(v, env, store), benv, bstore) => {
-            vec![v.clone()]
-        }
-        _ => Vec::new(),
-    }
 }
 
 /// The env a jump that lands on a `switch`'s successor (ADR-0103) carries there:

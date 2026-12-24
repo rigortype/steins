@@ -15,7 +15,7 @@ use steins_syntax::{
 use crate::by_value::by_value_survivors;
 use crate::conjunct_writes::cond_rebinds;
 use crate::contract::{AssertSpec, FailedGuardIsa, ProjectIsa};
-use crate::condition_point::name_bits;
+use crate::condition_point::{is_guarded, mark_guarded};
 use crate::cx::Cx;
 use crate::dispatch::resolve_call_target;
 use crate::env::{ContractArm, Known, Store, Stratum};
@@ -542,10 +542,10 @@ fn apply_assert_to_var(
     }) {
         return true;
     }
-    let bits = name_bits(var, env, store);
+    let guarded = is_guarded(var, env, store);
     env.insert(var.to_owned(), Known::value_strat(fact, 0, Some("asserted".to_owned()), Stratum::Asserted));
     store.unbind(var);
-    bits.mark(var, env, store);
+    mark_guarded(guarded, var, env, store);
     true
 }
 

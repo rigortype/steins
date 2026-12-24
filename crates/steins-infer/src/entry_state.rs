@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
-use steins_syntax::Scope;
+use steins_syntax::{Param, Scope, ScopeOwner};
 
 use crate::clone_window::Entry;
 use crate::cx::Cx;
 use crate::descent::scope_class;
-use crate::env::{Known, Store, Stratum};
+use crate::env::{Known, Root, Store, Stratum};
 use crate::heap::{seed_declared_param_object, seed_this_object};
 use crate::refine::{
     expand_enum_case_arms, seed_contract_arms, seed_fact, seed_refined_scalar_fact, seed_shape_fact,
@@ -75,6 +75,10 @@ pub(crate) fn seed_entry_state(
     {
         let envelopes = param_envelopes.as_ref();
         for p in params {
+            if !p.by_ref && !p.variadic {
+                let top = is_declared_top(cx, scope, p) && !env.contains_key(&p.name);
+                store.roots.insert(p.name.clone(), if top { Root::Top } else { Root::Typed });
+            }
             if store.contract.contains_key(&p.name) {
                 continue;
             }
@@ -195,4 +199,18 @@ pub(crate) fn seed_entry_state(
             }
         }
     }
+}
+
+/// Whether `p` is declared with no type or `mixed` ([`Root::Top`]). A hint the
+/// lowering has no name for (`array`, `iterable`, a union with one of them) is not: the
+/// walk holds nothing of such a parameter, and its values are not every value there is.
+fn is_declared_top(cx: &Cx, scope: &Scope, p: &Param) -> bool {
+    // The `$value` a hook does not spell has the property's type, not none.
+    let hook = matches!(scope.owner, ScopeOwner::PropertyHook { .. });
+    if p.ty.is_some() || p.top.is_some() || hook {
+        return false;
+    }
+    p.hint_span.is_none_or(|span| {
+        cx.tree().text_at(span).is_some_and(|t| t.trim().eq_ignore_ascii_case("mixed"))
+    })
 }

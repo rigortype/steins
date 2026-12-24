@@ -56,6 +56,7 @@ pub mod effects;
 mod enum_case_guard;
 mod env;
 pub mod escapes;
+mod exact_guard;
 mod existence;
 mod fold;
 mod fold_args;

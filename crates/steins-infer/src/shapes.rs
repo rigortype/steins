@@ -14,7 +14,7 @@ use steins_syntax::{ArgValue, CallExpr, CmpOp, CondExpr, CondOperand, Span};
 use crate::array_out_state::array_push_written_fact;
 use crate::fold::Folder;
 use crate::cond::eval_cmp;
-use crate::condition_point::name_bits;
+use crate::condition_point::is_guarded;
 use crate::cx::Cx;
 use crate::dump::SHAPE_REFINED;
 use crate::env::{
@@ -702,11 +702,10 @@ pub(crate) fn mint_collapsed_shape(var: &str, env: &mut HashMap<String, Known>, 
     let Some(arms) = store.contract_arms(var) else { return };
     let Some(fact) = seed_shape_fact(arms) else { return };
     let line = env.get(var).map_or(0, |k| k.line);
-    let bits = name_bits(var, env, store);
     // `Asserted`, same reason entry-state seeding is (A-G9's corollary).
     let mut known =
         Known::value_strat(fact, line, Some(SHAPE_REFINED.to_owned()), Stratum::Asserted);
-    (known.thinned, known.guarded) = (bits.thinned, bits.guarded);
+    known.guarded = is_guarded(var, env, store);
     env.insert(var.to_owned(), known);
 }
 

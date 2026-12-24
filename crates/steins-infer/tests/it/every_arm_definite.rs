@@ -72,7 +72,7 @@ fn run(src: &str) -> Vec<Diagnostic> {
         .collect()
 }
 
-fn strict(body: &str) -> Vec<Diagnostic> {
+pub(crate) fn strict(body: &str) -> Vec<Diagnostic> {
     run(&format!("<?php\ndeclare(strict_types=1);\n{PRELUDE}{body}\n"))
 }
 
@@ -275,7 +275,7 @@ fn a_site_its_own_guard_decides_is_definite() {
         ),
         (
             "after a while its header ends",
-            "function f(mixed $v): void { while (!is_int($v)) { $v = 5; } takesString($v); }",
+            "function f(?int $v): void { while ($v === null) { c(); } takesString($v); }",
         ),
     ]);
 }
@@ -486,20 +486,20 @@ function f(int|bool $v, bool $c): void { if ($c) { return; } takesString(id($v))
 // ---------------------------------------------------------------------------
 
 /// Where the walks grade one site differently, the weaker claim is the one both make. PHP
-/// raises a `TypeError` in both functions.
+/// raises a `TypeError` in each function.
 #[test]
 fn the_weaker_grade_of_two_walks_stands() {
     rows(Some(TYPE_MAYBE_ARGUMENT_MISMATCH_ID), &[
-        // The gate forgets `$v` at `set()`, so the guard mints it afresh and decides it; the
-        // other walk still holds the `$v` one side of `$c` rebound.
-        (
-            "gated definite",
-            "function f(bool $c, Holder $o): void { $v = 1; $o->hold($v); $v = 5; if ($c) { $v = g(); } $o->set(); if (is_int($v)) { takesString($v); } }",
-        ),
-        // The other way: only the ungated walk knows `$v` before the inner guard.
+        // The gate forgets `$v` at `set()` and holds nothing where the guard mints it; the
+        // other walk still holds the parameter.
         (
             "ungated definite",
-            "function f(mixed &$v): void { if (is_int($v)) { g(); if (is_int($v) && $v > 0) { takesString($v); } } }",
+            "function f(mixed $v, Holder $o): void { $o->hold($v); if (is_int($v)) { $o->set(); if (is_int($v)) { takesString($v); } } }",
+        ),
+        // Neither is definite: the ungated walk holds the `$v` one side of `$c` rebound.
+        (
+            "neither",
+            "function f(bool $c, Holder $o): void { $v = 1; $o->hold($v); $v = 5; if ($c) { $v = g(); } $o->set(); if (is_int($v)) { takesString($v); } }",
         ),
     ]);
 }

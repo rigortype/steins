@@ -34,7 +34,7 @@ use crate::builtin_returns::{
     builtin_call_return_fact, builtin_return_floor_for_call, store_holds_resource,
 };
 use crate::coerce::{member_accepts_coercive, member_accepts_strict};
-use crate::condition_point::path_bits;
+use crate::condition_point::inherits_guarded;
 use crate::offsets::{place_of, shape_read_at};
 use crate::value_tops::{
     CLOSURE_FQN, builtin_null_rejected, closure_is_certain, resolve_native_value, top_arg_value,
@@ -799,7 +799,7 @@ pub(crate) fn check_maybe_argument_mismatch(
         // caller; what a descent adds is the bound values, and they are the exact rung's.
         MaybeVerdict::Every if in_descent && stratum == Stratum::Verified => return false,
         MaybeVerdict::Every => {
-            let guarded = path_bits(value, None, env, store).guarded;
+            let guarded = inherits_guarded(value, None, env, store);
             let arms = lane.as_deref().unwrap_or(&[]);
             let Some(grade) = every_grade(stratum, arms, &rejected, guarded) else {
                 return false;

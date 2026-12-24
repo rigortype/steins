@@ -18,7 +18,7 @@ use crate::cond::eval_cmp;
 use crate::contract::{
     FailedGuardIsa, ProjectIsa, TemplateShadow, neutralize_templates, parse_tag_type,
 };
-use crate::condition_point::name_bits;
+use crate::condition_point::{is_guarded, mark_guarded};
 use crate::cx::Cx;
 use crate::dump::SHAPE_REFINED;
 use crate::env::{
@@ -716,6 +716,82 @@ fn collect_cmp_refine(
     }
 }
 
+/// The refinement a comparison, a truthiness test or an `isset` **is** at `then`: what is
+/// left is every value that passes and no other. `None` where [`collect_refine`]'s own is
+/// an implication only (a loose comparison leaves `''` in `$x != null`) or where there is
+/// none.
+pub(crate) fn exact_refinement(atom: &CondExpr, then: bool) -> Option<Refine> {
+    if matches!(atom, CondExpr::Cmp { op: CmpOp::Loose | CmpOp::NotLoose, .. }) {
+        return None;
+    }
+    if let (CondExpr::IssetVar { var }, false) = (atom, then) {
+        return Some(Refine::Exact(var.clone(), Val::Null));
+    }
+    let mut refs = Vec::new();
+    collect_refine(atom, then, &mut refs);
+    if refs.len() == 1 { refs.pop() } else { None }
+}
+
+/// The [`Certainty`] that every value the fact admits passes the refinement: the twin of
+/// [`pred_holds_on_fact`] for the comparison vocabulary, asked of what a guard left
+/// (`crate::exact_guard`). No branch is decided by it.
+///
+/// [`pred_holds_on_fact`]: crate::predicates::pred_holds_on_fact
+pub(crate) fn refine_holds_on_fact(r: &Refine, f: &Fact) -> Certainty {
+    match r {
+        Refine::Exact(_, v) if states_float(v) => Certainty::Maybe,
+        Refine::Exact(_, v) => match f {
+            Fact::Singleton(only) if only == v => Certainty::Yes,
+            _ if f.admits(v) => Certainty::Maybe,
+            _ => Certainty::No,
+        },
+        Refine::NotNull(of) => refine_holds_on_fact(&Refine::Exact(of.clone(), Val::Null), f).not(),
+        Refine::Exclude(of, v) => {
+            refine_holds_on_fact(&Refine::Exact(of.clone(), v.clone()), f).not()
+        }
+        Refine::Truthy(_) => f.truthy(),
+        Refine::IntRange(_, range) => match f {
+            Fact::Refined {
+                base: Base::Int,
+                refinement: Refinement::Int(have),
+                nullable: false,
+            } => match have.intersect(*range) {
+                None => Certainty::No,
+                Some(_) => Certainty::from_opt(range.contains_range(*have).then_some(true)),
+            },
+            _ => Certainty::Maybe,
+        },
+    }
+}
+
+/// [`refine_holds_on_fact`] of a declared arm: through the fact the arm is, where the value
+/// domain spells one, else by membership (`null` is no `User`).
+pub(crate) fn refine_holds_on_arm(r: &Refine, arm: &ContractTy) -> Certainty {
+    if let Some(fact) = steins_contract::to_fact(arm) {
+        return refine_holds_on_fact(r, &fact);
+    }
+    let admits = |v: &Val| match steins_contract::admits_val(arm, v) {
+        Certainty::No => Certainty::No,
+        _ => Certainty::Maybe,
+    };
+    match r {
+        Refine::Exact(_, v) if !states_float(v) => admits(v),
+        Refine::NotNull(_) => admits(&Val::Null).not(),
+        Refine::Exclude(_, v) if !states_float(v) => admits(v).not(),
+        _ => Certainty::Maybe,
+    }
+}
+
+/// Whether `===` against `v` compares a float, which the value domain does by its bits and
+/// PHP by its value (`0.0 === -0.0`, `NAN !== NAN`).
+pub(crate) fn states_float(v: &Val) -> bool {
+    match v {
+        Val::Float(_) => true,
+        Val::Array(entries) => entries.iter().any(|(_, v)| states_float(v)),
+        _ => false,
+    }
+}
+
 /// Reconstruct the value-position [`ArgValue`] a guard condition's call operand
 /// denotes (issue #421) — the same shape [`ArgValue::Call`]/[`ArgValue::MethodCall`]
 /// carry, built from the trace IR's own [`CallExpr`] rather than re-parsed, so a
@@ -1250,7 +1326,7 @@ pub(crate) fn apply_refinements(
                     leave_empty_domain(env, store, var);
                     continue;
                 }
-                let bits = name_bits(var, env, store);
+                let guarded = is_guarded(var, env, store);
                 env.insert(
                     var.clone(),
                     Known::value_strat(
@@ -1261,7 +1337,7 @@ pub(crate) fn apply_refinements(
                     ),
                 );
                 store.unbind_pinned(var);
-                bits.mark(var, env, store);
+                mark_guarded(guarded, var, env, store);
             }
             Refine::NotNull(var) => refine_fact(env, var, stratum, clear_null),
             Refine::Exclude(var, val) => {
