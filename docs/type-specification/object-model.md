@@ -199,7 +199,8 @@ proof-layer id an exact receiver gets. A `@param`/`@var` claim is `Asserted`, so
 lane with any docblock-derived arm is `phpdoc.undefined-method` on the contract
 layer. The minimum stratum over the surviving arms picks between the two, which
 means one unverified arm in a union is enough to keep the whole finding
-contract-grade.
+contract-grade. A native arm the docblock leaves out (`@param User $v` over
+`User|Guest $v`) counts as unverified in the same way, when it may hold the method.
 
 An arm that is never an object does not take the lane out of scope: `null` (unless the
 call is `?->`), a scalar and an array fail the call too, so `?User $u` lacking the method

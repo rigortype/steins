@@ -19,7 +19,9 @@ use crate::contract::{
 };
 use crate::cx::Cx;
 use crate::dump::SHAPE_REFINED;
-use crate::env::{ContractArm, Known, Store, Stratum, absorb_contract_arms, val_of};
+use crate::env::{
+    ContractArm, Cut, Known, Store, Stratum, absorb_contract_arms, cut_arms, val_of,
+};
 use crate::existence::apply_member_guard_narrowing;
 use crate::fold::Folder;
 use crate::return_arms::native_arms;
@@ -127,8 +129,10 @@ pub(crate) fn expand_enum_case_arms(cx: &Cx, arms: &mut Vec<ContractArm>) {
             _ => None,
         };
         match expanded {
-            Some((fqn, cases)) => out.extend(cases.into_iter().map(|case| {
-                ContractArm::new(ContractTy::EnumCase { enum_fqn: fqn.clone(), case }, Stratum::Verified)
+            // Each case arm keeps what the class arm carries, the record above all.
+            Some((fqn, cases)) => out.extend(cases.into_iter().map(|case| ContractArm {
+                ty: ContractTy::EnumCase { enum_fqn: fqn.clone(), case },
+                ..arm.clone()
             })),
             None => out.push(arm),
         }
@@ -1078,15 +1082,15 @@ pub(crate) fn subtract_contract_lane_at(
             None => {}
         }
         let mut changed = false;
-        // Whether the lane, before this subtraction, was held on Verified premises
-        // alone — the question the emptied-lane rule asks (issue #429).
-        let all_verified = arms.iter().all(|a| a.stratum == Stratum::Verified);
-        let mut deleted: Vec<steins_contract::ContractTy> = Vec::new();
-        arms.retain_mut(|a| match normalize::subtract_arm(sub, &a.ty, oracle) {
+        // The survivors keep their stratum (they are the declared type's own arms), and
+        // carry what a docblock deleted beside them (issue #1107, decision 9 of #1114): a
+        // runtime test that also deletes a recorded arm clears it.
+        let claimed = guard_stratum == Stratum::Asserted;
+        let left = |ty: &ContractTy| normalize::subtract_arm(sub, ty, oracle);
+        let cut = cut_arms(arms, claimed, &left, |a| match left(&a.ty) {
             normalize::ArmFate::Survives => true,
             normalize::ArmFate::Dies => {
                 changed = true;
-                deleted.push(a.ty.clone());
                 false
             }
             normalize::ArmFate::Narrows(narrowed) => {
@@ -1095,17 +1099,7 @@ pub(crate) fn subtract_contract_lane_at(
                 true
             }
         });
-        // The survivors keep their stratum (they are the declared type's own arms), and
-        // carry what a docblock deleted beside them (issue #1107, decision 9 of #1114): a
-        // runtime test that also deletes a recorded arm clears it.
-        for a in arms.iter_mut() {
-            if guard_stratum == Stratum::Asserted {
-                deleted.iter().for_each(|d| a.record_asserted_deleted(d));
-            } else {
-                a.clear_deleted_by(sub, oracle);
-            }
-        }
-        settle_lane(store, var, all_verified, changed);
+        settle_lane(store, var, &cut, changed);
         landed = changed;
     }
     landed
@@ -1119,19 +1113,19 @@ pub(crate) fn delete_contract_arms(store: &mut Store, var: &str, dead: &[bool]) 
     if !dead.iter().any(|d| *d) || dead.len() != arms.len() {
         return false;
     }
-    let all_verified = arms.iter().all(|a| a.stratum == Stratum::Verified);
     let mut i = 0;
-    arms.retain(|_| {
+    // The caller judged the arms, not the recorded types, so every one stays.
+    let cut = cut_arms(arms, false, &|_| normalize::ArmFate::Survives, |_| {
         i += 1;
         !dead[i - 1]
     });
-    settle_lane(store, var, all_verified, true);
+    settle_lane(store, var, &cut, true);
     true
 }
 
 /// What follows an arm-wise change to `var`'s contract lane: the emptied carrier and
 /// the [`Store::narrowed`] mark.
-fn settle_lane(store: &mut Store, var: &str, all_verified: bool, changed: bool) {
+pub(crate) fn settle_lane(store: &mut Store, var: &str, cut: &Cut, changed: bool) {
     // The emptied carrier (ADR-0052 §2). An all-`Verified` lane subtracted to
     // nothing is **kept, empty**, so [`Store::contract_emptied`] can read it:
     // every arm was a runtime-enforced alternative and every subtrahend that
@@ -1143,7 +1137,13 @@ fn settle_lane(store: &mut Store, var: &str, all_verified: bool, changed: bool) 
     // A lane holding any `Asserted` arm keeps the landed fallback and drops to
     // no-fact: emptying a docblock's claim proves nothing, and a consumer must
     // not read a lying `@param` as an exhaustion.
-    if !all_verified && store.contract.get(var).is_some_and(Vec::is_empty) {
+    //
+    // So does one whose arms are all `Verified` while a docblock alone keeps another
+    // type off it that the guard lets through (issue #1289): `@param int|null` over
+    // `Foo|int|null`, inside `instanceof Foo`. The lane is out of arms, and a value is
+    // here.
+    let exhausted = cut.all_verified && !cut.reached_off_lane;
+    if !exhausted && store.contract.get(var).is_some_and(Vec::is_empty) {
         store.contract.remove(var);
     }
     if changed {
