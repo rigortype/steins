@@ -30,6 +30,7 @@ mod short_open_tag;
 mod site_oracle;
 mod smoke;
 mod spread_argument_flatten;
+mod statement_uses;
 mod terminality;
 mod trace_stmt_lowering;
 mod unset_seed_presence;

@@ -37,6 +37,7 @@ use crate::lower_stmt::{
     push_byref_captures, scan_guard_chain_no_default, scan_opaque, scan_string_contexts,
     subtree_has_function_exit, with_heap_fill,
 };
+use crate::lower_uses::{statement_uses, uses_of};
 use crate::names::{RefResolver, ctx_of};
 use crate::stack_guard;
 use crate::{bytes_to_string, children, strip_dollar, to_span};
@@ -577,6 +578,7 @@ fn build_hook_expr_scope(
                 suspends: false,
                 writes_through: None,
                 read_positions: reads,
+                uses: uses_of(&[node]),
             };
             with_heap_fill(stmt, &node, &[expr])
         }
@@ -592,6 +594,7 @@ fn build_hook_expr_scope(
                 end: expr_end(expr),
                 has_terminator: subtree_has_function_exit(&node),
                 read_positions: read_positions_of_expr(expr, &base.kind),
+                uses: statement_uses(expr),
                 ..base
             };
             with_heap_fill(stmt, &node, &[expr])
@@ -1926,6 +1929,7 @@ fn build_closure_scope_from_arrow(
         suspends: false,
         writes_through: None,
         read_positions: reads,
+        uses: uses_of(&[Node::Expression(af.expression)]),
     };
     let ret = with_heap_fill(ret, &Node::Expression(af.expression), &[af.expression]);
     let mut opaque = Vec::new();

@@ -3968,6 +3968,80 @@ pub struct Stmt {
     /// arm). Boxed so the common empty case costs one word per statement; read it through
     /// [`Self::read_positions`] and [`Self::read_calls`].
     pub read_positions: Option<Box<ReadSet>>,
+    /// What this statement's own evaluation does to the frame's locals (ADR-0110) — see
+    /// [`LocalUses`]; `None` when it writes none in an expression, hands none to a call and
+    /// runs no call. A structured construct's headers carry theirs ([`Header::eval`]), so
+    /// it has one only where it was hoisted out of a statement: that statement's record.
+    pub uses: Option<Box<LocalUses>>,
+}
+
+/// What evaluating a statement does to the frame's locals, as the fact-liveness gate reads
+/// it (ADR-0110): the syntax layer records positions and spellings, and the walk asks each
+/// callee whether it takes the argument by reference.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct LocalUses {
+    /// The locals an embedded expression writes, a call is handed, or an `unset` drops, in
+    /// first-occurrence order. A local the statement only reads is not here.
+    pub names: Vec<LocalUse>,
+    /// How many calls the evaluation makes: every function, method and static call, `new`,
+    /// pipe, `include` and `eval`, whatever its spelling.
+    pub calls: u32,
+    /// Whether it calls `get_defined_vars()`, whose result shares the cell of every local
+    /// that is a reference.
+    pub takes_frame: bool,
+}
+
+/// One local of a [`LocalUses`] record.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct LocalUse {
+    /// The variable's name, without the leading `$`.
+    pub name: String,
+    /// How often the evaluation mentions it: every read, every write in an expression, every
+    /// capture by a closure. The target of a statement-level `$v = …` is not counted, since
+    /// it is written once everything else has run.
+    pub mentions: u32,
+    /// Whether an embedded assignment, increment or destructuring writes it.
+    pub written: bool,
+    /// Whether the statement is an `unset` of the variable itself.
+    pub unset: bool,
+    /// Every call argument it is handed as, itself or as the root of an offset chain.
+    pub handed: Vec<Handed>,
+}
+
+/// One argument position a local is handed at.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct Handed {
+    pub to: HandedTo,
+    pub slot: HandedSlot,
+}
+
+/// The callee of a [`Handed`] argument.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum HandedTo {
+    /// A statically named function.
+    Function(NameRef),
+    /// The constructor of a named class.
+    New(NameRef),
+    /// The instance or static call at this span ([`Scope::method_call_at`]).
+    Method(Span),
+    /// A call through a value, a constructor nothing names, a partial application.
+    Unknown,
+}
+
+/// Which parameter a [`Handed`] argument fills.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum HandedSlot {
+    /// The 0-based positional index.
+    Position(u32),
+    /// The named parameter.
+    Named(String),
+    /// An unpacked argument, or one after it: any of them.
+    Unknown,
 }
 
 /// The functions the analyzer folds as **existence guards** (ADR-0049 §4 / N3, issues #198
@@ -4094,6 +4168,38 @@ impl StmtKind {
         }
     }
 
+    /// Whether the walk enters this statement's sub-traces, each statement of which carries
+    /// its own records; the construct itself evaluates only its [`Self::headers`].
+    #[must_use]
+    pub fn is_structured(&self) -> bool {
+        matches!(
+            self,
+            Self::If { .. }
+                | Self::Match { .. }
+                | Self::While { .. }
+                | Self::For { .. }
+                | Self::Foreach { .. }
+                | Self::DoWhile { .. }
+                | Self::Try { .. }
+        )
+    }
+
+    /// Every header a structured statement evaluates itself, in source order.
+    #[must_use]
+    pub fn headers(&self) -> Vec<&Header> {
+        match self {
+            Self::If { heads, .. } => heads.iter().collect(),
+            Self::Match { head, arms, .. } => {
+                std::iter::once(head).chain(arms.iter().map(|a| &a.head)).collect()
+            }
+            Self::For { head, step, .. } => vec![head, step],
+            Self::While { head, .. } | Self::DoWhile { head, .. } | Self::Foreach { head, .. } => {
+                vec![head]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Every sub-trace this statement carries, in source order: an `if`'s branches,
     /// a `match`'s arms, a loop's `init` and body, a `try`'s block, catch bodies
     /// and `finally`. Empty for a leaf statement.
@@ -4152,6 +4258,7 @@ impl Stmt {
             suspends: false,
             writes_through: None,
             read_positions: None,
+            uses: None,
         }
     }
 
@@ -4229,7 +4336,8 @@ pub struct ReadPosition {
 /// such a statement does to the env: a no-op kind ([`StmtKind::Echo`] with no calls)
 /// carrying the header's read positions, its guard regions, the names it may rebind and
 /// the calls it runs, which are exactly what the read-position consumers read off a
-/// statement. `None` when the header records no read position, which is most headers.
+/// statement, and [`Stmt::uses`]. `None` when the header records neither a read position
+/// nor a use of a local.
 /// `span` is the header's own extent (from its first expression to its last), always set:
 /// a header after a condition decided true is marked dead by it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

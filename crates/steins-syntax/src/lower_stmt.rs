@@ -15,9 +15,9 @@ use mago_syntax::cst::{
 use crate::ast::{
     AppendStmt, ArgValue, ArmLanding, ArrayKey, ArrayLiteralElement, ArrayLiteralSite,
     BinaryOperandOp, BodyEnd, CallExpr, Callee, ClosureRef, CondExpr, CondOperand, ForeachBodyShape,
-    ForeachSite, Header, InvalidatedVar, MatchArmT, NameRef, NamedArg, OpaqueConstruct, OpaqueSite,
-    OperandSite, OperandSiteKind, OperandSpan, PrevStmt, Receiver, RunArg, RunCall, Runs,
-    SUPERGLOBALS, Span, Stmt, StmtKind, StringContextKind, StringContextSite, UnaryOperandOp,
+    ForeachSite, Header, InvalidatedVar, LocalUses, MatchArmT, NameRef, NamedArg, OpaqueConstruct,
+    OpaqueSite, OperandSite, OperandSiteKind, OperandSpan, PrevStmt, Receiver, RunArg, RunCall,
+    Runs, SUPERGLOBALS, Span, Stmt, StmtKind, StringContextKind, StringContextSite, UnaryOperandOp,
 };
 use crate::lower_expr::{
     append_base, assert_stmt_cond, const_key_offset, const_key_offset_path, const_prop_fetch_of,
@@ -37,6 +37,9 @@ use crate::lower_pure::{is_pure_expr, is_pure_statement};
 use crate::lower_scope::node_is_generator;
 use crate::lower_jump::{arm_landing, body_has_jump, ends_own_switch, jump_level};
 use crate::lower_try::{lower_try, try_end};
+use crate::lower_uses::{
+    anonymous_class_ref_args, fill_statement_uses, offset_root, statement_uses, uses_of,
+};
 use crate::memo::{self, TryScan};
 use crate::names::name_ref;
 use crate::utf8_loss;
@@ -59,6 +62,7 @@ pub(crate) fn lower_stmt(s: &Statement<'_>, out: &mut Vec<Stmt>) {
     // placed ahead of the statement that consumes its result (issue #430). The
     // consuming statement is lowered below exactly as before — this adds a walk,
     // never a value.
+    let hoisted = out.len();
     value_position_matches(s, out);
     let stmt_span = to_span(s.span());
     let stmt = match s {
@@ -184,7 +188,18 @@ pub(crate) fn lower_stmt(s: &Statement<'_>, out: &mut Vec<Stmt>) {
         }
         stmt.writes_through = (!writes.is_empty()).then(|| Box::new(writes));
     }
+    fill_statement_uses(&mut stmt, s);
+    // A `match` hoisted out of this statement runs its arms among the statement's own
+    // reads and writes, so it is entered under the statement's record (ADR-0110).
+    hand_uses(&mut out[hoisted..], stmt.uses.as_deref());
     out.push(stmt);
+}
+
+/// Give every entry hoisted out of a statement that statement's [`Stmt::uses`].
+fn hand_uses(hoisted: &mut [Stmt], uses: Option<&LocalUses>) {
+    for entry in hoisted {
+        entry.uses = uses.cloned().map(Box::new);
+    }
 }
 
 /// The expressions a statement evaluates itself, before or instead of any nested
@@ -1072,7 +1087,7 @@ pub(crate) fn named_call(expr: &Expression<'_>) -> Option<CallExpr> {
 /// `exprs` in evaluation order (ADR-0104's S4 amendment). The header is lowered as the
 /// expression statement it would be, with a no-op kind, so the read-position consumers
 /// read it as they read a statement: its positions, guard regions, rebound names and the
-/// calls it runs. No `eval` when it records no read position.
+/// calls it runs. No `eval` when it records no read position and does nothing to a local.
 pub(crate) fn header_of(exprs: &[&Expression<'_>]) -> Header {
     let span = match (exprs.first(), exprs.last()) {
         (Some(first), Some(last)) => {
@@ -1081,9 +1096,12 @@ pub(crate) fn header_of(exprs: &[&Expression<'_>]) -> Header {
         _ => Span { start: 0, end: 0 },
     };
     let kind = StmtKind::Echo(Vec::new());
-    let Some(read_positions) = read_positions_of_exprs(exprs, &kind) else {
+    let nodes: Vec<Node<'_, '_>> = exprs.iter().map(|e| Node::Expression(e)).collect();
+    let uses = uses_of(&nodes);
+    let read_positions = read_positions_of_exprs(exprs, &kind);
+    if read_positions.is_none() && uses.is_none() {
         return Header::none(span);
-    };
+    }
     let mut invalidated = Vec::new();
     let mut runs = Runs::default();
     let mut guards = Vec::new();
@@ -1094,6 +1112,11 @@ pub(crate) fn header_of(exprs: &[&Expression<'_>]) -> Header {
         scan_runs(&node, &mut runs);
         scan_guard_regions(&node, &mut guards);
     }
+    // The sweep judges a header's guard regions with its read positions, as before a
+    // header without any had a record.
+    if read_positions.is_none() {
+        guards.clear();
+    }
     if runs.other {
         runs.functions = Vec::new();
         runs.constructs = Vec::new();
@@ -1102,7 +1125,8 @@ pub(crate) fn header_of(exprs: &[&Expression<'_>]) -> Header {
         span,
         runs,
         guards,
-        read_positions: Some(read_positions),
+        read_positions,
+        uses,
         ..Stmt::lowered(kind, invalidated)
     };
     Header { span, eval: Some(Box::new(stmt)) }
@@ -1423,7 +1447,9 @@ fn lower_expr_position(expr: &Expression<'_>) -> Vec<Stmt> {
         value_position: true,
         ..st
     };
-    let st = Stmt { read_positions: read_positions_of_expr(expr, &st.kind), ..st };
+    let uses = if st.kind.is_structured() { None } else { statement_uses(expr) };
+    hand_uses(&mut out, uses.as_deref());
+    let st = Stmt { read_positions: read_positions_of_expr(expr, &st.kind), uses, ..st };
     out.push(with_heap_fill(st, &Node::Expression(expr), &[expr]));
     out
 }
@@ -2277,6 +2303,10 @@ fn collect_call_vars_walk(node: &Node<'_, '_>, out: &mut Vec<String>) {
             }
         }
     }
+    if let Node::AnonymousClass(ac) = node {
+        let names = anonymous_class_ref_args(ac).into_iter().filter_map(offset_root);
+        merge_names(out, &names.collect::<Vec<_>>());
+    }
     for child in children(node) {
         collect_call_vars_walk(&child, out);
     }
@@ -2373,6 +2403,13 @@ fn scan_invalidated(node: &Node<'_, '_>, out: &mut Vec<InvalidatedVar>, nested: 
                 };
                 note_occurrence(out, var, site);
             }
+        }
+    }
+    // `new class($v) {…}`: a constructor that may take `&$v` rebinds it, and no site can
+    // name a class the index never sees.
+    if let Node::AnonymousClass(ac) = node {
+        for name in anonymous_class_ref_args(ac).into_iter().filter_map(offset_root) {
+            note_occurrence(out, name, None);
         }
     }
     for child in children(node) {
