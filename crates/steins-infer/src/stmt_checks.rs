@@ -434,6 +434,25 @@ pub(crate) fn check_return_value(
         out.push(cx.return_diagnostic(span.start, lit, enforced_top_spelling(*top), display));
         native_fired = true;
     }
+    // The abstract rung (ADR-0081 §8's 2026-08-27 amendment, issue #537), placed where
+    // its argument twin is: after the native proof had its chance, so a definite No is
+    // never shadowed by the weaker claim about the same `return`. Its own definite
+    // verdict (ADR-0109) counts as the native proof; its possibly grade rides beside the
+    // phpdoc contract check rather than ahead of it, since the two judge different
+    // declarations.
+    let mut abstract_finding = Vec::new();
+    if !native_fired
+        && let Some((ret, display)) = w.ret_info
+    {
+        let (judged, env, store) = match &virt {
+            Some(v) => (&v.slot, &v.env, &v.store),
+            None => (value, env, store),
+        };
+        native_fired = check_maybe_return_mismatch(
+            cx, ret, display, judged, value, env, store, scope.poisoned, span.start,
+            &mut abstract_finding,
+        );
+    }
     if !native_fired
         && let Some((pret, display)) = w.ret_phpdoc
     {
@@ -461,22 +480,7 @@ pub(crate) fn check_return_value(
             });
         }
     }
-    // The possibly-grade sibling (ADR-0081 §8's 2026-08-27 amendment, issue #537),
-    // placed where its argument twin is: after the native proof had its chance, so a
-    // definite No is never shadowed by the weaker claim about the same `return`. It
-    // rides beside the phpdoc contract check rather than behind it, since the two
-    // judge different declarations.
-    if !native_fired
-        && let Some((ret, display)) = w.ret_info
-    {
-        let (judged, env, store) = match &virt {
-            Some(v) => (&v.slot, &v.env, &v.store),
-            None => (value, env, store),
-        };
-        check_maybe_return_mismatch(
-            cx, ret, display, judged, value, env, store, scope.poisoned, span.start, out,
-        );
-    }
+    out.append(&mut abstract_finding);
 }
 
 /// The `@return` contract's violation for one returned value, rendered for the

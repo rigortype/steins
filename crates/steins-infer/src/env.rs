@@ -755,6 +755,11 @@ pub(crate) struct Store {
     /// reference, so neither [`Self::release`] nor [`Self::clear`] ends it; `unset($v)`
     /// does. A join takes the union.
     pub(crate) exposed: HashSet<String>,
+    /// The walk has passed a **condition point** ([`crate::condition_point`]): the bit of a
+    /// name that holds neither a fact nor a lane, and of a call's result, which may be what
+    /// the condition tested. A property of the path, so [`Self::clear`] leaves it; a join
+    /// takes the union, and a join every live side reaches hands the earlier answer back.
+    pub(crate) past_condition: bool,
 }
 
 /// A condition a variable holds the result of (see [`Store::guard_vars`]).
@@ -910,6 +915,9 @@ pub(crate) struct ContractArm {
     /// over no native hint, which no engine check backs. Under a hint every value is in an
     /// arm or in the record, so a lane that loses both holds none, whatever its strata.
     pub(crate) open: bool,
+    /// [`Known::guarded`] for a lane: the walk has passed a condition point whose guard did
+    /// not decide the name since the lane was seeded. A merge of arms takes the union.
+    pub(crate) guarded: bool,
 }
 
 /// The two records of a [`ContractArm`].
@@ -942,6 +950,7 @@ impl ContractArm {
             unspelled: Vec::new(),
             off_lane: None,
             open: stratum == Stratum::Asserted,
+            guarded: false,
         }
     }
 
@@ -1008,6 +1017,7 @@ impl ContractArm {
     /// [`Self::unspelled`]): the record of the arm two copies merge into. A record only
     /// weakens a finding, so a path that may have lied keeps it.
     fn join_records(&mut self, other: &ContractArm) {
+        self.guarded |= other.guarded;
         for d in &other.asserted_deleted {
             self.record_asserted_deleted(d);
         }
@@ -1119,6 +1129,7 @@ fn off_lane_arms(dead: &[ContractArm], closed: bool) -> Vec<ContractArm> {
             let mut arm = ContractArm::new(ty.clone(), stratum);
             arm.off_lane = Some(record);
             arm.open = !closed;
+            arm.guarded = dead.iter().any(|d| d.guarded);
             out.push(arm);
         }
     }
@@ -1433,6 +1444,15 @@ impl Store {
         arms.iter().any(|a| a.off_lane.is_none()).then_some(arms)
     }
 
+    /// The [`Known::guarded`] bit of `var`'s lane, or [`Self::past_condition`] where it has
+    /// none.
+    pub(crate) fn path_guarded(&self, var: &str) -> bool {
+        self.contract
+            .get(var)
+            .filter(|arms| !arms.is_empty())
+            .map_or(self.past_condition, |arms| arms.iter().any(|a| a.guarded))
+    }
+
     /// Whether `var`'s declared lane has been **subtracted to nothing** on this
     /// branch (issue #429): the lane exists, every arm it held was `Verified`, and
     /// the guards on the way here deleted all of them — so no value of `var`
@@ -1706,24 +1726,38 @@ pub(crate) struct Known {
     /// (see `oneof_guard`'s path rule). Set at the join, cleared by a rebinding, and
     /// kept by a narrowing the walk decided.
     pub(crate) thinned: bool,
+    /// The walk has passed a **condition point** since the fact was minted, and the guard
+    /// there did not decide this name (ADR-0109 §2, [`crate::condition_point`]): the
+    /// current point may be one no value of the fact reaches. Read by the abstract
+    /// every-arm verdict alone.
+    pub(crate) guarded: bool,
 }
 
 impl Known {
     /// A plain value binding at the `Verified` stratum (native seeds, literal
-    /// assignments, native-condition refinements — the common case).
+    /// assignments — the common case). A **mint**, as [`Self::value_strat`] and
+    /// [`Self::closure`] are: the path bits start clear, so a fact computed from an
+    /// existing binding is built with [`Self::derive`] instead (ADR-0109 §2.2).
     pub(crate) fn value(fact: Fact, line: u32, bound: Option<String>) -> Self {
-        Known { fact: Some(fact), line, bound, closure: None, stratum: Stratum::Verified, thinned: false }
+        Known { fact: Some(fact), line, bound, closure: None, stratum: Stratum::Verified, thinned: false, guarded: false }
     }
 
     /// A plain value binding at an explicit stratum (derivation sites propagating
     /// `min(inputs)`, and the assert family binding `Asserted`).
     pub(crate) fn value_strat(fact: Fact, line: u32, bound: Option<String>, stratum: Stratum) -> Self {
-        Known { fact: Some(fact), line, bound, closure: None, stratum, thinned: false }
+        Known { fact: Some(fact), line, bound, closure: None, stratum, thinned: false, guarded: false }
+    }
+
+    /// This binding holding `fact` instead, at `stratum`: a refinement, a narrowing or an
+    /// update of what the name held. `thinned` and `guarded` describe the path to the
+    /// binding, not its fact, so they come along; a closure does not.
+    pub(crate) fn derive(&self, fact: Fact, bound: Option<String>, stratum: Stratum) -> Self {
+        Known { fact: Some(fact), bound, closure: None, stratum, ..self.clone() }
     }
 
     /// A closure binding (no scalar fact; a closure is never assert-derived).
     pub(crate) fn closure(cv: ClosureVal, line: u32) -> Self {
-        Known { fact: None, line, bound: None, closure: Some(cv), stratum: Stratum::Verified, thinned: false }
+        Known { fact: None, line, bound: None, closure: Some(cv), stratum: Stratum::Verified, thinned: false, guarded: false }
     }
 
     /// The single proven value, when the fact is a `Singleton` (converted back to
@@ -1927,7 +1961,9 @@ pub(crate) fn join_envs(
         });
         if all_same {
             let mut known = Known::closure(cv0.clone(), k0.line);
-            known.thinned = k0.thinned || rest.iter().any(|(be, _)| be.get(name).is_some_and(|k| k.thinned));
+            let held = || rest.iter().filter_map(|(be, _)| be.get(name));
+            known.thinned = k0.thinned || held().any(|k| k.thinned);
+            known.guarded = k0.guarded || held().any(|k| k.guarded);
             env.insert(name.clone(), known);
         }
     }
@@ -1963,13 +1999,14 @@ pub(crate) fn join_envs(
         // element. Provenance (line/bound) comes from the first branch holding an
         // env fact — the names set guarantees one exists.
         let mut stratum = Stratum::Verified;
-        let mut thinned = false;
+        let (mut thinned, mut guarded) = (false, false);
         let mut provenance: Option<(u32, Option<String>)> = None;
         let mut ok = true;
         for (be, bs) in &all {
             let (f, s) = match be.get(name).filter(|k| k.fact.is_some()) {
                 Some(k) => {
                     thinned |= k.thinned;
+                    guarded |= k.guarded;
                     if provenance.is_none() {
                         provenance = Some((k.line, k.bound.clone()));
                     }
@@ -1980,7 +2017,10 @@ pub(crate) fn join_envs(
                     break;
                 }
                 None => match lane_claim(bs, name) {
-                    Some(claim) => claim,
+                    Some(claim) => {
+                        guarded |= bs.path_guarded(name);
+                        claim
+                    }
                     None => {
                         ok = false;
                         break;
@@ -2005,6 +2045,7 @@ pub(crate) fn join_envs(
         {
             let mut known = Known::value_strat(fact, line, bound, stratum);
             known.thinned = thinned;
+            known.guarded = guarded;
             env.insert(name.clone(), known);
         }
     }
@@ -2235,23 +2276,7 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
         .cloned()
         .collect();
 
-    // Member lane: a var survives only if present in every branch; its `yes`/`no`
-    // sets are the INTERSECTION across branches (a bound holds after the merge only
-    // if it held on every path). An emptied Member is dropped (no-fact).
-    let mut members: HashMap<String, Member> = HashMap::new();
-    for (var, m0) in &first.members {
-        let others: Vec<&Member> = rest.iter().filter_map(|s| s.members.get(var)).collect();
-        if others.len() != rest.len() {
-            continue;
-        }
-        let yes: Vec<String> =
-            m0.yes.iter().filter(|c| others.iter().all(|o| o.yes.contains(c))).cloned().collect();
-        let no: Vec<String> =
-            m0.no.iter().filter(|c| others.iter().all(|o| o.no.contains(c))).cloned().collect();
-        if !(yes.is_empty() && no.is_empty()) {
-            members.insert(var.clone(), Member { yes, no });
-        }
-    }
+    let members = join_members(first, rest);
 
     // Enum-case lane (issue #631): kept where every branch holds the same case.
     let cases: HashMap<String, CaseProps> = first
@@ -2309,7 +2334,29 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
             .chain(rest.iter().copied())
             .find_map(|s| s.reader.clone()),
         exposed: join_exposed(first, rest),
+        past_condition: first.past_condition || rest.iter().any(|s| s.past_condition),
     }
+}
+
+/// The member lane of a join: a var survives only if present in every branch; its `yes`/`no`
+/// sets are the INTERSECTION across branches (a bound holds after the merge only if it held
+/// on every path). An emptied Member is dropped (no-fact).
+fn join_members(first: &Store, rest: &[&Store]) -> HashMap<String, Member> {
+    let mut members: HashMap<String, Member> = HashMap::new();
+    for (var, m0) in &first.members {
+        let others: Vec<&Member> = rest.iter().filter_map(|s| s.members.get(var)).collect();
+        if others.len() != rest.len() {
+            continue;
+        }
+        let yes: Vec<String> =
+            m0.yes.iter().filter(|c| others.iter().all(|o| o.yes.contains(c))).cloned().collect();
+        let no: Vec<String> =
+            m0.no.iter().filter(|c| others.iter().all(|o| o.no.contains(c))).cloned().collect();
+        if !(yes.is_empty() && no.is_empty()) {
+            members.insert(var.clone(), Member { yes, no });
+        }
+    }
+    members
 }
 
 /// The exposed names of a join: a reference held on one path may be held after it.

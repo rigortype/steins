@@ -14,6 +14,7 @@ use steins_syntax::{ArgValue, CallExpr, CmpOp, CondExpr, CondOperand, Span};
 use crate::array_out_state::array_push_written_fact;
 use crate::fold::Folder;
 use crate::cond::eval_cmp;
+use crate::condition_point::name_bits;
 use crate::cx::Cx;
 use crate::dump::SHAPE_REFINED;
 use crate::env::{
@@ -701,11 +702,12 @@ pub(crate) fn mint_collapsed_shape(var: &str, env: &mut HashMap<String, Known>, 
     let Some(arms) = store.contract_arms(var) else { return };
     let Some(fact) = seed_shape_fact(arms) else { return };
     let line = env.get(var).map_or(0, |k| k.line);
-    env.insert(
-        var.to_owned(),
-        // `Asserted`, same reason entry-state seeding is (A-G9's corollary).
-        Known::value_strat(fact, line, Some(SHAPE_REFINED.to_owned()), Stratum::Asserted),
-    );
+    let bits = name_bits(var, env, store);
+    // `Asserted`, same reason entry-state seeding is (A-G9's corollary).
+    let mut known =
+        Known::value_strat(fact, line, Some(SHAPE_REFINED.to_owned()), Stratum::Asserted);
+    (known.thinned, known.guarded) = (bits.thinned, bits.guarded);
+    env.insert(var.to_owned(), known);
 }
 
 /// **The value lane's answer to a count guard** (issue #272): the fact that
@@ -781,11 +783,8 @@ fn refine_shape_fact(g: &ShapeGuard, env: &mut HashMap<String, Known>, witnessed
         && let Some(fact) = known.fact.as_ref()
         && let Some(next) = refuted_array_value(fact, *range)
     {
-        let (line, stratum) = (known.line, known.stratum);
-        env.insert(
-            g.var().to_owned(),
-            Known::value_strat(next, line, Some(SHAPE_REFINED.to_owned()), stratum),
-        );
+        let next = known.derive(next, Some(SHAPE_REFINED.to_owned()), known.stratum);
+        env.insert(g.var().to_owned(), next);
         return;
     }
     let Some(Fact::Shape { shape, nullable }) = &known.fact else { return };
@@ -899,11 +898,8 @@ fn refine_shape_fact(g: &ShapeGuard, env: &mut HashMap<String, Known>, witnessed
         ShapeGuard::Tag { .. } => None,
     };
     let Some(next) = next else { return };
-    let (line, stratum) = (known.line, known.stratum);
-    env.insert(
-        g.var().to_owned(),
-        Known::value_strat(next, line, Some(SHAPE_REFINED.to_owned()), stratum),
-    );
+    let next = known.derive(next, Some(SHAPE_REFINED.to_owned()), known.stratum);
+    env.insert(g.var().to_owned(), next);
 }
 
 // ---------------------------------------------------------------------------
@@ -1130,9 +1126,8 @@ pub(crate) fn apply_offset_write(
             let next = shape.write_at_unknown_key(key_class, slot.as_ref());
             env.insert(
                 base.to_owned(),
-                Known::value_strat(
+                known.derive(
                     Fact::Shape { shape: Box::new(next), nullable: *nullable },
-                    known.line,
                     Some(SHAPE_REFINED.to_owned()),
                     known.stratum.min(slot_stratum),
                 ),
@@ -1272,9 +1267,8 @@ pub(crate) fn apply_offset_write(
     };
     env.insert(
         base.to_owned(),
-        Known::value_strat(
+        known.derive(
             Fact::Shape { shape: Box::new(next), nullable: *nullable },
-            known.line,
             Some(SHAPE_REFINED.to_owned()),
             known.stratum.min(slot_stratum),
         ),
@@ -1357,9 +1351,8 @@ pub(crate) fn apply_offset_append(
     };
     env.insert(
         base.to_owned(),
-        Known::value_strat(
+        known.derive(
             next,
-            known.line,
             Some(SHAPE_REFINED.to_owned()),
             known.stratum.min(slot_stratum),
         ),

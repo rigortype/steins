@@ -214,7 +214,7 @@ fn fold_arg_emits_binding_specific_finding() {
     let src = "<?php\n\
         declare(strict_types=1);\n\
         function takesString(string $s): void {}\n\
-        function g(int $x): string {\n\
+        function g(mixed $x): string {\n\
             takesString($x);\n\
             return 'hi';\n\
         }\n\

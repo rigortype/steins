@@ -658,7 +658,7 @@ function mt(): void {
 declare(strict_types=1);
 function takes(string $s): void {}
 function mt(): void {
-    $f = function (int $x): void { takes($x); };
+    $f = function (int|string $x): void { takes($x); };
     match ($f) { 1 => $f(5), default => null };
 }
 ";

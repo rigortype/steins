@@ -23,6 +23,8 @@ fn run(body: &str) -> Vec<Diagnostic> {
 /// behaviour (#1145) this slice does not touch; e06/e07/e10/e41/e44/e46 are the `: int`
 /// twins and are unchanged.
 const REPORTS: &[(&str, &str)] = &[
+    // The type alone refuses every value (ADR-0109); silent before it.
+    ("e43", "function f(string $x): int { return $x; }"),
     ("e03", "enum E { case A; public function __debugInfo(): array { return \"invalid\"; } }"),
     ("e01", "enum E { case A; public function __debugInfo(): array { return \"invalid\"; } } E::A->__debugInfo();"),
     ("e02", "enum E { case A; public function __debugInfo(): array { return \"invalid\"; } } var_dump(E::A);"),
@@ -84,7 +86,6 @@ const SILENT: &[(&str, &str)] = &[
     ("e32", "enum E { case A; public function __get($n) { return 1; } }"),
     ("e60", "function f(): static|array { return \"x\"; }"),
     ("e47", "function f(): array { return \\PHP_EOL; } f();"),
-    ("e43", "function f(string $x): int { return $x; }"),
 ];
 
 #[test]

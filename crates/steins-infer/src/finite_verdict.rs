@@ -35,7 +35,15 @@
 //! OneOf                      some               Asserted       phpdoc.maybe-argument-mismatch /
 //!                                                              phpdoc.maybe-return-mismatch
 //! OneOf                      none               any            silent
-//! Union / Refined / General  all                any            silent (issue #291's ruling)
+//! Union / Refined / General  all                Verified       the same definite id: every value
+//!                                                              of the type throws (ADR-0109,
+//!                                                              which supersedes issue #291's
+//!                                                              silence). A `float` arm declines;
+//!                                                              behind a condition point it is
+//!                                                              the possibly grade
+//! Union / Refined / General  all                Asserted       phpdoc.maybe-argument-mismatch /
+//!                                                              phpdoc.maybe-return-mismatch
+//!                                                              (issue #1099)
 //! Union / Refined / General  some               any            the possibly grade, unchanged
 //! ```
 //!
@@ -46,7 +54,8 @@
 //! return 1;`), on a derived boolean or on an array holding it can end the paths of
 //! some members without the walk seeing which. A thinned set demotes the every-refused
 //! row to the possibly grade; the some-refused row is unchanged, and a narrowing the
-//! walk decided (`oneof_guard`) keeps the flag it had.
+//! walk decided (`oneof_guard`) keeps the flag it had. An abstract fact is demoted by its own
+//! flag, `Known::guarded` (`condition_point`), and this judgment reads `thinned` alone.
 //!
 //! Which carriers reach this judgment: a variable whose value lane holds the
 //! `OneOf`, and a call whose proven return summary is one (an argument `g($x)`, or
@@ -59,12 +68,12 @@
 //!
 //! [`is_type_error`]: crate::arg_check::is_type_error
 
-use steins_domain::Val;
+use steins_domain::{Base, Val};
 use steins_syntax::{ArgValue, NativeType, Param};
 
-use crate::arg_check::{implicit_null_accepted, is_type_error};
+use crate::arg_check::{AbstractArm, implicit_null_accepted, is_type_error};
 use crate::cx::Cx;
-use crate::env::{Stratum, arg_of_val, render_val};
+use crate::env::{ContractArm, Stratum, arg_of_val, render_val};
 use crate::guard_scan;
 use crate::project::Diagnostic;
 use crate::{
@@ -108,6 +117,47 @@ pub(crate) fn finite_verdict(
     } else {
         FiniteVerdict::Some(rejected)
     }
+}
+
+/// What an abstract fact whose **every** arm is rejected reports (ADR-0109 §2).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EveryGrade {
+    /// Every value that can reach the site raises a `TypeError`: the seam's definite id.
+    Definite,
+    /// The site is behind a condition point: the possibly grade, naming every arm.
+    Guarded,
+    /// An `Asserted` premise is a claim: the possibly grade's `phpdoc.*` twin (#1099).
+    Asserted,
+}
+
+/// Grade an abstract every-arm rejection by its premise, or `None` where it declines.
+///
+/// A `Verified` fact holds every value that reaches the point it was minted at, so a
+/// rejection of each is a `TypeError` wherever the site is reached whenever that point is.
+/// `guarded` says it may not be ([`crate::condition_point`]): the claim is then the possibly
+/// grade. Two premises support neither. A `float` arm does not denote what PHP's `float`
+/// does, since the value domain's admits integers. And `arms` whose record keeps a type off
+/// the lane on a docblock's word (`ContractArm::has_record`) are not every value there is.
+pub(crate) fn every_grade(
+    stratum: Stratum,
+    arms: &[ContractArm],
+    rejected: &[AbstractArm],
+    guarded: bool,
+) -> Option<EveryGrade> {
+    if stratum == Stratum::Asserted {
+        return Some(EveryGrade::Asserted);
+    }
+    if rejected.iter().any(|arm| arm.0 == Base::Float) || arms.iter().any(ContractArm::has_record)
+    {
+        return None;
+    }
+    Some(if guarded { EveryGrade::Guarded } else { EveryGrade::Definite })
+}
+
+/// The definite tail for a type: there is no folded value to name, so the message names
+/// the type every value of which is refused.
+pub(crate) fn every_value_clause(cx: &Cx, subject: &str) -> String {
+    format!("every value of {subject} raises a TypeError ({} mode)", mode_of(cx))
 }
 
 /// The members, spelled the way the message names the subject.
@@ -221,7 +271,8 @@ fn push_maybe_argument(
 }
 
 /// Judge a `OneOf` return. `shown` is the returned expression as written (`$b`, or
-/// `f(1)` for a call judged through its virtual binding).
+/// `f(1)` for a call judged through its virtual binding). Returns whether the
+/// **definite** finding was emitted, as [`check_oneof_argument`] does.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_oneof_return(
     cx: &Cx,
@@ -234,7 +285,7 @@ pub(crate) fn check_oneof_return(
     in_exiting_try: bool,
     span_start: u32,
     out: &mut Vec<Diagnostic>,
-) {
+) -> bool {
     let verdict = match finite_verdict(cx, ret, members, false, thinned) {
         // An Asserted fact rejected in every member is the possibly grade with every
         // member named (issue #1099), as at an argument; it declines in a `try` whose
@@ -242,14 +293,15 @@ pub(crate) fn check_oneof_return(
         // syntactic rule of `guard_scan` reads.
         FiniteVerdict::Every if stratum != Stratum::Verified => {
             if in_exiting_try || guard_scan::declines(cx, shown, span_start) {
-                return;
+                return false;
             }
             FiniteVerdict::Some(members.iter().map(render_val).collect())
         }
         v => v,
     };
+    let definite = matches!(verdict, FiniteVerdict::Every);
     let (id, message) = match verdict {
-        FiniteVerdict::Nothing => return,
+        FiniteVerdict::Nothing => return false,
         FiniteVerdict::Every => (
             RETURN_ID,
             format!(
@@ -289,4 +341,5 @@ pub(crate) fn check_oneof_return(
         facet: None,
         fix: None,
     });
+    definite
 }

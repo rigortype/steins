@@ -19,13 +19,14 @@ use crate::asserts::{
     guard_assert_kept_lanes,
 };
 use crate::cond::{eval_cmp, eval_cond, operand_values};
+use crate::condition_point::{self, Before, SideEntry, held, narrowed};
 use crate::conjunct_writes::mask_stale_conjuncts;
 use crate::contract::ProjectIsa;
 use crate::descent::escape_and_sweep_calls;
 use crate::enum_case_guard::{case_arm_verdict, unmodelled_match_cases};
 use crate::env::{CaseProps, ContractArm, Descent, Known, Store, Stratum, join_envs, val_of};
 use crate::existence::{existence_vouch, with_stored_conditions};
-use crate::oneof_guard::{collect_reads, mark_thinned, narrow_side, oneof_guards};
+use crate::oneof_guard::{OneOfGuard, collect_reads, mark_thinned, narrow_side, oneof_guards};
 use crate::out_params::{check_preg_pattern, seed_out_params, seed_produced_places};
 use crate::predicates::{apply_type_narrowing, pred_holds_on_fact, type_predicate};
 use crate::project::Diagnostic;
@@ -40,7 +41,7 @@ use crate::narrow::narrow_paths;
 use crate::rebind::top_level_rebind_risk;
 use crate::side_writes::{SideWrites, cond_writes, trace_writes};
 use crate::header_reads::{check_header, push_unseen};
-use crate::liveness;
+use crate::liveness::{self, Run};
 use crate::walk::{Flow, WalkCx, mark_dead, mark_dead_span, walk_trace};
 
 /// Record the side a decided guard skips as dead, so the env-free direct pass never reports
@@ -116,6 +117,9 @@ pub(crate) fn walk_if(
     let poisoned = w.scope.poisoned;
     // 0. The condition is a statement's evaluation, and passes the same gate (ADR-0110).
     let run = liveness::enter_header(w, folder, heads.first(), Some(cond), env, store);
+    if heads.first().is_some_and(Header::may_exit) {
+        condition_point::pass_exit(w, env, store);
+    }
     // 1. Evaluate the guard in the pre-branch env (short-circuit env refinement is
     // stage 2 — each condition sees the same entry env), with the suspect values a
     // one-sided join left: a verdict only marks code dead ([`Store::suspect`]).
@@ -218,6 +222,13 @@ pub(crate) fn walk_if(
     restore.retain(|(name, ..)| !run.may_rewrite(name, store));
     let mut untested_lanes = untested_lanes;
     untested_lanes.retain(|(name, ..)| !run.may_rewrite(name, store));
+    // Under an undecided guard each side starts at a condition point (ADR-0109 §2.1), a
+    // name the guard forgot and a side hands back included.
+    let undecided = verdict == Certainty::Maybe;
+    let mut before = Before::read(w, env, store);
+    if undecided {
+        restore.iter_mut().chain(&mut untested_lanes).for_each(|l| mark_held(l, &mut before));
+    }
 
     // 3. Walk the live branches on cloned envs, collecting those that fall through.
     let mut fell: Vec<(HashMap<String, Known>, Store)> = Vec::new();
@@ -227,13 +238,12 @@ pub(crate) fn walk_if(
     // top-level-only consumption into nested positions). Each carries whether the
     // call returned `true` on that branch. Specs apply at `Asserted` stratum (§5).
     if verdict != Certainty::No {
-        let mut benv = env.clone();
-        let mut bclasses = store.clone();
+        let (mut benv, mut bclasses) = (env.clone(), store.clone());
         forget_in_branch(&untested, &mut benv, &mut bclasses);
         keep_suspect(&untested_lanes, &benv, &mut bclasses);
         narrow_side(&guards, true, &mut benv);
-        apply_cond_side(w, folder, cond, true, &mut benv, &mut bclasses);
-        run.forget_narrowed(&mut benv, &mut bclasses);
+        let known = undecided.then_some(&guards[..]);
+        enter_side(w, folder, cond, true, known, &run, &mut benv, &mut bclasses);
         if walk_trace(w, folder, then_trace, &mut benv, &mut bclasses, descent, facts, true, out)
             == Flow::FellThrough
         {
@@ -243,13 +253,12 @@ pub(crate) fn walk_if(
     }
 
     if verdict != Certainty::Yes {
-        let mut benv = env.clone();
-        let mut bclasses = store.clone();
+        let (mut benv, mut bclasses) = (env.clone(), store.clone());
         forget_in_branch(&untested, &mut benv, &mut bclasses);
         keep_suspect(&untested_lanes, &benv, &mut bclasses);
         narrow_side(&guards, false, &mut benv);
-        apply_cond_side(w, folder, cond, false, &mut benv, &mut bclasses);
-        run.forget_narrowed(&mut benv, &mut bclasses);
+        let known = undecided.then_some(&guards[..]);
+        enter_side(w, folder, cond, false, known, &run, &mut benv, &mut bclasses);
         let rest = heads.get(1..).unwrap_or(&[]);
         let (b, bc) = (&mut benv, &mut bclasses);
         if walk_else(w, folder, elseifs, rest, else_trace, chain, b, bc, descent, facts, out)
@@ -272,9 +281,15 @@ pub(crate) fn walk_if(
     // may still read it (`if (T) { return; } if ($x === 'abc')`): the suspect each
     // side was seeded with survives only where nothing in the side dropped it, which
     // every write of the name does (and some statements that write no name do too).
-    if !rebinds && fell.len() == live {
-        let sides = Sides { then_trace, elseifs, else_trace };
-        hand_back_untested(w, &untested_lanes, &sides, verdict, &mut fell);
+    let unmark = undecided && !before.left(w) && before.worth_handing_back();
+    if !rebinds && fell.len() == live && (unmark || !untested_lanes.is_empty()) {
+        let writes = Sides { then_trace, elseifs, else_trace }.writes(w, verdict);
+        hand_back_untested(&untested_lanes, &writes, &mut fell);
+        if unmark {
+            for (benv, bstore) in &mut fell {
+                before.hand_back(&writes, benv, bstore);
+            }
+        }
     }
     // A live side that does not fall through is an exit the walk could not rule out:
     // every `OneOf` binding but the ones this guard decided member by member is
@@ -364,7 +379,7 @@ pub(crate) fn apply_cond_side(
 
 /// The branch lane's vocabularies over one path of a condition, in the order
 /// [`apply_cond_side`] documents.
-fn apply_branch_vocabularies(
+pub(crate) fn apply_branch_vocabularies(
     w: &WalkCx,
     folder: &mut dyn Folder,
     cond: &CondExpr,
@@ -665,6 +680,57 @@ struct Sides<'a> {
     else_trace: Option<&'a [Stmt]>,
 }
 
+impl Sides<'_> {
+    /// What the sides live under `verdict` may write, the later conditions included.
+    fn writes(&self, w: &WalkCx, verdict: Certainty) -> SideWrites {
+        let mut writes = SideWrites::default();
+        if verdict != Certainty::No {
+            trace_writes(w.cx, self.then_trace, &mut writes);
+        }
+        if verdict != Certainty::Yes {
+            for (c, t) in self.elseifs {
+                cond_writes(w.cx, c, &mut writes);
+                trace_writes(w.cx, t, &mut writes);
+            }
+            trace_writes(w.cx, self.else_trace.unwrap_or(&[]), &mut writes);
+        }
+        writes
+    }
+}
+
+/// Mark a held value as one behind a condition point, its own mark kept in `before`.
+fn mark_held((name, known, arms, _): &mut BranchScopedLanes, before: &mut Before) {
+    let mut was = false;
+    if let Some(k) = known {
+        was |= std::mem::replace(&mut k.guarded, true);
+    }
+    for a in arms.iter_mut().flatten() {
+        was |= std::mem::replace(&mut a.guarded, true);
+    }
+    before.hold(name, was);
+}
+
+/// Enter one side of an `if` on its own pair: the guard's narrowing, then the condition
+/// point of an undecided guard (`guards` is `None` under a decided one).
+#[allow(clippy::too_many_arguments)]
+fn enter_side(
+    w: &WalkCx,
+    folder: &mut dyn Folder,
+    cond: &CondExpr,
+    then: bool,
+    guards: Option<&[OneOfGuard]>,
+    run: &Run,
+    env: &mut HashMap<String, Known>,
+    store: &mut Store,
+) {
+    let entry = guards.map(|g| SideEntry::read(w, cond, then, g, env, store));
+    apply_cond_side(w, folder, cond, then, env, store);
+    run.forget_narrowed(env, store);
+    if let Some(entry) = entry {
+        entry.enter(w, folder, env, store);
+    }
+}
+
 /// Hand the tested values back at a join every live side reaches (issue #1110).
 ///
 /// A name goes back only if no live side may have written it: the test is the
@@ -672,23 +738,10 @@ struct Sides<'a> {
 /// by-reference call forgets a name exactly as an untouched side leaves it
 /// unbound. A withheld name keeps whatever suspect its sides left.
 fn hand_back_untested(
-    w: &WalkCx,
     untested_lanes: &[BranchScopedLanes],
-    sides: &Sides,
-    verdict: Certainty,
+    writes: &SideWrites,
     fell: &mut [(HashMap<String, Known>, Store)],
 ) {
-    let mut writes = SideWrites::default();
-    if verdict != Certainty::No {
-        trace_writes(w.cx, sides.then_trace, &mut writes);
-    }
-    if verdict != Certainty::Yes {
-        for (c, t) in sides.elseifs {
-            cond_writes(w.cx, c, &mut writes);
-            trace_writes(w.cx, t, &mut writes);
-        }
-        trace_writes(w.cx, sides.else_trace.unwrap_or(&[]), &mut writes);
-    }
     let back: Vec<BranchScopedLanes> =
         untested_lanes.iter().filter(|(name, ..)| !writes.contains(name)).cloned().collect();
     for (benv, bstore) in fell {
@@ -901,10 +954,17 @@ pub(crate) fn walk_match(
     // records a live `goto` landing, which carries no env (see `landing_env`).
     let mut fell: Vec<(HashMap<String, Known>, Store)> = Vec::new();
     let mut goto_lands = false;
+    // An arm reached under `Maybe` starts at a condition point (ADR-0109 §2.1); the subject
+    // is decided where the arm narrowed it and every arm up to it is a list of literals.
+    let before = Before::read(w, env, store);
+    let live = takens.iter().filter(|t| **t != Certainty::No).count()
+        + usize::from(no_match_taken != Certainty::No);
+    let mut literal_so_far = true;
     let forgotten = unmodelled_match_cases(w, subject, arms, loose, store);
     let mut entry = store.clone();
     entry.cases.retain(|v, _| !forgotten.contains(v));
     for (arm, taken) in arms.iter().zip(&takens) {
+        literal_so_far &= arm.conditions.iter().all(|c| matches!(c, CondOperand::Literal(_)));
         if *taken == Certainty::No {
             mark_dead(w, &[arm.trace.as_slice()]);
             continue;
@@ -928,6 +988,10 @@ pub(crate) fn walk_match(
                 true,
             );
         }
+        if *taken == Certainty::Maybe {
+            let decided = decided_subject(subject, literal_so_far, (env, store), &benv, &bclasses);
+            before.mark_side(&decided, &mut benv, &mut bclasses);
+        }
         let landed = arm
             .lands
             .as_ref()
@@ -950,6 +1014,11 @@ pub(crate) fn walk_match(
                 let mut benv = env.clone();
                 let mut bclasses = entry.clone();
                 let _ = subtract_no_match_path(w, subject, arms, loose, &mut benv, &mut bclasses);
+                if no_match_taken == Certainty::Maybe {
+                    let decided =
+                        decided_subject(subject, literal_so_far, (env, store), &benv, &bclasses);
+                    before.mark_side(&decided, &mut benv, &mut bclasses);
+                }
                 let landed = dlands.and_then(|l| landing_env(w, folder, l, dtrace, &benv, &bclasses));
                 goto_lands |= dlands.is_some_and(|l| !l.by_level);
                 if walk_trace(w, folder, dtrace, &mut benv, &mut bclasses, descent, facts, true, out)
@@ -972,8 +1041,15 @@ pub(crate) fn walk_match(
                 let landed =
                     subtract_no_match_path(w, subject, arms, loose, &mut benv, &mut bclasses);
                 if loose {
+                    if no_match_taken == Certainty::Maybe {
+                        let from = (&*env, &*store);
+                        let decided =
+                            decided_subject(subject, literal_so_far, from, &benv, &bclasses);
+                        before.mark_side(&decided, &mut benv, &mut bclasses);
+                    }
                     fell.push((benv, bclasses));
                 } else {
+                    w.path_exits.set(w.path_exits.get() + 1);
                     // ADR-0088 §5 (issue #433): does the subtraction just run prove
                     // the arms do NOT exhaust the subject's Verified domain? Read
                     // exactly the way #428's sentinel already reads the same
@@ -1016,10 +1092,20 @@ pub(crate) fn walk_match(
     // 4. Merge. No live fall-through → the successor is unreachable, unless a
     // `goto` lands there, past its label's barrier: a cleared env.
     if fell.is_empty() && goto_lands {
-        fell.push((HashMap::new(), Store::default()));
+        fell.push((HashMap::new(), Store { past_condition: true, ..Store::default() }));
     }
     if fell.is_empty() {
         return Flow::Terminated;
+    }
+    let lands = goto_lands || arms.iter().any(|a| a.lands.is_some());
+    if fell.len() == live && !lands && !before.left(w) && before.worth_handing_back() {
+        let mut writes = SideWrites::default();
+        for trace in arms.iter().map(|a| a.trace.as_slice()).chain(default.map(|d| d.0)) {
+            trace_writes(w.cx, trace, &mut writes);
+        }
+        for (benv, bstore) in &mut fell {
+            before.hand_back(&writes, benv, bstore);
+        }
     }
     let (mut jenv, jclasses) = join_envs(fell);
     // The subject is narrowed by the arms exactly; any other `OneOf` may have lost
@@ -1032,6 +1118,23 @@ pub(crate) fn walk_match(
     *env = jenv;
     *store = jclasses;
     Flow::FellThrough
+}
+
+/// The subject of a `match` or `switch`, where its arm (or the path past every arm)
+/// narrowed it by literals alone from what `from` held.
+fn decided_subject(
+    subject: &CondOperand,
+    literal: bool,
+    (env, store): (&HashMap<String, Known>, &Store),
+    benv: &HashMap<String, Known>,
+    bstore: &Store,
+) -> Vec<String> {
+    match subject {
+        CondOperand::Var(v) if literal && narrowed(v, &held(v, env, store), benv, bstore) => {
+            vec![v.clone()]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// The env a jump that lands on a `switch`'s successor (ADR-0103) carries there:

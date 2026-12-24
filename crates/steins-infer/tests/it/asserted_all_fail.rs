@@ -4,8 +4,8 @@
 //!
 //! Three rows carry one rule: a finite `OneOf` rejected in every member, an abstract
 //! `Every` whose stratum is `Asserted`, and a `Singleton` the proof rung declined. The
-//! `Verified` abstract `Every` (`string` into `?int`) stays silent on issue #291's ruling,
-//! and the `Partial` rows are untouched. Every PHP verdict quoted below was run on PHP.
+//! `Verified` abstract `Every` (`string` into `?int`) is the definite id (ADR-0109), and the
+//! `Partial` rows are untouched. Every PHP verdict quoted below was run on PHP.
 
 use steins_infer::{
     Diagnostic, ID, PHPDOC_MAYBE_ARGUMENT_MISMATCH_ID, PHPDOC_MAYBE_RETURN_MISMATCH_ID,
@@ -185,19 +185,21 @@ fn a_declared_single_literal_reports() {
 // What stays as it was
 // ---------------------------------------------------------------------------
 
-/// Decision 1 of run #1114: a `Verified` abstract `Every` stays silent (#291).
+/// A `Verified` abstract `Every` never takes this file's grade: it is the definite id
+/// (ADR-0109, superseding decision 1 of run #1114), and a `float` arm declines.
 #[test]
-fn a_verified_abstract_every_stays_silent() {
+fn a_verified_abstract_every_is_definite() {
     for body in [
         "function z1(string $s): void { tn($s); }\n",
         "function z2(string $s): void { ti($s); }\n",
         "function z3(string $s): void { $y = $s; ti($y); }\n",
-        "function z7(float $f): void { ti($f); }\n",
     ] {
         let src = strict(body);
         assert!(maybe_family(&src).is_empty(), "{body}: {:?}", run(&src));
-        assert!(run(&src).iter().all(|d| d.id != ID), "{body}: {:?}", run(&src));
+        assert_eq!(with_id(&src, ID).len(), 1, "{body}: {:?}", run(&src));
     }
+    let float = strict("function z7(float $f): void { ti($f); }\n");
+    assert!(run(&float).is_empty(), "{:?}", run(&float));
 }
 
 /// A `Verified` `OneOf` rejected in every member is the definite id (D6), unchanged.

@@ -15,6 +15,7 @@ use steins_syntax::{
 use crate::by_value::by_value_survivors;
 use crate::conjunct_writes::cond_rebinds;
 use crate::contract::{AssertSpec, FailedGuardIsa, ProjectIsa};
+use crate::condition_point::name_bits;
 use crate::cx::Cx;
 use crate::dispatch::resolve_call_target;
 use crate::env::{ContractArm, Known, Store, Stratum};
@@ -81,14 +82,14 @@ fn with_nullable(f: Fact) -> Fact {
 /// Apply the `Always` assertions of every statically-resolved call in a statement
 /// to the caller's env (Feature D) — the fall-through position. `-if-true`/
 /// `-if-false` asserts are conditional on the boolean result and belong to guard
-/// position (see [`apply_guard_asserts`]).
+/// position (see [`apply_guard_asserts`]). Answers whether the callee declares one.
 pub(crate) fn apply_stmt_asserts(
     w: &WalkCx,
     call: &CallExpr,
     env: &mut HashMap<String, Known>,
     store: &mut Store,
     asserted: &mut HashSet<String>,
-) {
+) -> bool {
     apply_call_asserts(
         w.cx,
         w.scope,
@@ -99,7 +100,7 @@ pub(crate) fn apply_stmt_asserts(
         w.enclosing_class,
         AssertKind::Always,
         asserted,
-    );
+    )
 }
 
 /// The source line of a guard call — the provenance line an out-parameter seed
@@ -142,16 +143,18 @@ fn apply_call_asserts(
     enclosing_class: Option<&str>,
     kind: AssertKind,
     asserted: &mut HashSet<String>,
-) {
+) -> bool {
     if scope.poisoned || !call.positional_only {
-        return;
+        return false;
     }
     let Some(callee) = assert_callee(cx, call, store, this_exact, enclosing_class, scope.poisoned)
     else {
-        return;
+        return false;
     };
     let (params, decl_at) = (callee.params, callee.decl_at);
-    let Some(envelopes) = cx.envelopes_of(callee.docblock, decl_at.0, decl_at.1) else { return };
+    let Some(envelopes) = cx.envelopes_of(callee.docblock, decl_at.0, decl_at.1) else {
+        return false;
+    };
     for spec in &envelopes.asserts {
         if spec.kind != kind {
             continue;
@@ -175,6 +178,7 @@ fn apply_call_asserts(
             asserted.insert(v.clone());
         }
     }
+    envelopes.asserts.iter().any(|spec| spec.kind == kind)
 }
 
 /// The declaration a call's `@phpstan-assert` envelopes are read from: its
@@ -538,8 +542,10 @@ fn apply_assert_to_var(
     }) {
         return true;
     }
+    let bits = name_bits(var, env, store);
     env.insert(var.to_owned(), Known::value_strat(fact, 0, Some("asserted".to_owned()), Stratum::Asserted));
     store.unbind(var);
+    bits.mark(var, env, store);
     true
 }
 

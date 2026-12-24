@@ -645,7 +645,7 @@ fn nested_descent_emits_callee_finding_exactly_once() {
     let src = "<?php\n\
         declare(strict_types=1);\n\
         function needsString(string $s): void {}\n\
-        function g(int $t): string { needsString($t); return \"x\"; }\n\
+        function g(mixed $t): string { needsString($t); return \"x\"; }\n\
         function f(string $s): string { return $s; }\n\
         $x = f(g(1));\n\
         \\PHPStan\\dumpType($x);\n";

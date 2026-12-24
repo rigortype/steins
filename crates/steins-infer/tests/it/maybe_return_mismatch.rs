@@ -9,10 +9,10 @@
 //! the promotion leaked past it — the same discipline `maybe_argument_mismatch.rs`
 //! keeps for the argument pair.
 //!
-//! The **all**-arms-rejected verdict is not emitted here either, and neither is a
-//! position with an arm the judgment cannot read: "some rejected, some accepted" is
-//! a claim about the whole arm list, so a list with a hole in it supports neither
-//! half. Both silences are pinned below.
+//! The **all**-arms-rejected verdict is the definite `type.return-mismatch` instead
+//! (ADR-0109). A position with an arm the judgment cannot read reports nothing: "some
+//! rejected, some accepted" is a claim about the whole arm list, so a list with a hole in
+//! it supports neither half. Both are pinned below.
 
 use steins_infer::{
     Diagnostic, PHPDOC_MAYBE_RETURN_MISMATCH_ID, RETURN_ID, TYPE_MAYBE_RETURN_MISMATCH_ID, check,
@@ -200,9 +200,17 @@ fn a_builtin_declared_return_floor_is_asserted_too() {
 
 
 #[test]
-fn the_all_arms_rejected_verdict_is_not_emitted() {
+fn the_all_arms_rejected_verdict_is_the_definite_id() {
+    // Neither final class is a `C`, so every value of `A|B` is refused (ADR-0109).
     let src = strict(&format!("{FINALS}final class C {{}}\nfunction f(A|B $x): C {{ return $x; }}\n"));
-    assert!(family(&src).is_empty(), "{:?}", family(&src));
+    let d = run(&src);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].id, RETURN_ID);
+    assert_eq!(
+        d[0].message,
+        "return $x cannot become C (return type of f()) — every value of A|B raises a \
+         TypeError (strict mode)"
+    );
 }
 
 #[test]

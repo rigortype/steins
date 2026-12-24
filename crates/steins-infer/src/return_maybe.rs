@@ -5,13 +5,12 @@
 //! The argument pair's judgment at the return seam, and deliberately nothing more.
 //! It reaches [`is_type_error`] through the same base-level lift
 //! ([`native_rejects_base`]) and the same witness set, takes the same
-//! minimum-stratum split into two ids (ADR-0052 §5), and declines the
-//! all-arms-rejected verdict at the `Verified` stratum for the same reason the argument
-//! side does; at `Asserted` the premise is a claim and the same shape reports the
-//! possibly grade, "its every arm raises a TypeError" (issue #1099). (A finite
-//! `OneOf` is the exception: `finite_verdict` judges it member by member, and one
-//! whose every member is rejected is definite at `Verified`, since every path throws —
-//! decision D6 of #1051.) PHP
+//! minimum-stratum split into two ids (ADR-0052 §5), and grades the
+//! all-arms-rejected verdict as the argument side does
+//! ([`every_grade`]): the definite `type.return-mismatch` at the `Verified` stratum
+//! (ADR-0109), and at `Asserted`, where the premise is a claim, the possibly grade,
+//! "its every arm raises a TypeError" (issue #1099). (A finite `OneOf` is judged member
+//! by member by `finite_verdict`, which reaches the same split.) PHP
 //! applies one coercion table to both boundaries — all 144 return-position cells of
 //! `harness/coercion-grid` answered exactly as their parameter twins at 8.5.9, and
 //! so did the object cells (a `__toString` object into `string` in coercive mode,
@@ -50,7 +49,7 @@ use crate::arg_check::{
 use crate::cx::Cx;
 use crate::dump::render_contract_arms;
 use crate::guard_scan;
-use crate::finite_verdict::{arms_clause, check_oneof_return};
+use crate::finite_verdict::{EveryGrade, arms_clause, check_oneof_return, every_grade};
 use crate::env::{ContractArm, Known, Store, Stratum, render_val};
 use crate::project::Diagnostic;
 use crate::{PHPDOC_MAYBE_RETURN_MISMATCH_ID, TYPE_MAYBE_RETURN_MISMATCH_ID, describe_fact};
@@ -59,8 +58,9 @@ use crate::{PHPDOC_MAYBE_RETURN_MISMATCH_ID, TYPE_MAYBE_RETURN_MISMATCH_ID, desc
 /// spell their arms differently, and the message says whichever the reader wrote.
 enum Premise {
     /// The value lane's abstract fact for the returned variable, at its own
-    /// stratum. Scalar-only by construction, so this lane never carries a class arm.
-    Value(Fact, Stratum),
+    /// stratum, and whether it is behind a condition point. Scalar-only by construction, so
+    /// this lane never carries a class arm.
+    Value(Fact, Stratum, bool),
     /// The declared-arm lane ([`Store::contract_arms`]), at the arms' own minimum
     /// stratum. The only lane an object union can arrive on.
     Arms(Vec<ContractArm>, Stratum),
@@ -69,7 +69,16 @@ enum Premise {
 impl Premise {
     fn stratum(&self) -> Stratum {
         match self {
-            Self::Value(_, s) | Self::Arms(_, s) => *s,
+            Self::Value(_, s, _) | Self::Arms(_, s) => *s,
+        }
+    }
+
+    /// Whether the site is behind a condition point the premise's own guard did not
+    /// decide (`condition_point`).
+    fn guarded(&self) -> bool {
+        match self {
+            Self::Value(_, _, guarded) => *guarded,
+            Self::Arms(arms, _) => arms.iter().any(|a| a.guarded),
         }
     }
 }
@@ -93,7 +102,10 @@ fn return_premise(
     if let Some(k) = env.get(name)
         && let Some(f) = &k.fact
     {
-        return f.finite_members().is_none().then(|| Premise::Value(f.clone(), k.stratum));
+        return f
+            .finite_members()
+            .is_none()
+            .then(|| Premise::Value(f.clone(), k.stratum, k.guarded));
     }
     let arms = store.contract_arms(name)?;
     let stratum = arms.iter().fold(Stratum::Verified, |acc, a| acc.min(a.stratum));
@@ -181,41 +193,43 @@ fn judge_arm(cx: &Cx, ret: &NativeType, ty: &ContractTy) -> ArmVerdict {
 }
 
 /// What [`verdict_spelling`] answers: the subject, the names of the rejected arms, whether
-/// the message says "its every arm" (an abstract fact), and whether every arm was rejected
-/// (the Asserted row of issue #1099).
+/// the message says "its every arm" (an abstract fact), and, where every arm was rejected,
+/// the grade that takes.
 struct Spelling {
     subject: String,
     named: Vec<String>,
     every: bool,
-    all_rejected: bool,
+    grade: Option<EveryGrade>,
 }
 
 /// The subject spelling and the rejected-arm names for one premise, or `None` where
-/// the verdict is not the possibly grade's (nothing rejected, or everything at a
-/// `Verified` premise). The flag is set when every arm is rejected at an `Asserted`
-/// premise, which the possibly grade reports too (issue #1099).
+/// nothing is rejected or the judgment declines. Where every arm is rejected the premise
+/// is graded ([`every_grade`]).
 fn verdict_spelling(
     cx: &Cx,
     ret: &NativeType,
     premise: &Premise,
 ) -> Option<Spelling> {
     match premise {
-        Premise::Value(fact, _) => {
+        Premise::Value(fact, ..) => {
             // No return position has an implicit-nullable default, and the internal
             // carve-out is an argument-boundary rule — both flags are `false` here.
             let (verdict, rejected, null_rejected) =
                 maybe_fact_verdict(cx, ret, fact, false, false);
-            let every = verdict == MaybeVerdict::Every && premise.stratum() == Stratum::Asserted;
-            if verdict != MaybeVerdict::Partial && !every {
-                return None;
-            }
+            let grade = match verdict {
+                MaybeVerdict::Nothing => return None,
+                MaybeVerdict::Partial => None,
+                MaybeVerdict::Every => {
+                    Some(every_grade(premise.stratum(), &[], &rejected, premise.guarded())?)
+                }
+            };
             let mut named: Vec<String> = rejected.iter().map(spell_arm).collect();
             if null_rejected {
                 named.push("null".to_owned());
             }
             let subject =
                 describe_fact(fact).trim_start_matches("a value of type ").to_owned();
-            Some(Spelling { subject, named, every, all_rejected: every })
+            Some(Spelling { subject, named, every: grade == Some(EveryGrade::Asserted), grade })
         }
         Premise::Arms(arms, _) => {
             let judged: Vec<(&ContractArm, ArmVerdict)> =
@@ -233,10 +247,16 @@ fn verdict_spelling(
                 .filter(|(_, v)| *v == ArmVerdict::Rejected)
                 .map(|(a, _)| *a)
                 .collect();
-            let every = rejected.len() == arms.len();
-            if rejected.is_empty() || (every && premise.stratum() != Stratum::Asserted) {
+            if rejected.is_empty() {
                 return None;
             }
+            // `judge_arm` leaves a `float` arm undecided, so none reaches the grade.
+            let grade = if rejected.len() == arms.len() {
+                Some(every_grade(premise.stratum(), arms, &[], premise.guarded())?)
+            } else {
+                None
+            };
+            let every = grade == Some(EveryGrade::Asserted);
             // A lane with an arm this speller has no faithful rendering for declines
             // whole rather than naming the rest: the message states what the variable
             // is, and half a union is not that.
@@ -252,7 +272,7 @@ fn verdict_spelling(
                     subject,
                     named: members.iter().map(render_val).collect(),
                     every: false,
-                    all_rejected: true,
+                    grade,
                 });
             }
             let named: Vec<String> =
@@ -261,15 +281,17 @@ fn verdict_spelling(
                 subject,
                 named,
                 every,
-                all_rejected: every,
+                grade,
             })
         }
     }
 }
 
-/// Emit the possibly-grade return finding for one `return` statement, at the point
+/// Emit the abstract rung's return finding for one `return` statement, at the point
 /// the native proof (`type.return-mismatch`) did **not** fire — so a definite No is
-/// never shadowed by its own weaker sibling.
+/// never shadowed by its own weaker sibling. Returns whether a **definite** finding was
+/// emitted (every arm rejected at `Verified`, ADR-0109); the caller then treats the
+/// `return` as judged.
 ///
 /// The plain per-scope pass only: a descent rebinds the callee's parameters, not its
 /// return, so the caller's gate (`descent.is_none()`) is the same one `ret_info`
@@ -286,24 +308,31 @@ pub(crate) fn check_maybe_return_mismatch(
     poisoned: bool,
     span_start: u32,
     out: &mut Vec<Diagnostic>,
-) {
+) -> bool {
     // A `OneOf` is judged member by member, by `finite_verdict`'s table; it is the
     // one finite fact that reaches here (a `Singleton` is the exact rung's).
     if let Some((members, stratum, thinned)) = oneof_premise(value, env, poisoned) {
-        check_oneof_return(
+        return check_oneof_return(
             cx, ret, display, shown, members, stratum, thinned, store.finally_exits, span_start,
             out,
         );
-        return;
     }
-    let Some(premise) = return_premise(value, env, store, poisoned) else { return };
-    let Some(Spelling { subject, named, every, all_rejected }) =
-        verdict_spelling(cx, ret, &premise)
+    let Some(premise) = return_premise(value, env, store, poisoned) else { return false };
+    let Some(Spelling { subject, named, every, grade }) = verdict_spelling(cx, ret, &premise)
     else {
-        return;
+        return false;
     };
-    if all_rejected && (store.finally_exits || guard_scan::declines(cx, shown, span_start)) {
-        return;
+    // A `finally` that can exit replaces the returned value and discards the `TypeError`.
+    if grade.is_some() && store.finally_exits {
+        return false;
+    }
+    match grade {
+        Some(EveryGrade::Asserted) if guard_scan::declines(cx, shown, span_start) => return false,
+        Some(EveryGrade::Definite) => {
+            out.push(cx.every_value_return(span_start, shown, &subject, ret, display));
+            return true;
+        }
+        _ => {}
     }
     let id = if premise.stratum() == Stratum::Verified {
         TYPE_MAYBE_RETURN_MISMATCH_ID
@@ -330,4 +359,5 @@ pub(crate) fn check_maybe_return_mismatch(
         facet: None,
         fix: None,
     });
+    false
 }

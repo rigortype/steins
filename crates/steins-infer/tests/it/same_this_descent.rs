@@ -458,8 +458,8 @@ fn a_diagnostic_inside_the_callee_is_emitted_once_per_entry_state() {
     // and nothing for the dedupe to collapse, which is the provenance surface rather
     // than a second walk (`constructor_summary.rs` pins that half).
     let cls = "class K { public $value = 0;\n\
-        \x20 public function __construct(int $v) { $this->init($v); }\n\
-        \x20 private function init(int $v): void { needString($v); $this->value = $v; } }\n";
+        \x20 public function __construct(mixed $v) { $this->init($v); }\n\
+        \x20 private function init(mixed $v): void { needString($v); $this->value = $v; } }\n";
     let twice = format!("{HEAD}{cls}function t(): void {{\n$a = new K(1); $b = new K(1);\n}}\n");
     assert_eq!(
         findings(&twice).into_iter().filter(|d| d.id == ID).count(),

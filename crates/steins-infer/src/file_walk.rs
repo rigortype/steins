@@ -41,7 +41,9 @@ use crate::walk::{analyze_scope, in_dead};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::walk_fleet;
 use crate::walk_fleet::WalkFleet;
-use crate::RuntimePostures;
+use crate::{
+    ID, RETURN_ID, RuntimePostures, TYPE_MAYBE_ARGUMENT_MISMATCH_ID, TYPE_MAYBE_RETURN_MISMATCH_ID,
+};
 
 /// What one file's walk produced, before it is merged into the run's vector:
 /// the diagnostics the block appended and the `uncovered_matches` entry it
@@ -357,13 +359,33 @@ fn keep_ungated(
     // Compared by where and what, not by wording: the two walks may say more or less of a
     // value. Each ungated finding answers for one.
     let gated = out.split_off(from.out);
-    out.extend(gated.into_iter().filter(|d| {
+    let mut answered = |d: &Diagnostic, id: &str| {
         let same = |o: &Diagnostic| {
-            (o.id, o.line, o.column) == (d.id, d.line, d.column) && o.path == d.path
+            (o.id, o.line, o.column) == (id, d.line, d.column) && o.path == d.path
         };
-        is_debug(d)
-            || open.iter().position(same).map(|at| open.swap_remove(at)).is_some()
+        open.iter().position(same).map(|at| open.swap_remove(at))
+    };
+    out.extend(gated.into_iter().filter_map(|d| {
+        if is_debug(&d) || answered(&d, d.id).is_some() {
+            return Some(d);
+        }
+        // One walk grades the site definite and the other possibly (ADR-0109 §2.3): both
+        // make the weaker claim, so that one stands.
+        let (twin, weaker) = possibly_twin(d.id)?;
+        let other = answered(&d, twin)?;
+        Some(if weaker { other } else { d })
     }));
+}
+
+/// The other grade of the every-arm verdict's pair of ids, and whether it is the weaker.
+fn possibly_twin(id: &str) -> Option<(&'static str, bool)> {
+    match id {
+        ID => Some((TYPE_MAYBE_ARGUMENT_MISMATCH_ID, true)),
+        RETURN_ID => Some((TYPE_MAYBE_RETURN_MISMATCH_ID, true)),
+        TYPE_MAYBE_ARGUMENT_MISMATCH_ID => Some((ID, false)),
+        TYPE_MAYBE_RETURN_MISMATCH_ID => Some((RETURN_ID, false)),
+        _ => None,
+    }
 }
 
 /// The plain walk of `scope` without the gate: what it finds and which `match`es it proves

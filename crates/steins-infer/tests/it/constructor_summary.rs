@@ -392,7 +392,7 @@ fn a_diagnostic_inside_the_constructor_is_emitted_once_per_entry_state() {
     // finding and counts the walks that reached it.
     let cls = "<?php\ndeclare(strict_types=1);\n\
         function needString(string $s): void {}\n\
-        class E { public function __construct(int $v) { needString($v); } }\n";
+        class E { public function __construct(mixed $v) { needString($v); } }\n";
 
     let once = format!("{cls}$a = new E(1);\n");
     assert_eq!(count(&once), 1, "one site, one finding");

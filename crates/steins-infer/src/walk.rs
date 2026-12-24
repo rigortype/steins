@@ -26,6 +26,7 @@ use crate::builtin_returns::{
     ResourceEffects, apply_resource_effects, escape_mentioned_resources, resource_call_effects,
 };
 use crate::by_value::by_value_survivors;
+use crate::condition_point::{self, SideEntry, path_bits};
 use crate::conjunct_writes::{cond_rebinds, mask_stale_conjuncts};
 use crate::const_object::judge_const_write;
 use crate::cx::Cx;
@@ -186,6 +187,7 @@ pub(crate) fn analyze_scope(
         uncovered_matches: std::cell::RefCell::new(Vec::new()),
         alloc: std::cell::Cell::new(alloc_start),
         heap_sweeps: std::cell::Cell::new(0),
+        path_exits: std::cell::Cell::new(0),
         summary,
         remember: RememberCache::default(),
         labelled: liveness::holds_a_label(scope),
@@ -500,6 +502,12 @@ pub(crate) struct WalkCx<'a, 'w> {
     /// fall-through, built from the write sets alone, cannot see
     /// ([`crate::heap_alias`]).
     pub(crate) heap_sweeps: std::cell::Cell<u64>,
+    /// How many places this walk has passed where control may leave the list it is in: a
+    /// terminator, an exit inside an expression, a failing `assert`
+    /// ([`crate::condition_point`]). Monotone and shared across branch clones as
+    /// [`Self::heap_sweeps`] is: a construct reads it around its sides to learn whether
+    /// every way in comes out after it.
+    pub(crate) path_exits: std::cell::Cell<u64>,
     /// Return-fact summary collection (ADR-0057 T0): `Some` only while a callee
     /// body is walked for its summary. Each returning exit pushes its contribution
     /// here; the join happens in [`descend`].
@@ -670,6 +678,7 @@ pub(crate) fn walk_trace(
         if flow == Flow::Terminated {
             env.clear();
             store.clear();
+            store.past_condition = true;
             if !matches!(rest[0].kind, StmtKind::Label { .. }) {
                 mark_dead(w, &[&rest[..1]]);
                 rest = &rest[1..];
@@ -819,6 +828,7 @@ fn walk_run(
             StmtKind::Barrier | StmtKind::Label { .. } => {
                 env.clear();
                 store.clear();
+                store.past_condition |= matches!(stmt.kind, StmtKind::Label { .. });
                 w.note_heap_sweep();
                 Flow::FellThrough
             }
@@ -852,7 +862,9 @@ fn walk_run(
             StmtKind::OffsetWrite { base, keys, value } => {
                 // A handle stored into an array escapes (ADR-0097 §2.4).
                 escape_mentioned_resources(value, store);
+                let bits = path_bits(value, None, env, store);
                 apply_offset_write(w, folder, base, keys, Some(value), env, store);
+                bits.mark(base, env, store);
                 Flow::FellThrough
             }
             StmtKind::OffsetUnset { base, key } => {
@@ -863,7 +875,9 @@ fn walk_run(
             // key computed rather than read from the source.
             StmtKind::OffsetAppend { base, value } => {
                 escape_mentioned_resources(value, store);
+                let bits = path_bits(value, None, env, store);
                 apply_offset_append(w, folder, base, value, env, store);
+                bits.mark(base, env, store);
                 Flow::FellThrough
             }
             // `echo` assigns nothing on its own; anything it *can* mutate (embedded
@@ -878,6 +892,7 @@ fn walk_run(
             // alone pins Singleton(null) and manufactures call.on-null FPs).
             StmtKind::Opaque { writes, reads, poisons, may_return } => {
                 forget_construct_sets(w, writes, reads, *poisons, *may_return, env, store);
+                condition_point::pass_exit(w, env, store);
                 Flow::FellThrough
             }
             // A structured `try` (the ADR-0027 `try` amendment, issue #943).
@@ -885,6 +900,7 @@ fn walk_run(
                 let flow =
                     walk_try(w, folder, stmt, rebinds, env, store, descent, facts, guarded, out);
                 oneof_guard::mark_thinned(env, &[]);
+                condition_point::mark_all(env, store);
                 flow
             }
             // The structured loops (ADR-0027 amendment): `walk_loop` holds each one's rule.
@@ -910,6 +926,7 @@ fn walk_run(
                     store.unbind(&v.name);
                 }
                 emit_trace_annotations(w, folder, pending_trace.take(), stmt, env, store, out);
+                w.path_exits.set(w.path_exits.get() + 1);
                 return Flow::Terminated;
             }
             StmtKind::Call(_) => Flow::FellThrough,
@@ -928,6 +945,7 @@ fn walk_run(
                 // A failed `assert` throws, so a test the walk cannot decide is one
                 // behind which an enum case is forgotten (issue #631).
                 forget_asserted_cases(w, folder, cond, env, store);
+                let entry = SideEntry::read(w, cond, true, &[], env, store);
                 let masked = mask_stale_conjuncts(w.cx, cond);
                 // Through the path driver (ADR-0106 §2.2): `assert(is_int($n) ||
                 // is_float($n))` leaves `$n` the join of its two paths.
@@ -935,6 +953,8 @@ fn walk_run(
                 narrow_paths(w, folder, cond, true, env, store, poisoned, &mut |f, c, t, e, s| {
                     apply_assert_vocabularies(w, f, c, t, e, s);
                 });
+                w.path_exits.set(w.path_exits.get() + 1);
+                entry.enter(w, folder, env, store);
                 Flow::FellThrough
             }
             // Terminators: the trace stops; the remainder is unreachable.
@@ -954,6 +974,7 @@ fn walk_run(
                 // A `return $x;` under the annotation still answers (ADR-0074
                 // §5): flush the pending trace at this divergent exit.
                 emit_trace_annotations(w, folder, pending_trace.take(), stmt, env, store, out);
+                w.path_exits.set(w.path_exits.get() + 1);
                 return Flow::Terminated;
             }
             // `break`/`continue` end the block they sit in, so they end this
@@ -971,6 +992,7 @@ fn walk_run(
                 // A diverging `throw`/`exit` under the annotation still
                 // answers (ADR-0074 §5).
                 emit_trace_annotations(w, folder, pending_trace.take(), stmt, env, store, out);
+                w.path_exits.set(w.path_exits.get() + 1);
                 return Flow::Terminated;
             }
             StmtKind::Assign { var, value, span, call } => {
@@ -1031,14 +1053,23 @@ fn walk_run(
                             })
                     })
                     .flatten();
-                walk_if(
+                let flow = walk_if(
                     w, folder, cond, heads, then_trace, elseifs, else_trace.as_deref(),
                     chain.as_ref(), rebinds, env, store, descent, facts, out,
-                )
+                );
+                // PHP throws where the walk falls through a chain no arm of which matched.
+                let chain = &scope.guard_chain_no_default;
+                if else_trace.is_none() && chain.iter().any(|s| s.start == stmt.span.start) {
+                    condition_point::pass_exit(w, env, store);
+                }
+                flow
             }
             StmtKind::Match { subject, head, arms, default, default_lands, loose } => {
                 let default = default.as_deref().map(|d| (d, default_lands.as_ref()));
                 check_header(w, folder, head, env, store, descent, out.len(), out);
+                if head.may_exit() || arms.iter().any(|a| a.head.may_exit()) {
+                    condition_point::pass_exit(w, env, store);
+                }
                 walk_match(
                     w, folder, subject, arms, default, *loose, stmt.span, env, store, descent,
                     facts, out,
@@ -1054,6 +1085,13 @@ fn walk_run(
         // assertion or an out-parameter below states what the name holds after that run.
         if !stmt.kind.is_structured() {
             run.leave(stmt, env, store);
+        }
+
+        // `$ok or die();`: the statement itself may leave (ADR-0109 §2.1).
+        if flow == Flow::Terminated {
+            w.path_exits.set(w.path_exits.get() + 1);
+        } else if stmt.has_terminator && !stmt.kind.is_structured() {
+            condition_point::pass_exit(w, env, store);
         }
 
         // 3 to 5. The asserts, the by-ref invalidation, then what `pre_call` read.
@@ -1221,7 +1259,10 @@ fn settle_stmt(
     // have mutated this by reference".
     let mut asserted: HashSet<String> = HashSet::new();
     for call in checkable_calls(&stmt.kind) {
-        apply_stmt_asserts(w, call, env, store, &mut asserted);
+        if apply_stmt_asserts(w, call, env, store, &mut asserted) {
+            // The helper throws where its assertion fails, as `assert` does.
+            condition_point::pass_exit(w, env, store);
+        }
     }
 
     // 4. After the statement, invalidate any variable handed to a call — except

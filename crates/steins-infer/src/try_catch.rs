@@ -12,6 +12,7 @@ use steins_syntax::{CatchClause, NativeType, Param, Span, Stmt, StmtKind, TypeMe
 use crate::annotate::LineFact;
 use crate::assert_harness::{MuteObservers, observers_muted};
 use crate::clone_window::Entry;
+use crate::condition_point;
 use crate::contract::IsA;
 use crate::env::{Descent, Known, Store, join_envs};
 use crate::fold::Folder;
@@ -139,7 +140,9 @@ pub(crate) fn walk_try(
         exits.push((benv, bstore));
     }
 
-    if let Some((cenv, cstore)) = catch_entry {
+    if let Some((mut cenv, mut cstore)) = catch_entry {
+        // What the body threw may be what no value of a fact throws (ADR-0109 §2.1).
+        condition_point::mark_all(&mut cenv, &mut cstore);
         for arm in catches {
             let mut henv = cenv.clone();
             let mut hstore = cstore.clone();
