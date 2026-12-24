@@ -26,6 +26,7 @@ mod lower_scope;
 mod lower_site;
 mod lower_stmt;
 mod lower_try;
+mod lower_uses;
 mod memo;
 mod names;
 #[cfg(feature = "persist")]
