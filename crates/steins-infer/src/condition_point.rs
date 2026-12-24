@@ -12,9 +12,12 @@
 //! ----------------------------------------- ------------------------------ ----------------
 //! if / elseif / else side, match and        entry, under a Maybe verdict   at a join every
 //!   switch arm, default                                                    live side reaches
-//! a side that exits, `f($w) or die();`,     what runs after it             no
-//!   an arm-less `match`, an unwalked
-//!   `switch`
+//! a side that exits, an arm-less `match`,   what runs after it             no
+//!   an unwalked `switch`
+//! a statement or header with an exit in an  its own checks, and what       no
+//!   operand (`f($w) or die();`), or a call  runs after it
+//!   declared `never`
+//!   ([`crate::undecided_exit`])
 //! assert(T), a call with an Always          what runs after it             no
 //!   `@phpstan-assert`
 //! while / for / do-while                    the body's entry, and what     no

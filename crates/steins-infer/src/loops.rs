@@ -18,6 +18,7 @@ use crate::foreach_bind::element_binding;
 use crate::header_reads::check_header;
 use crate::liveness;
 use crate::project::Diagnostic;
+use crate::undecided_exit::header_may_leave;
 use crate::walk::{Flow, WalkCx, push_hidden_exit_floor, walk_trace};
 
 /// Walk one structured loop statement, a `while`, `for`, `foreach` or `do`-`while`
@@ -101,7 +102,7 @@ pub(crate) fn walk_loop(
             let left = apply_loop_exit_negation(w, folder, (cond, head), *break_free, env, store);
             // The step runs after an iteration completes, in an env the walk does not
             // hold: its positions are `Conditional`, judged under the loop-head env.
-            if step.may_exit() {
+            if header_may_leave(w, step, env, store) {
                 w.path_exits.set(w.path_exits.get() + 1);
             }
             let step_env = step.eval.is_some().then(|| (benv.clone(), bstore.clone()));
@@ -165,7 +166,7 @@ pub(crate) fn walk_loop(
             if verdict == Certainty::Maybe {
                 condition_point::mark_all(&mut benv, &mut bstore);
             }
-            if head.may_exit() {
+            if header_may_leave(w, head, env, store) {
                 w.path_exits.set(w.path_exits.get() + 1);
             }
             let body_flow = walk_loop_body(w, folder, body, benv, bstore, descent, facts, out);
@@ -211,6 +212,9 @@ fn walk_foreach(
     };
     // The subject is evaluated once, in the env the loop is entered with.
     let run = liveness::enter_header(w, folder, Some(head), None, env, store);
+    if header_may_leave(w, head, env, store) {
+        condition_point::pass_exit(w, env, store);
+    }
     check_header(w, folder, head, env, store, descent, out.len(), out);
     // An object iterated over may hand itself to the value variable (an
     // iterator yielding `$this`), a name the store does not bind (issue
@@ -221,9 +225,6 @@ fn walk_foreach(
         store.mark_escaped(subject);
     }
     run.leave_header(env, store);
-    if head.may_exit() {
-        condition_point::pass_exit(w, env, store);
-    }
     let mut benv = env.clone();
     let mut bstore = store.clone();
     loop_entry_forget(writes, reads, &[], *poisons, &mut benv, &mut bstore);
@@ -625,12 +626,12 @@ fn walk_while_body(
     let run =
         liveness::enter_header(w, folder, Some(head), Some(cond), &mut benv, &mut bstore);
     let verdict = eval_cond(w, folder, cond, &benv, &bstore, w.scope.poisoned);
+    if header_may_leave(w, head, &benv, &bstore) {
+        condition_point::pass_exit(w, &mut benv, &mut bstore);
+    }
     // The header's reads, in the same env: it holds at the first evaluation, which runs
     // whatever the verdict (ADR-0104's S4 amendment).
     check_header(w, folder, head, &benv, &bstore, descent, out.len(), out);
-    if head.may_exit() {
-        condition_point::pass_exit(w, &mut benv, &mut bstore);
-    }
     if verdict == Certainty::No {
         return (verdict, None);
     }

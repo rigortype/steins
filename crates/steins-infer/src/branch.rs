@@ -40,6 +40,7 @@ use crate::shapes::{ShapeGuard, apply_shape_guard, apply_shape_narrowing, guard_
 use crate::loops::loop_entry_forget;
 use crate::narrow::narrow_paths;
 use crate::rebind::top_level_rebind_risk;
+use crate::undecided_exit::header_may_leave;
 use crate::side_writes::{SideWrites, cond_writes, trace_writes};
 use crate::header_reads::{check_header, push_unseen};
 use crate::liveness::{self, Run};
@@ -118,7 +119,7 @@ pub(crate) fn walk_if(
     let poisoned = w.scope.poisoned;
     // 0. The condition is a statement's evaluation, and passes the same gate (ADR-0110).
     let run = liveness::enter_header(w, folder, heads.first(), Some(cond), env, store);
-    if heads.first().is_some_and(Header::may_exit) {
+    if heads.first().is_some_and(|h| header_may_leave(w, h, env, store)) {
         condition_point::pass_exit(w, env, store);
     }
     // 1. Evaluate the guard in the pre-branch env (short-circuit env refinement is

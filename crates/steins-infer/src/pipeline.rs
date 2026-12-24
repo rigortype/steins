@@ -18,6 +18,7 @@ use std::time::Instant;
 use steins_db::{EffectsPolicy, PluginFacts, ProjectLayout};
 
 use crate::dam::{DamFacts, DamRow};
+use crate::declared_never::{NeverNames, declared_never_of};
 use crate::file_walk::{FileSink, WalkInputs, fan_out};
 use crate::fold::Folder;
 use crate::fold_args::effective_php_view;
@@ -133,6 +134,7 @@ pub(crate) fn check_units_controlled(
         layout,
         plugins,
         never_returning: &universe.never_returning,
+        declared_never: &universe.declared_never,
         progress,
     };
 
@@ -187,6 +189,8 @@ struct Universe<'u> {
     unparsable: HashSet<&'u str>,
     /// The whole-run `type.return-missing` veto set (ADR-0078).
     never_returning: HashSet<String>,
+    /// The names a declaration says `never` under (ADR-0109 §2.1).
+    declared_never: NeverNames,
 }
 
 /// Read the universe: the whole-universe facts every file's context shares,
@@ -267,6 +271,12 @@ fn read_universe<'u>(
         .collect();
     // end return missing (ADR-0078, issue #199)
 
+    let declared_never =
+        NeverNames::from_keys(units.iter().enumerate().flat_map(|(fi, u)| match facts.get(fi) {
+            Some(f) => f.declared_never.clone(),
+            None => declared_never_of(u.tree),
+        }));
+
     Universe {
         dam_rows,
         dam,
@@ -276,6 +286,7 @@ fn read_universe<'u>(
         version_id,
         unparsable,
         never_returning,
+        declared_never,
     }
 }
 
@@ -317,6 +328,7 @@ fn plan_files(
                 unparsable: sorted(universe.unparsable.iter().copied()),
                 purity: purity.map(PurityOracle::impurity_answers),
                 never_returning: sorted(universe.never_returning.iter().map(String::as_str)),
+                declared_never: universe.declared_never.sorted_keys(),
                 php_minor: universe.php_minor,
                 catalog_skew: universe.catalog_skew,
                 analysis_floor: universe.analysis_floor,

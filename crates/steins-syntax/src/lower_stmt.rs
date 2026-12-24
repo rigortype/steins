@@ -173,6 +173,13 @@ pub(crate) fn lower_stmt(s: &Statement<'_>, out: &mut Vec<Stmt>) {
         // off the CST statement, never off the lowered `kind`. See `stmt_end`.
         end: stmt_end(s),
         has_terminator: subtree_has_function_exit(&Node::Statement(s)),
+        inner_exit: match s {
+            Statement::Expression(_)
+            | Statement::Return(_)
+            | Statement::Echo(_)
+            | Statement::EchoTag(_) => own_expressions(s).into_iter().any(has_inner_exit),
+            _ => false,
+        },
         runs,
         holds_label: holds_label(&stmt.kind),
         ..stmt
@@ -858,6 +865,22 @@ pub(crate) fn subtree_has_function_exit(node: &Node<'_, '_>) -> bool {
     }
 }
 
+/// Whether an operand of `expr` holds an exit ([`Stmt::inner_exit`]): `throw` and `exit`
+/// spelled as the whole expression are the statement's own.
+pub(crate) fn has_inner_exit(expr: &Expression<'_>) -> bool {
+    let expr = expr.unparenthesized();
+    match expr {
+        Expression::Throw(t) => subtree_has_function_exit(&Node::Expression(t.exception)),
+        Expression::Construct(Construct::Exit(e)) => {
+            children(&Node::ExitConstruct(e)).iter().any(subtree_has_function_exit)
+        }
+        Expression::Construct(Construct::Die(e)) => {
+            children(&Node::DieConstruct(e)).iter().any(subtree_has_function_exit)
+        }
+        _ => subtree_has_function_exit(&Node::Expression(expr)),
+    }
+}
+
 /// Whether `node`'s subtree contains a `break` or a `goto` — a jump that could
 /// leave an enclosing loop. Nested function-likes are their own scopes and are not
 /// descended (their jumps cannot leave this loop).
@@ -1454,6 +1477,7 @@ fn lower_expr_position(expr: &Expression<'_>) -> Vec<Stmt> {
         span: to_span(expr.span()),
         end: expr_end(expr),
         has_terminator: subtree_has_function_exit(&Node::Expression(expr)),
+        inner_exit: has_inner_exit(expr),
         // The arm body is an expression PHP evaluates for its value, not a
         // statement the author wrote (issue #320): `width($v)` as an arm of
         // `echo match (…)` lowers to a `StmtKind::Call` whose result the `echo`

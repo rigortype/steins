@@ -69,6 +69,7 @@ use crate::narrow::narrow_paths;
 use crate::oneof_guard;
 use crate::stmt_checks::{check_read_positions, check_return_value};
 use crate::try_catch::walk_try;
+use crate::undecided_exit::{Leaves, header_may_leave};
 use crate::value_conds::sweep_value_conds;
 
 /// The `assert` statement's vocabularies over one path of its condition (ADR-0052
@@ -390,7 +391,7 @@ fn call_never_returns(w: &WalkCx, call: &CallExpr, store: &Store) -> bool {
 ///
 /// `None` — no hint written at all — is not `never`; see [`call_never_returns`] for
 /// why the docblock gets no say here.
-fn declares_never(cx: &Cx, file: usize, ret_span: Option<Span>) -> bool {
+pub(crate) fn declares_never(cx: &Cx, file: usize, ret_span: Option<Span>) -> bool {
     let Some(span) = ret_span else { return false };
     cx.units[file].tree.text_at(span).is_some_and(|t| t.trim().eq_ignore_ascii_case("never"))
 }
@@ -725,6 +726,11 @@ fn walk_run(
         // 0-bis. The fact-liveness gate (ADR-0110): what this statement may rewrite while
         // it is evaluated is forgotten here, before anything below reads the env.
         let run = liveness::enter(w, folder, stmt, env, store);
+        // An operand may leave ahead of the ones judged with it (ADR-0109 §2.1).
+        let leaves = Leaves::of(w, stmt, env, store);
+        if leaves.inside {
+            condition_point::pass_exit(w, env, store);
+        }
         if descent.is_none() {
             // 0a. The ADR-0076 loop-subject probe, read from the entry env (after
             // the inline cast). Gated on an installed probe, so a normal check pays
@@ -1069,8 +1075,11 @@ fn walk_run(
             }
             StmtKind::Match { subject, head, arms, default, default_lands, loose } => {
                 let default = default.as_deref().map(|d| (d, default_lands.as_ref()));
+                if header_may_leave(w, head, env, store) {
+                    condition_point::pass_exit(w, env, store);
+                }
                 check_header(w, folder, head, env, store, descent, out.len(), out);
-                if head.may_exit() || arms.iter().any(|a| a.head.may_exit()) {
+                if arms.iter().any(|a| header_may_leave(w, &a.head, env, store)) {
                     condition_point::pass_exit(w, env, store);
                 }
                 walk_match(
@@ -1093,7 +1102,7 @@ fn walk_run(
         // `$ok or die();`: the statement itself may leave (ADR-0109 §2.1).
         if flow == Flow::Terminated {
             w.path_exits.set(w.path_exits.get() + 1);
-        } else if stmt.has_terminator && !stmt.kind.is_structured() {
+        } else if leaves.after {
             condition_point::pass_exit(w, env, store);
         }
 

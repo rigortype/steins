@@ -82,6 +82,8 @@ pub(crate) struct WalkInputs<'a> {
     /// assembled after plugin load.
     pub(crate) plugins: &'a PluginFacts,
     pub(crate) never_returning: &'a HashSet<String>,
+    /// The names a declaration says `never` under, a docblock's included (ADR-0109 §2.1).
+    pub(crate) declared_never: &'a crate::declared_never::NeverNames,
     /// Where a slow file is named (issue #885). Off unless the caller asked.
     pub(crate) progress: &'a Progress,
 }
@@ -249,6 +251,7 @@ fn walk_one_file(
     let cx = Cx {
         guard_seeds: Some(&seeds),
         guard_scans: Some(&scans),
+        declared_never: Some(inputs.declared_never),
         php_target_unreadable,
         ..cx
     };

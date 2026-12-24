@@ -61,7 +61,7 @@ function mustStr(mixed $x): void { if (!is_string($x)) { throw new \\LogicExcept
 final class Holder { private mixed $q; public function hold(mixed &$p): void { $this->q = &$p; } public function set(): void { $this->q = 5; } }
 ";
 
-fn run(src: &str) -> Vec<Diagnostic> {
+pub(crate) fn run(src: &str) -> Vec<Diagnostic> {
     let tree = SourceTree::parse(src);
     let mut engine = Engine {
         returns: HashMap::from([("strlen", Fact::General { base: Base::Int, nullable: false })]),

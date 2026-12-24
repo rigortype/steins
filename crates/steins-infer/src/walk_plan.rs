@@ -96,6 +96,8 @@ pub(crate) struct UniverseVerdict<'a> {
     pub(crate) purity: Option<Vec<String>>,
     /// The never-returning veto set, sorted.
     pub(crate) never_returning: Vec<&'a str>,
+    /// The names a declaration says `never` under, sorted (ADR-0109 §2.1).
+    pub(crate) declared_never: Vec<String>,
     /// The analysis PHP view's four derived values. The analysis floor is its own
     /// field: `php_minor` is `None` for a range straddling 8.3, and the A11 verdict
     /// and the absence family's catalog leg read the floor (issue #1160).
@@ -136,6 +138,9 @@ impl UniverseVerdict<'_> {
         }
         for name in &self.never_returning {
             sink("never-returning", name.as_bytes());
+        }
+        for name in &self.declared_never {
+            sink("declared-never", name.as_bytes());
         }
         sink("php-minor", format!("{:?}", self.php_minor).as_bytes());
         sink("catalog-skew", &[u8::from(self.catalog_skew)]);

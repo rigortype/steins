@@ -1932,6 +1932,8 @@ pub struct ClassDecl {
     /// `insteadof` or `as` rule. The trait composition declines such a class-like
     /// (ADR-0105, v1).
     pub trait_adapted: bool,
+    /// The names those rules give, in source order (ADR-0109 §2.1).
+    pub trait_aliases: Vec<TraitAlias>,
     /// Whether the body declares a `__destruct` method, or aliases an imported
     /// trait's method `as __destruct` (`use T { bye as __destruct; }`, which runs
     /// `bye` at a drop). Read by name off the member list, the reading the drop
@@ -3911,6 +3913,11 @@ pub struct Stmt {
     /// this: does the subtree exit anywhere) — splits a falling-through body into the
     /// unconditional/conditional classes (see [`body_has_terminator`]).
     pub has_terminator: bool,
+    /// Whether an operand of this statement may leave the function before the statement does
+    /// what it is for (ADR-0109 §2.1): any exit an expression statement or an `echo` holds,
+    /// and the ones a `return`, `throw` or `exit` holds besides itself. `false` for a
+    /// construct whose nested statements carry their own.
+    pub inner_exit: bool,
     /// Whether this statement is a **hoisted value-position expression** rather
     /// than a statement the author wrote (issue #320): the body of a `match` arm,
     /// which PHP evaluates for its value, and a `set => expr` hook body, whose value
@@ -4291,6 +4298,7 @@ impl Stmt {
             string_contexts: Vec::new(),
             end: BodyEnd::FallsThrough,
             has_terminator: false,
+            inner_exit: false,
             runs: Runs::default(),
             guards: Vec::new(),
             holds_label: false,
@@ -5308,6 +5316,8 @@ pub struct AnonClassEdge {
     /// The traits the body imports, as written (resolved by
     /// [`crate::SourceTree::resolve_class_fqn`]): what the body brings in that is not lowered.
     pub used_traits: Vec<NameRef>,
+    /// The names its trait adaptations give ([`ClassDecl::trait_aliases`]).
+    pub trait_aliases: Vec<TraitAlias>,
     /// The classes the body's non-static properties, and its constructor's promoted
     /// parameters, are hinted with, as written (`self` and `parent` excluded).
     pub held_classes: Vec<NameRef>,
@@ -5317,6 +5327,47 @@ pub struct AnonClassEdge {
     /// the property drops read for a subclass of the enclosing class (ADR-0100 §7).
     pub props: Vec<TraitProp>,
     /// The `new class` construct's source span.
+    pub span: Span,
+}
+
+/// A name a trait adaptation gives a method: `use T { T::stop as halt; }`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct TraitAlias {
+    /// The method renamed, without the trait it is written with.
+    pub method: String,
+    pub alias: String,
+}
+
+/// A docblock PHP's reflection reads for a declaration that no lowered declaration carries
+/// (ADR-0109 §2.1): one the adoption rule (ADR-0029) does not take, or an anonymous class's.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct ReflectedDoc {
+    /// Where the declaration's name starts; a closure's or an anonymous class's keyword.
+    pub at: u32,
+    pub of: ReflectedOf,
+    pub text: String,
+}
+
+/// What a [`ReflectedDoc`] stands on.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum ReflectedOf {
+    /// A function, a method, a class-like or a closure, whose own `docblock` is another or
+    /// none.
+    Declaration,
+    AnonymousClass,
+    /// A method of an anonymous class, by its name.
+    AnonymousMethod(String),
+}
+
+/// A `new self`, `new static` or `new parent`, which lowers to no [`CallExpr`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct KeywordNew {
+    pub class: StaticClass,
+    /// The whole `new` expression.
     pub span: Span,
 }
 
