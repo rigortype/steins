@@ -347,6 +347,8 @@ positions on the corpus alone — and structurally so: a Verified
 `General{base}` comes from a native declaration, so it is exactly the
 runtime truth, and callers of a `string` parameter overwhelmingly hold a
 string. #291 closes with "don't build it", and nothing here does.
+(Pointer: ADR-0109 §2, issue #554, supersedes this at the `Verified` stratum. The verdict is the
+definite `type.argument-mismatch`, and `type.return-mismatch` at a `return`.)
 
 The **second** is what the probe found instead, 12 times on the corpus,
 and it is a different kind of claim. "Some arm the parameter rejects" is
@@ -444,7 +446,7 @@ conclude the shape is rare.
 
 ### A5. What this slice does not reach, stated as a bound
 
-- The definite No of #291. Measured empty; not built.
+- The definite No of #291. Measured empty; not built. (Built by ADR-0109.)
 - **Builtin parameters.** Arguments to builtins are not param-type-checked
   at all today — there is no builtin parameter-type source in the check;
   the builtin catalog supplies arity only — so every argument-side finding
@@ -606,7 +608,8 @@ Designed in run #1114, slice S6 (#1099); landed in #1136.
 abstract fact: a native declaration is the runtime truth, callers overwhelmingly hold
 what they declare, and the verdict measured empty on three corpora. That ruling is
 **not reopened** (owner decision 1 of #1114): an abstract `Every` at `Verified`
-(`string` into `?int` under strict types) stays silent.
+(`string` into `?int` under strict types) stays silent. (Pointer: ADR-0109 §2, PENDING
+ratification, reopens it and reports the definite id. This amendment's `Asserted` rows stand.)
 
 What §A1 did not consider is a fact at the `Asserted` stratum. There the premise is a
 claim, so "every member is rejected" is not a proof that the call breaks, and it is

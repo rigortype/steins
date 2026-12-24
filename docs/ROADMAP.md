@@ -363,7 +363,11 @@ Exit criteria:
   `assertions_array_key_exists_key_narrowing` — the M1 gap-2 territory),
   in properties (`properties_uninitialized_read`,
   `properties_promoted_property_hook_body`), and in
-  `phpdoc_advanced_member_tag_undefined_type`. Triaging them into named
+  `phpdoc_advanced_member_tag_undefined_type`. Of these,
+  `properties_promoted_property_hook_body` is attributed to #554 and passes
+  since ADR-0109: the hook body was walked (#544), and its argument, refused
+  for every value of its type, was a verdict Steins computed and kept
+  silent. Triaging the rest into named
   capabilities, the way the previous batch was, is the next step on this
   criterion. No fail is an unregistered intentional divergence, and none
   is a defect — every one is a silence, not a wrong answer.
