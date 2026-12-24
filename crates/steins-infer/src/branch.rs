@@ -43,6 +43,34 @@ use crate::header_reads::{check_header, push_unseen};
 use crate::liveness;
 use crate::walk::{Flow, WalkCx, mark_dead, mark_dead_span, walk_trace};
 
+/// Record the side a decided guard skips as dead, so the env-free direct pass never reports
+/// inside it (live-path discipline, ADR-0002/0031).
+fn mark_dead_sides(
+    w: &WalkCx,
+    verdict: Certainty,
+    then_trace: &[Stmt],
+    elseifs: &[(CondExpr, Vec<Stmt>)],
+    heads: &[Header],
+    else_trace: Option<&[Stmt]>,
+) {
+    match verdict {
+        Certainty::Yes => {
+            for (_, trace) in elseifs {
+                mark_dead(w, &[trace.as_slice()]);
+            }
+            // A later condition is never evaluated either.
+            for head in heads.iter().skip(1) {
+                mark_dead_span(w, head.span);
+            }
+            if let Some(trace) = else_trace {
+                mark_dead(w, &[trace]);
+            }
+        }
+        Certainty::No => mark_dead(w, &[then_trace]),
+        Certainty::Maybe => {}
+    }
+}
+
 /// Walk a structured `if`/`elseif`/`else` (ADR-0031 stage 1). Evaluates the guard
 /// to a [`Certainty`], walks each **live** branch on a cloned env (applying
 /// positive refinement), then joins the envs of the branches that fall through.
@@ -101,24 +129,7 @@ pub(crate) fn walk_if(
         .filter(|g| g.sides.is_some())
         .fold(verdict, |v, g| if v == Certainty::Maybe { g.verdict } else { v });
 
-    // A decided guard proves the skipped side dead — record it so the env-free
-    // direct pass never reports inside it (live-path discipline, ADR-0002/0031).
-    match verdict {
-        Certainty::Yes => {
-            for (_, trace) in elseifs {
-                mark_dead(w, &[trace.as_slice()]);
-            }
-            // A later condition is never evaluated either.
-            for head in heads.iter().skip(1) {
-                mark_dead_span(w, head.span);
-            }
-            if let Some(trace) = else_trace {
-                mark_dead(w, &[trace]);
-            }
-        }
-        Certainty::No => mark_dead(w, &[then_trace]),
-        Certainty::Maybe => {}
-    }
+    mark_dead_sides(w, verdict, then_trace, elseifs, heads, else_trace);
     // The condition's read positions, in the env it is evaluated in, before its own
     // effects apply (ADR-0104's S4 amendment).
     let judged = out.len();
@@ -204,9 +215,9 @@ pub(crate) fn walk_if(
         w.note_heap_sweep();
     }
     run.leave_header(env, store);
-    restore.retain(|(name, _, _)| !run.may_rewrite(name, store));
+    restore.retain(|(name, ..)| !run.may_rewrite(name, store));
     let mut untested_lanes = untested_lanes;
-    untested_lanes.retain(|(name, _, _)| !run.may_rewrite(name, store));
+    untested_lanes.retain(|(name, ..)| !run.may_rewrite(name, store));
 
     // 3. Walk the live branches on cloned envs, collecting those that fall through.
     let mut fell: Vec<(HashMap<String, Known>, Store)> = Vec::new();

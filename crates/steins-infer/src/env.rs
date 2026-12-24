@@ -2279,10 +2279,6 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
         .cloned()
         .collect();
 
-    // Remembered call results (ADR-0102 §2.3): a key survives a join only where every
-    // branch holds it, and holds the join of the branches' facts.
-    let remembered = join_remembered(first, rest);
-
     // The place guard ORs rather than intersects (see [`Store::may_hold_places`]):
     // the joined `contract` can keep a place lane whose `refs` entry the branches
     // disagreed on, so a branch that bound one is enough to keep sweeping.
@@ -2299,7 +2295,9 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
         vouched,
         guarded_calls,
         finally_exits: first.finally_exits || rest.iter().any(|s| s.finally_exits),
-        remembered,
+        // ADR-0102 §2.3: a key survives a join only where every branch holds it, and holds
+        // the join of the branches' facts.
+        remembered: join_remembered(first, rest),
         may_hold_places,
         guard_vars: join_guard_vars(first, rest),
         withheld: first.withheld && rest.iter().all(|s| s.withheld),
@@ -2310,11 +2308,16 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
         reader: std::iter::once(first)
             .chain(rest.iter().copied())
             .find_map(|s| s.reader.clone()),
-        exposed: rest.iter().fold(first.exposed.clone(), |mut all, s| {
-            all.extend(s.exposed.iter().cloned());
-            all
-        }),
+        exposed: join_exposed(first, rest),
     }
+}
+
+/// The exposed names of a join: a reference held on one path may be held after it.
+fn join_exposed(first: &Store, rest: &[&Store]) -> HashSet<String> {
+    rest.iter().fold(first.exposed.clone(), |mut all, s| {
+        all.extend(s.exposed.iter().cloned());
+        all
+    })
 }
 
 /// The suspect values of a join (see [`Store::suspect`]): a name every path holds the

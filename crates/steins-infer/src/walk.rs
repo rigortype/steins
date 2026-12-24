@@ -188,6 +188,7 @@ pub(crate) fn analyze_scope(
         heap_sweeps: std::cell::Cell::new(0),
         summary,
         remember: RememberCache::default(),
+        labelled: liveness::holds_a_label(scope),
     };
     let _frame = FrameGuard::enter(scope);
     liveness::enter_scope(&w, &mut store);
@@ -463,6 +464,8 @@ fn seed_captured_guards(cx: &Cx, scope: &Scope, store: &mut Store) {
 pub(crate) struct WalkCx<'a, 'w> {
     pub(crate) cx: &'w Cx<'a>,
     pub(crate) scope: &'w Scope,
+    /// Whether the scope holds a label a `goto` may land on (ADR-0110).
+    pub(crate) labelled: bool,
     pub(crate) enclosing_class: Option<&'w str>,
     pub(crate) this_exact: Option<&'w str>,
     pub(crate) ret_info: &'w Option<(&'a NativeType, String)>,

@@ -1,6 +1,6 @@
 //! What a statement's evaluation does to the frame's locals (`Stmt::uses`, ADR-0110).
 
-use steins_syntax::{HandedSlot, HandedTo, SourceTree, Stmt, StmtKind};
+use steins_syntax::{HandedSlot, HandedTo, SlotTo, SourceTree, Stmt, StmtKind};
 
 fn last(src: &str) -> Stmt {
     let tree = SourceTree::parse(&format!("<?php function f() {{ {src} }}"));
@@ -22,6 +22,8 @@ fn uses(stmt: &Stmt) -> String {
                 HandedTo::Function(r) => r.raw.clone(),
                 HandedTo::New(r) => format!("new {}", r.raw),
                 HandedTo::Method(_) => "method".to_owned(),
+                HandedTo::Value(name) => format!("${name}"),
+                HandedTo::Yield => "yield".to_owned(),
                 HandedTo::Unknown => "?".to_owned(),
             };
             let slot = match &h.slot {
@@ -35,6 +37,65 @@ fn uses(stmt: &Stmt) -> String {
     }
     parts.push(format!("#{}", uses.calls));
     parts.join(" ")
+}
+
+/// The places a statement writes that are not an embedded local, `!` marking its own last
+/// write.
+fn slots(stmt: &Stmt) -> String {
+    let uses = stmt.uses.as_deref();
+    let parts = uses.map_or(&[][..], |u| &u.slots).iter().map(|s| {
+        let to = match &s.to {
+            SlotTo::Held => "held".to_owned(),
+            SlotTo::Local(name) => format!("${name}"),
+            SlotTo::Handed(_) => "handed".to_owned(),
+            SlotTo::Element { base, append, nested } => {
+                let kind = if *append { "+" } else if *nested { "**" } else { "*" };
+                format!("{base}{kind}")
+            }
+        };
+        format!("{to}{}", if s.last { "!" } else { "" })
+    });
+    parts.collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn a_write_beyond_an_embedded_local_is_a_slot() {
+    for (src, want) in [
+        ("$v = 1;", "$v!"),
+        ("$o->p = 1;", "held!"),
+        ("$o->p .= 1;", "held!"),
+        ("$o->p++;", "held!"),
+        ("--C::$p;", "held!"),
+        ("$o->p['k'] = 1;", "held!"),
+        ("$GLOBALS['v'] = 1;", "held!"),
+        ("$a['k'] = 1;", "a*!"),
+        ("$a[] = 1;", "a+!"),
+        ("$a['k']['j'] = 1;", "a**!"),
+        ("$a['k'][] = 1;", "a**!"),
+        ("g($o->p = 1);", "held"),
+        ("g($a['k'] = 1);", "a*"),
+        ("g([$o->p, $v] = $a);", "held"),
+        ("settype($o->p, 'int');", "handed"),
+        ("sort($a['k']);", "handed"),
+        ("g($v = 1);", ""),
+        ("g($o->p + 1);", ""),
+        ("$n = $o->p;", "$n!"),
+    ] {
+        assert_eq!(slots(&last(src)), want, "{src}");
+    }
+    let StmtKind::Foreach { head, .. } = last("foreach ($a as $o->k => $o->v) {}").kind else {
+        panic!("a foreach");
+    };
+    assert_eq!(slots(head.eval.as_deref().unwrap()), "held held");
+}
+
+/// An `unset` of its own detaches the name on every path past it; one inside a construct
+/// that is not structured may not run, and is a write.
+#[test]
+fn only_a_statement_unset_is_an_unset() {
+    assert_eq!(uses(&last("unset($a['k'], $v);")), "v:1u #0");
+    assert_eq!(uses(&last("switch ($k) { case 0: unset($v); case 1: break; }")), "v:1w #0");
+    assert_eq!(uses(&last("declare(ticks=1) { unset($v); }")), "v:1w #0");
 }
 
 #[test]
@@ -66,10 +127,12 @@ fn an_argument_names_its_callee_and_slot() {
         ("g(x: $v);", "v:1 g@x #1"),
         ("g(...$v);", "v:1 g@? #1"),
         ("g($v['k']);", "v:1 g@0 #1"),
+        ("$f($v);", "v:1 $f@0 #1"),
+        ("yield $v;", "v:1 yield@? #0"),
         ("$o->m($v);", "v:1 method@0 #1"),
         ("C::m($v);", "v:1 method@0 #1"),
         ("new C($v);", "v:1 new C@0 #1"),
-        ("$g($v);", "v:1 ?@0 #1"),
+        ("($o->f)($v);", "v:1 ?@0 #1"),
         ("new class($v) { function __construct(&$p) {} };", "v:1 ?@? #1"),
         ("g(h($v), $v);", "v:2 g@1 h@0 #2"),
     ] {

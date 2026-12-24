@@ -121,6 +121,7 @@ fn collect_scopes(
                 Some(&f.parameter_list),
             );
             scope.yields_by_ref = scope.is_generator && f.ampersand.is_some();
+            scope.keeps_ref_params = f.ampersand.is_some();
             out.push(scope);
         }
         // A trait's and an enum's methods get scopes as a class's do (ADR-0105). The
@@ -209,6 +210,11 @@ fn collect_member_scopes<'a, 'arena: 'a>(
                         Some(&m.parameter_list),
                     );
                     scope.yields_by_ref = scope.is_generator && m.ampersand.is_some();
+                    scope.keeps_ref_params = m.ampersand.is_some()
+                        || m.parameter_list
+                            .parameters
+                            .iter()
+                            .any(|p| p.ampersand.is_some() && p.is_promoted_property());
                     out.push(scope);
                 }
                 // A promoted parameter's hooks are the constructor's syntax but the
@@ -383,6 +389,7 @@ fn build_scope_from(
         ret_hint,
         is_generator,
         yields_by_ref: false,
+        keeps_ref_params: false,
         poisoned,
         opaque,
         stmts,
@@ -606,6 +613,7 @@ fn build_hook_expr_scope(
         ret_hint,
         is_generator: node_is_generator(&node),
         yields_by_ref: false,
+        keeps_ref_params: false,
         // The flag IS the inventory being non-empty (never a second computation).
         poisoned: !opaque.is_empty(),
         opaque,
@@ -792,6 +800,7 @@ fn build_closure_scope_from_closure(
         ret_hint: ret_hint_of(cl.return_type_hint.as_ref()),
         is_generator,
         yields_by_ref: is_generator && cl.ampersand.is_some(),
+        keeps_ref_params: cl.ampersand.is_some(),
         poisoned,
         opaque,
         stmts,
@@ -1943,6 +1952,7 @@ fn build_closure_scope_from_arrow(
         ret_hint: ret_hint_of(af.return_type_hint.as_ref()),
         is_generator,
         yields_by_ref: is_generator && af.ampersand.is_some(),
+        keeps_ref_params: af.ampersand.is_some(),
         poisoned,
         opaque,
         stmts: vec![ret],

@@ -399,13 +399,15 @@ mapping
 A local to whose variable a reference may be held outside the frame's own code:
 a by-reference parameter from entry, and a name handed to a callee that may keep
 the reference, from that call on. Assigning it does not end it, since the
-assignment writes through the reference; `unset($v)` does.
+assignment writes through the reference; an `unset($v)` that runs on every path
+does.
 _Avoid_: escaped (an object escapes; a name is exposed), captured
 
 **Foreign run** (ADR-0110):
 An evaluation that runs code able to write through a reference the frame no
 longer controls: userland code, a suspension, an engine call that fills a bound
-variable. No fact of an exposed name outlives one.
+variable. The frame's own write of a property that may hold the reference has the
+same effect without being one. No fact of an exposed name outlives one.
 _Avoid_: impure call (a pure project function counts), side effect
 
 **Coercion site** (ADR-0099 §4.3's Coerce row):

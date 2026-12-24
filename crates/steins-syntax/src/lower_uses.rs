@@ -15,10 +15,12 @@
 //! | `$v[k] = e`, `$v[] = e` | `$v` written, at the chain's root |
 //! | `[$v, 'k' => $w] = e`, `list($v) = e` | every variable of the pattern written |
 //! | `$GLOBALS['v'] = e` | `v` written |
-//! | `$o->p = e`, `C::$p = e` | nothing: no local is rebound |
 //! | `f($v)`, `f($v[k])`, `f(n: $v)`, `f(...$v)`, the same for `$o->m`, `C::m`, `new C`, `$f` | `$v` handed |
 //! | `new class($v) {…}` | `$v` handed, unless the class's own constructor takes it by value |
 //! | `f($v, ?)` | `$v` handed to a callee that keeps it |
+//! | `$o->p = e`, `C::$p .= e`, `$GLOBALS['v'] = e`, `$a[k] = e`, `[$o->p] = e`, `foreach (e as $o->p)` | a slot write |
+//! | `settype($o->p, …)`, `sort($a[k])` | a slot handed |
+//! | `yield $v` | `$v` handed to the consumer, which a by-reference generator lets write it |
 //! | the statement's own target (`$v = e;`, `$v .= e;`) | not written: the write lands after every read |
 //!
 //! [`Header::eval`]: crate::ast::Header::eval
@@ -31,7 +33,9 @@ use mago_syntax::cst::{
     PartialArgumentList, Statement, UnaryPrefixOperator, Variable,
 };
 
-use crate::ast::{Handed, HandedSlot, HandedTo, LocalUse, LocalUses, Stmt};
+use crate::ast::{
+    Handed, HandedSlot, HandedTo, LocalUse, LocalUses, SlotTo, SlotWrite, Stmt,
+};
 use crate::lower_effect::{AnonymousConstructor, anonymous_class_constructor};
 use crate::lower_expr::instantiation_class;
 use crate::lower_globals::{GlobalsKey, argument_globals, globals_fetch};
@@ -48,6 +52,11 @@ pub(crate) fn fill_statement_uses(stmt: &mut Stmt, s: &Statement<'_>) {
     }
     stmt.uses = match s {
         Statement::Expression(es) => statement_uses(es.expression),
+        Statement::Unset(_) => {
+            let mut scan = Scan { own_unset: true, ..Scan::default() };
+            scan.node(&Node::Statement(s));
+            scan.finish()
+        }
         _ => uses_of(&[Node::Statement(s)]),
     };
 }
@@ -64,15 +73,29 @@ pub(crate) fn statement_uses(expr: &Expression<'_>) -> Option<Box<LocalUses>> {
             if !plain_local {
                 scan.node(&Node::Expression(a.lhs));
             }
+            scan.slot(a.lhs, true);
             scan.node(&Node::Expression(a.rhs));
         }
         Expression::UnaryPrefix(u) if is_step(&u.operator) => {
+            scan.slot(u.operand, true);
             scan.node(&Node::Expression(u.operand));
         }
-        Expression::UnaryPostfix(u) => scan.node(&Node::Expression(u.operand)),
+        Expression::UnaryPostfix(u) => {
+            scan.slot(u.operand, true);
+            scan.node(&Node::Expression(u.operand));
+        }
         _ => scan.node(&Node::Expression(expr)),
     }
     scan.finish()
+}
+
+/// Where assigning to each of `targets` lands, a plain local aside.
+pub(crate) fn target_slots<'e, 'a: 'e>(
+    targets: impl Iterator<Item = &'e Expression<'a>>,
+) -> Vec<SlotWrite> {
+    let mut scan = Scan::default();
+    targets.for_each(|t| scan.slot(t, false));
+    scan.slots
 }
 
 /// The record of the expressions a header evaluates, or of a whole statement.
@@ -94,6 +117,9 @@ struct Scan {
     mentions: HashMap<String, u32>,
     calls: u32,
     takes_frame: bool,
+    slots: Vec<SlotWrite>,
+    /// The statement is an `unset`, so what it unsets is gone on every path past it.
+    own_unset: bool,
 }
 
 impl Scan {
@@ -101,11 +127,13 @@ impl Scan {
         for u in &mut self.names {
             u.mentions = self.mentions.get(&u.name).copied().unwrap_or(0);
         }
-        (!self.names.is_empty() || self.calls > 0 || self.takes_frame).then(|| {
+        let blank = self.names.is_empty() && self.slots.is_empty() && self.calls == 0;
+        (!blank || self.takes_frame).then(|| {
             Box::new(LocalUses {
                 names: self.names,
                 calls: self.calls,
                 takes_frame: self.takes_frame,
+                slots: self.slots,
             })
         })
     }
@@ -143,7 +171,10 @@ impl Scan {
             Node::Unset(u) => {
                 for target in u.values.iter() {
                     if let Expression::Variable(Variable::Direct(dv)) = target.unparenthesized() {
-                        self.entry(strip_dollar(bytes_to_string(dv.name))).unset = true;
+                        let own = self.own_unset;
+                        let entry = self.entry(strip_dollar(bytes_to_string(dv.name)));
+                        entry.unset |= own;
+                        entry.written |= !own;
                     }
                 }
             }
@@ -154,7 +185,12 @@ impl Scan {
                         self.takes_frame |= last.eq_ignore_ascii_case("get_defined_vars");
                         HandedTo::Function(name_ref(id))
                     }
-                    _ => HandedTo::Unknown,
+                    _ => match c.function.unparenthesized() {
+                        Expression::Variable(Variable::Direct(dv)) => {
+                            HandedTo::Value(strip_dollar(bytes_to_string(dv.name)))
+                        }
+                        _ => HandedTo::Unknown,
+                    },
                 };
                 self.call(&c.argument_list, &to);
             }
@@ -181,6 +217,17 @@ impl Scan {
             // `f($v, ?)` binds its written arguments when it builds the closure, which then
             // holds a by-reference one.
             Node::PartialArgumentList(list) => self.kept(list),
+            Node::YieldValue(y) => {
+                if let Some(value) = y.value {
+                    self.hand(value, &HandedTo::Yield, HandedSlot::Unknown);
+                }
+            }
+            Node::YieldPair(y) => self.hand(y.value, &HandedTo::Yield, HandedSlot::Unknown),
+            Node::ForeachValueTarget(t) => self.write(t.value),
+            Node::ForeachKeyValueTarget(t) => {
+                self.write(t.key);
+                self.write(t.value);
+            }
             Node::Pipe(_)
             | Node::EvalConstruct(_)
             | Node::IncludeConstruct(_)
@@ -227,6 +274,59 @@ impl Scan {
         for name in names {
             self.entry(name).written = true;
         }
+        self.slot(lhs, false);
+    }
+
+    /// Record where an assignment to `lhs` lands, beyond a plain embedded local.
+    fn slot(&mut self, lhs: &Expression<'_>, last: bool) {
+        let to = match lhs.unparenthesized() {
+            Expression::Array(_) | Expression::LegacyArray(_) | Expression::List(_) => {
+                for child in children(&Node::Expression(lhs.unparenthesized())) {
+                    self.pattern(&child, last);
+                }
+                return;
+            }
+            Expression::Variable(Variable::Direct(dv)) => {
+                if !last {
+                    return;
+                }
+                SlotTo::Local(strip_dollar(bytes_to_string(dv.name)))
+            }
+            e @ (Expression::ArrayAccess(_) | Expression::ArrayAppend(_)) => {
+                // Under `$GLOBALS` the written slot is a global's own cell.
+                match offset_root(e).filter(|n| argument_globals(e).is_none() && n != "GLOBALS") {
+                    Some(base) => {
+                        let (inner, append) = match e {
+                            Expression::ArrayAccess(a) => (a.array, false),
+                            Expression::ArrayAppend(a) => (a.array, true),
+                            _ => return,
+                        };
+                        let nested = !matches!(inner.unparenthesized(), Expression::Variable(_));
+                        SlotTo::Element { base, append: append && !nested, nested }
+                    }
+                    None => SlotTo::Held,
+                }
+            }
+            _ => SlotTo::Held,
+        };
+        self.slots.push(SlotWrite { to, last });
+    }
+
+    /// Every place a destructuring pattern writes. A key that reads a place counts as one.
+    fn pattern(&mut self, node: &Node<'_, '_>, last: bool) {
+        if let Node::Expression(
+            e @ (Expression::Variable(_)
+            | Expression::ArrayAccess(_)
+            | Expression::ArrayAppend(_)
+            | Expression::Access(_)),
+        ) = node
+        {
+            self.slot(e, last);
+            return;
+        }
+        for child in children(node) {
+            self.pattern(&child, last);
+        }
     }
 
     fn call(&mut self, list: &ArgumentList<'_>, to: &HandedTo) {
@@ -257,6 +357,13 @@ impl Scan {
     }
 
     fn hand(&mut self, value: &Expression<'_>, to: &HandedTo, slot: HandedSlot) {
+        if matches!(
+            value.unparenthesized(),
+            Expression::ArrayAccess(_) | Expression::ArrayAppend(_) | Expression::Access(_)
+        ) {
+            let handed = Handed { to: to.clone(), slot: slot.clone() };
+            self.slots.push(SlotWrite { to: SlotTo::Handed(handed), last: false });
+        }
         if let Some(name) = offset_root(value) {
             self.entry(name).handed.push(Handed { to: to.clone(), slot });
         }

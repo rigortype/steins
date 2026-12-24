@@ -141,6 +141,9 @@ fn call_may_run_userland(cx: &Cx, folder: &mut dyn Folder, call: &RunCall) -> bo
     if !denotes_global_function(cx, &call.callee) {
         return true;
     }
+    if steins_catalog::iterates_its_argument(&call.callee.raw) {
+        return true;
+    }
     // A reference that denotes the global function is spelled without a
     // namespace, so `raw` is the function's own name.
     let name = call.callee.raw.as_str();

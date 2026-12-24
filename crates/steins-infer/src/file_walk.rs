@@ -12,17 +12,19 @@
 use std::collections::{HashMap, HashSet};
 
 use steins_db::{PluginFacts, ProjectLayout};
-use steins_syntax::{ArgValue, SourceTree, Span};
+use steins_syntax::{ArgValue, Scope, ScopeOwner, SourceTree, Span};
 
 use crate::absence::{check_undefined_class, check_undefined_constant};
 use crate::arg_check::{implicit_null_accepted, is_type_error};
 use crate::value_tops::{check_top_argument, resolve_native_value, top_needs_branch_store};
+use crate::assert_harness::MuteObservers;
 use crate::cx::Cx;
 use crate::dam::DamFacts;
 use crate::docblock_hygiene::docblock_hygiene;
 use crate::env::{Known, Store};
 use crate::fold::Folder;
 use crate::generics::{check_callable_arg, check_phpdoc_param};
+use crate::liveness;
 use crate::mechanics::check_array_duplicate_keys;
 use crate::overrides::check_declaration_fatals;
 use crate::panic_guard;
@@ -268,23 +270,22 @@ fn walk_scopes(
 ) -> (Vec<Span>, Vec<u32>) {
     let mut dead_spans: Vec<Span> = Vec::new();
     let mut uncovered_spans: Vec<Span> = Vec::new();
+    let mut unchecked: Vec<&Scope> = Vec::new();
     for scope in cx.tree().scopes() {
-        analyze_scope(
-            cx,
-            folder,
-            scope,
-            HashMap::new(),
-            Store::default(),
-            None,
-            None,
-            None,
-            Some(&mut dead_spans),
-            Some(&mut uncovered_spans),
-            None,
-            None,
-            out,
-        );
+        let from = Marks { out: out.len(), uncovered: uncovered_spans.len(), seeds: seeds_of(cx) };
+        let ((), forgot) = liveness::watched(|| {
+            walk_plain(cx, folder, scope, &mut dead_spans, &mut uncovered_spans, out);
+        });
+        if forgot {
+            let reported = out[from.out..].iter().any(|d| !is_debug(d));
+            if reported || uncovered_spans.len() > from.uncovered || creates_a_closure(cx, scope) {
+                keep_ungated(cx, folder, scope, &from, &mut dead_spans, &mut uncovered_spans, out);
+            } else {
+                unchecked.push(scope);
+            }
+        }
     }
+    add_ungated_dead(cx, folder, &unchecked, &mut dead_spans);
     // Sorted and deduplicated: the consumer builds a `HashSet` from this,
     // so the canonical form costs nothing and makes the persisted row and
     // the verifier's comparison order-free.
@@ -294,16 +295,142 @@ fn walk_scopes(
     (dead_spans, uncovered_entry)
 }
 
-/// The file's own passes after the scope walk, each judged once per file, in
-/// the one order their findings are appended. A fixed list rather than a
-/// registry: the passes read different inputs, and only some of them skip the
-/// dead spans.
-fn file_passes(
+/// The plain per-scope walk.
+fn walk_plain(
+    cx: &Cx,
+    folder: &mut dyn Folder,
+    scope: &Scope,
+    dead: &mut Vec<Span>,
+    uncovered: &mut Vec<Span>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let (env, store) = (HashMap::new(), Store::default());
+    analyze_scope(
+        cx, folder, scope, env, store, None, None, None, Some(dead), Some(uncovered), None, None,
+        out,
+    );
+}
+
+/// Where one scope's own output begins in the file's.
+struct Marks {
+    out: usize,
+    uncovered: usize,
+    seeds: usize,
+}
+
+fn seeds_of(cx: &Cx) -> usize {
+    cx.guard_seeds.map_or(0, |s| s.borrow().len())
+}
+
+/// Hold a scope the fact-liveness gate forgot something in to the gate's invariant
+/// (ADR-0110 §2.3): it never adds a finding. What a forget drops is mostly premises, whose
+/// loss silences, but some of it silences others (a stored guard's vouch, a decided test
+/// that proves a side dead), so the scope is walked again without the gate and a finding
+/// stands only where both walks make it. For the same reason each side output keeps its
+/// silencing half: a region either walk proves dead is dead to the later passes, a `match`
+/// is uncovered only where both prove it, and a closure is seeded with the guards the
+/// ungated walk held.
+///
+/// The debug surface is not a finding: it answers what the gated walk knows.
+///
+/// The second walk costs what the first did, so a scope whose gated walk left nothing to
+/// compare is not walked again here: it reported nothing, proved no `match` uncovered and
+/// holds no closure to seed. Its dead regions are all that is left, and
+/// [`add_ungated_dead`] asks for them only where a later pass reports inside the scope.
+fn keep_ungated(
+    cx: &Cx,
+    folder: &mut dyn Folder,
+    scope: &Scope,
+    from: &Marks,
+    dead: &mut Vec<Span>,
+    uncovered: &mut Vec<Span>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let gated_seeds = seeds_of(cx);
+    let (mut open, open_uncovered) = walk_ungated(cx, folder, scope, dead);
+    // The first seed to name a variable wins.
+    if let Some(seeds) = cx.guard_seeds {
+        seeds.borrow_mut()[from.seeds..].rotate_left(gated_seeds - from.seeds);
+    }
+    let both = uncovered.split_off(from.uncovered);
+    uncovered.extend(both.into_iter().filter(|s| open_uncovered.contains(s)));
+    // Compared by where and what, not by wording: the two walks may say more or less of a
+    // value. Each ungated finding answers for one.
+    let gated = out.split_off(from.out);
+    out.extend(gated.into_iter().filter(|d| {
+        let same = |o: &Diagnostic| {
+            (o.id, o.line, o.column) == (d.id, d.line, d.column) && o.path == d.path
+        };
+        is_debug(d)
+            || open.iter().position(same).map(|at| open.swap_remove(at)).is_some()
+    }));
+}
+
+/// The plain walk of `scope` without the gate: what it finds and which `match`es it proves
+/// uncovered, its dead regions added to `dead`.
+fn walk_ungated(
+    cx: &Cx,
+    folder: &mut dyn Folder,
+    scope: &Scope,
+    dead: &mut Vec<Span>,
+) -> (Vec<Diagnostic>, Vec<Span>) {
+    let (mut found, mut uncovered) = (Vec::new(), Vec::new());
+    let _mute = MuteObservers::new();
+    liveness::without_fact_liveness(|| {
+        walk_plain(cx, folder, scope, dead, &mut uncovered, &mut found);
+    });
+    (found, uncovered)
+}
+
+fn is_debug(d: &Diagnostic) -> bool {
+    d.id.starts_with("debug.")
+}
+
+/// The source extent of a scope's statements.
+fn extent(scope: &Scope) -> Option<Span> {
+    let (first, last) = (scope.stmts.first()?, scope.stmts.last()?);
+    Some(Span { start: first.span.start, end: last.span.end })
+}
+
+fn creates_a_closure(cx: &Cx, scope: &Scope) -> bool {
+    extent(scope).is_some_and(|at| {
+        cx.tree().scopes().iter().any(|s| {
+            matches!(&s.owner, ScopeOwner::Closure { def_offset }
+                if at.start <= *def_offset && *def_offset < at.end)
+        })
+    })
+}
+
+/// Add the regions the ungated walk proves dead in each of `unchecked`, scopes the gate
+/// forgot something in and [`keep_ungated`] left alone, wherever a pass that skips dead
+/// regions would report inside one.
+fn add_ungated_dead(
+    cx: &Cx,
+    folder: &mut dyn Folder,
+    unchecked: &[&Scope],
+    dead: &mut Vec<Span>,
+) {
+    if unchecked.is_empty() {
+        return;
+    }
+    let mut found = Vec::new();
+    undefined_symbols(cx, folder, dead, &mut found);
+    check_declaration_fatals(cx, folder, dead, &mut found);
+    direct_pass(cx, folder, dead, &mut found);
+    for scope in unchecked {
+        let Some(at) = extent(scope) else { continue };
+        let lines = cx.tree().position(at.start).line..=cx.tree().position(at.end).line;
+        if found.iter().any(|d| lines.contains(&d.line)) {
+            walk_ungated(cx, folder, scope, dead);
+        }
+    }
+}
+
+/// The file's references to classes and constants that do not exist.
+fn undefined_symbols(
     cx: &Cx,
     folder: &mut dyn Folder,
     dead_spans: &[Span],
-    plugins: &PluginFacts,
-    never_returning: &HashSet<String>,
     out: &mut Vec<Diagnostic>,
 ) {
     // --- The `class.undefined` pass (ADR-0049 §5 / S4): the file's hard-error
@@ -326,6 +453,21 @@ fn file_passes(
         }
         check_undefined_constant(cx, folder, r, out);
     }
+}
+
+/// The file's own passes after the scope walk, each judged once per file, in
+/// the one order their findings are appended. A fixed list rather than a
+/// registry: the passes read different inputs, and only some of them skip the
+/// dead spans.
+fn file_passes(
+    cx: &Cx,
+    folder: &mut dyn Folder,
+    dead_spans: &[Span],
+    plugins: &PluginFacts,
+    never_returning: &HashSet<String>,
+    out: &mut Vec<Diagnostic>,
+) {
+    undefined_symbols(cx, folder, dead_spans, out);
 
     // --- `array.duplicate-key` (ADR-0078, issue #187): every literal array
     // in the file, judged once each. No dead-region gate — unlike the

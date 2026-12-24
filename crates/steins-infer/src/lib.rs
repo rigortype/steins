@@ -149,6 +149,8 @@ pub use annotate::{
     FactKind, LineFact, annotate_facts, annotate_file, annotate_project, annotate_project_under,
     effect_summaries_file, effect_summaries_project, effect_summaries_project_files,
 };
+#[doc(hidden)]
+pub use liveness::without_fact_liveness;
 pub use assert_harness::{AssertObservation, SubjectFact, collect_assert_types, probe_subjects};
 pub use contract::{Subject, Supertypes, supertype_names};
 pub use project::{

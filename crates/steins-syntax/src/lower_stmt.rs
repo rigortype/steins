@@ -17,7 +17,8 @@ use crate::ast::{
     BinaryOperandOp, BodyEnd, CallExpr, Callee, ClosureRef, CondExpr, CondOperand, ForeachBodyShape,
     ForeachSite, Header, InvalidatedVar, LocalUses, MatchArmT, NameRef, NamedArg, OpaqueConstruct,
     OpaqueSite, OperandSite, OperandSiteKind, OperandSpan, PrevStmt, Receiver, RunArg, RunCall,
-    Runs, SUPERGLOBALS, Span, Stmt, StmtKind, StringContextKind, StringContextSite, UnaryOperandOp,
+    Runs, SUPERGLOBALS, SlotWrite, Span, Stmt, StmtKind, StringContextKind, StringContextSite,
+    UnaryOperandOp,
 };
 use crate::lower_expr::{
     append_base, assert_stmt_cond, const_key_offset, const_key_offset_path, const_prop_fetch_of,
@@ -38,7 +39,8 @@ use crate::lower_scope::node_is_generator;
 use crate::lower_jump::{arm_landing, body_has_jump, ends_own_switch, jump_level};
 use crate::lower_try::{lower_try, try_end};
 use crate::lower_uses::{
-    anonymous_class_ref_args, fill_statement_uses, offset_root, statement_uses, uses_of,
+    anonymous_class_ref_args, fill_statement_uses, offset_root, statement_uses, target_slots,
+    uses_of,
 };
 use crate::memo::{self, TryScan};
 use crate::names::name_ref;
@@ -1268,6 +1270,18 @@ fn lower_for(s: &Statement<'_>, f: &mago_syntax::cst::For<'_>) -> Stmt {
     Stmt::lowered(kind, Vec::new())
 }
 
+/// `head` with the places its `foreach` writes at every iteration, a plain local aside.
+fn with_targets(mut head: Header, targets: Vec<SlotWrite>) -> Header {
+    if !targets.is_empty() {
+        let span = head.span;
+        let eval = head.eval.get_or_insert_with(|| {
+            Box::new(Stmt { span, ..Stmt::lowered(StmtKind::Echo(Vec::new()), Vec::new()) })
+        });
+        eval.uses.get_or_insert_default().slots.extend(targets);
+    }
+    head
+}
+
 /// Lower a `foreach` to [`StmtKind::Foreach`] (issue #650) — the sets, the body, and
 /// the header's own spelling: a `foreach` header binds rather than tests, so there is
 /// no condition to carry, but there ARE the three names the binding is about. The
@@ -1281,9 +1295,10 @@ fn lower_foreach(s: &Statement<'_>, fe: &mago_syntax::cst::Foreach<'_>) -> Stmt 
     let body = lower_trace(fe.body.statements());
     let target = &fe.target;
     let value = target.value();
+    let targets = target_slots(target.key().into_iter().chain([strip_reference(value)]));
     let kind = StmtKind::Foreach {
         subject: direct_var_name(fe.expression),
-        head: header_of(&[fe.expression]),
+        head: with_targets(header_of(&[fe.expression]), targets),
         key_var: target.key().and_then(direct_var_name),
         // The by-ref flag is the refusal-bearing fact, so the name is read off the
         // stripped target either way and the walker decides what to do with it.
