@@ -923,6 +923,207 @@ fn a_class_that_obstructs_enumeration_walks_the_file_asking() {
     );
 }
 
+/// The file asking never names the class: it comes to it through what another file declares
+/// (issue #1316). Every row edits the class, or a name on the way, and not the file between.
+#[test]
+fn a_class_reached_through_another_file_walks_the_file_asking() {
+    const RUN: (&str, &str) = ("src/ask.php", "function ask(): void { $o = mk(); $o->extra(); }");
+    const K: (&str, &str) = ("src/k.php", "final class K { function extra(): void {} }");
+    const MK: (&str, &str) = ("src/mk.php", "function mk(): K { return new K(); }");
+    const GONE: &[(&str, Option<&str>)] = &[("src/k.php", Some("final class K {}"))];
+    let mk = |body| ("src/mk.php", body);
+    let method = ("src/ask.php", "function ask(F $f): void { $o = $f->mk(); $o->extra(); }");
+    let strict = |body| ("src/ask.php", body);
+    warm_equals_fresh(
+        "a_class_reached_through_another_file_walks_the_file_asking",
+        &[
+            row("function return", (0, 1), &[RUN, MK, K], GONE),
+            row("nullable return", (0, 1), &[RUN, mk("function mk(): ?K { return new K(); }"), K], GONE),
+            row("docblock return", (0, 1), &[RUN, mk("/** @return K */ function mk() { return u(); }"), K], GONE),
+            row("method return", (0, 1), &[method, mk("final class F { function mk(): K { return new K(); } }"), K], GONE),
+            row(
+                "static method return",
+                (0, 1),
+                &[("src/ask.php", "function ask(): void { $o = F::mk(); $o->extra(); }"), mk("final class F { static function mk(): K { return new K(); } }"), K],
+                GONE,
+            ),
+            row(
+                "two calls deep",
+                (0, 1),
+                &[RUN, mk("function mk(): K { return mk2(); }"), ("src/mk2.php", "function mk2(): K { return new K(); }"), K],
+                GONE,
+            ),
+            row(
+                "static return in a parent",
+                (0, 1),
+                &[("src/ask.php", "function ask(): void { $o = K::mk(); $o->extra(); }"), mk("class P { static function mk(): static { return new static(); } function extra(): void {} }"), ("src/k.php", "final class K extends P {}")],
+                &[("src/mk.php", Some("class P { static function mk(): static { return new static(); } }"))],
+            ),
+            row("the class loses its parent", (0, 1), &[RUN, MK, ("src/p.php", "class P { function extra(): void {} }"), ("src/k.php", "final class K extends P {}")], GONE),
+            row("the parent loses it", (0, 1), &[RUN, MK, ("src/p.php", "class P { function extra(): void {} }"), ("src/k.php", "final class K extends P {}")], &[("src/p.php", Some("class P {}"))]),
+            row("the class appears", (0, 1), &[RUN, MK, ("src/k.php", "final class K0 {}")], GONE),
+            row("the class declared twice", (1, 0), &[RUN, MK, ("src/k.php", "final class K {}")], &[("src/k2.php", Some("class K {}"))]),
+            row("the class declared twice under a condition", (1, 0), &[RUN, MK, ("src/k.php", "final class K {}")], &[("src/k2.php", Some("if (rand()) { class K {} }"))]),
+            row(
+                "alias retargeted",
+                (0, 1),
+                &[RUN, MK, ("src/k.php", "<?php\nclass_alias('App\\R1', 'App\\K');\n"), ("src/r.php", "final class R1 { function extra(): void {} } final class R2 {}")],
+                &[("src/k.php", Some("<?php\nclass_alias('App\\R2', 'App\\K');\n"))],
+            ),
+            row(
+                "the file between says another class",
+                (0, 1),
+                &[RUN, MK, K, ("src/j.php", "final class J {}")],
+                &[("src/mk.php", Some("function mk(): J { return new J(); }"))],
+            ),
+            row(
+                "a trait of a descendant, behind the return",
+                (0, 1),
+                &[("src/ask.php", "function ask(): void { $o = mk(); $o->extra(); }"), mk("function mk(): Base { return b(); }"), BASE, ("src/below.php", "class Below extends Base { use T; }"), ("src/t.php", "trait T { function extra(): void {} }")],
+                &[("src/t.php", Some("trait T {}"))],
+            ),
+            row(
+                "a class that obstructs, behind the return",
+                (0, 1),
+                &[RUN, mk("function mk(): Base { return b(); }"), BASE, ("src/x.php", "class X extends \\Vendor\\Missing {}")],
+                &[("src/x.php", Some("class X {}"))],
+            ),
+            row(
+                "a signature two calls down",
+                (0, 0),
+                &[
+                    strict("<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction ask(): void { outer(1); }\n"),
+                    ("src/outer.php", "<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction outer($x) { inner($x); }\n"),
+                    ("src/inner.php", "function inner(int $x): void {}"),
+                ],
+                &[("src/inner.php", Some("function inner(string $x): void {}"))],
+            ),
+            row(
+                "strict_types of a body two calls down",
+                (0, 0),
+                &[strict("<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction ask(): void { outer(1); }\n"), ("src/outer.php", "<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction outer($x) { return inner($x); }\n"), ("src/inner.php", "<?php /* a comment here... */ namespace App; function inner($x) { return \\strlen($x); }\n")],
+                &[("src/inner.php", Some("<?php declare(strict_types=1); namespace App; function inner($x) { return \\strlen($x); }\n"))],
+            ),
+            row(
+                "function import of a body two calls down",
+                (0, 0),
+                &[strict("<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction ask(): void { outer(1); }\n"), ("src/outer.php", "<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction outer($x) { return inner($x); }\n"), ("src/lib.php", "<?php\nnamespace Lib;\nfunction one(int $x) {} function two(string $x) {}\n"), ("src/inner.php", "<?php declare(strict_types=1);\nnamespace App;\nuse function Lib\\one as f;\nfunction inner($x) { f($x); }\n")],
+                &[("src/inner.php", Some("<?php declare(strict_types=1);\nnamespace App;\nuse function Lib\\two as f;\nfunction inner($x) { f($x); }\n"))],
+            ),
+            row(
+                "class import of a body two calls down",
+                (0, 0),
+                &[strict("<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction ask(): void { outer(1); }\n"), ("src/outer.php", "<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction outer($x) { return inner($x); }\n"), ("src/lib.php", "<?php\nnamespace Lib;\nfinal class One { static function f(int $x) {} } final class Two { static function f(string $x) {} }\n"), ("src/inner.php", "<?php declare(strict_types=1);\nnamespace App;\nuse Lib\\One as C;\nfunction inner($x) { C::f($x); }\n")],
+                &[("src/inner.php", Some("<?php declare(strict_types=1);\nnamespace App;\nuse Lib\\Two as C;\nfunction inner($x) { C::f($x); }\n"))],
+            ),
+            row(
+                "a function two calls down declared twice",
+                (0, 0),
+                &[
+                    strict("<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction ask(): void { outer(1); }\n"),
+                    ("src/outer.php", "<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction outer($x) { inner($x); }\n"),
+                    ("src/inner.php", "function inner(string $x): void {}"),
+                ],
+                &[("src/i2.php", Some("if (rand()) { function inner(int $x): void {} }"))],
+            ),
+        ],
+    );
+}
+
+/// A descent makes eight calls, and the last body it walks reads the signature of a ninth
+/// function: the file that starts the chain is walked when that signature moves.
+#[test]
+fn a_signature_at_the_end_of_the_deepest_descent_walks_the_file_asking() {
+    const HEAD: &str = "<?php\ndeclare(strict_types=1);\nnamespace App;\n";
+    if !spawn_or_skip("a_signature_at_the_end_of_the_deepest_descent_walks_the_file_asking") {
+        return;
+    }
+    for calls in steins_infer::MAX_BINDING_DEPTH - 1..=steins_infer::MAX_BINDING_DEPTH + 1 {
+        let tmp = TempDir::new("deepest");
+        let mut files = write_skip_fixture(&tmp.dir);
+        let dir = files[0].parent().expect("a fixture file has a directory").to_owned();
+        let mut put = |name: String, body: String| {
+            rewrite(&dir.join(&name), &format!("{HEAD}{body}\n"));
+            if !files.contains(&dir.join(&name)) {
+                files.push(dir.join(&name));
+            }
+        };
+        put("ask.php".to_owned(), "function ask(): void { c1(1); }".to_owned());
+        for i in 1..=calls {
+            let next = if i == calls { "last".to_owned() } else { format!("c{}", i + 1) };
+            put(format!("c{i}.php"), format!("function c{i}($x) {{ {next}($x); }}"));
+        }
+        put("last.php".to_owned(), "function last(int $x): void {}".to_owned());
+        run(&tmp.dir, &tmp.dir, &files);
+        rewrite(&dir.join("last.php"), &format!("{HEAD}function last(string $x): void {{}}\n"));
+        let warm = run(&tmp.dir, &tmp.dir, &files);
+        let bound = warm.findings.iter().filter(|d| d.path.ends_with(&format!("c{calls}.php")));
+        let bound = bound.filter(|d| d.id == steins_infer::ID).count();
+        let deepest = calls <= steins_infer::MAX_BINDING_DEPTH;
+        assert_eq!(bound, usize::from(deepest), "{calls}: {:#?}", warm.findings);
+        assert!(warm.report.walk.replayed > 0, "{calls}: {:#?}", warm.report.notes);
+        let fresh = TempDir::new("deepest-fresh");
+        assert_eq!(canon(warm.findings), canon(run(&tmp.dir, &fresh.dir, &files).findings));
+    }
+}
+
+/// Calls that follow one another in one body each start from its depth, so a chain of
+/// factories puts a class any number of files away from the file that comes to hold it.
+#[test]
+fn a_class_behind_a_chain_of_factories_walks_the_file_asking() {
+    const HEAD: &str = "<?php\ndeclare(strict_types=1);\nnamespace App;\n";
+    if !spawn_or_skip("a_class_behind_a_chain_of_factories_walks_the_file_asking") {
+        return;
+    }
+    let mut failed: Vec<String> = Vec::new();
+    for (calls, factories) in [(7, 1), (7, 3), (1, 9), (0, 10), (0, 20)] {
+        for (edit, class, id) in [
+            ("signature", "final class K { function s(string $x): void {} }", steins_infer::ID),
+            ("lost member", "final class K {}", "call.undefined-method"),
+        ] {
+            let tmp = TempDir::new("factories");
+            let mut files = write_skip_fixture(&tmp.dir);
+            let dir = files[0].parent().expect("a fixture file has a directory").to_owned();
+            let mut put = |name: String, body: String| {
+                rewrite(&dir.join(&name), &format!("{HEAD}{body}\n"));
+                files.push(dir.join(&name));
+            };
+            let mut last = "$v1 = new F1;".to_owned();
+            for i in 1..=factories {
+                let next = if i == factories { "K".to_owned() } else { format!("F{}", i + 1) };
+                let mk = format!("function mk(): {next} {{ return new {next}; }}");
+                put(format!("f{i}.php"), format!("final class F{i} {{ {mk} }}"));
+                last.push_str(&format!(" $v{} = $v{i}->mk();", i + 1));
+            }
+            last.push_str(&format!(" $v{}->s($x);", factories + 1));
+            for i in 1..=calls {
+                let body = if i == calls { last.clone() } else { format!("c{}($x);", i + 1) };
+                put(format!("c{i}.php"), format!("function c{i}($x) {{ {body} }}"));
+            }
+            let ask = if calls == 0 { format!("$x = 1; {last}") } else { "c1(1);".to_owned() };
+            put("ask.php".to_owned(), format!("function ask(): void {{ {ask} }}"));
+            put("k.php".to_owned(), "final class K { function s(int $x): void {} }".to_owned());
+            let count = |findings: &[Diagnostic]| findings.iter().filter(|d| d.id == id).count();
+            let before = count(&run(&tmp.dir, &tmp.dir, &files).findings);
+            rewrite(&dir.join("k.php"), &format!("{HEAD}{class}\n"));
+            let warm = run(&tmp.dir, &tmp.dir, &files);
+            let store = TempDir::new("factories-fresh");
+            let fresh = run(&tmp.dir, &store.dir, &files);
+            let row = format!("{calls} calls, {factories} factories, {edit}");
+            if count(&fresh.findings) <= before {
+                failed.push(format!("{row}: a fresh run has no finding for the edit"));
+            }
+            if warm.report.walk.replayed == 0 {
+                failed.push(format!("{row}: nothing replayed"));
+            }
+            if canon(warm.findings) != canon(fresh.findings) {
+                failed.push(format!("{row}: STALE"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// The cost side of the same: with one class that obstructs already there, as a project
 /// with a vendor tree mostly has, an edit that brings another or edits the first walks no
 /// file that asks.
