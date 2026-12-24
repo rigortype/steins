@@ -2477,7 +2477,7 @@ pub fn supertype_names(
 /// with whether it is provably an interface: everything but a class's `extends`
 /// parent is one (an `implements` entry, any supertype of an interface, an
 /// enum's implicit `UnitEnum`/`BackedEnum`).
-fn project_supers(
+pub(crate) fn project_supers(
     tree: &steins_syntax::SourceTree,
     cd: &steins_syntax::ClassDecl,
 ) -> Vec<(String, bool)> {

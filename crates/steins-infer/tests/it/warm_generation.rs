@@ -885,6 +885,79 @@ fn a_member_that_moves_on_the_first_path_walks_the_file_asking() {
     );
 }
 
+/// A class whose hierarchy leaves the project may be below anything, so while one stands no
+/// class can be enumerated: the class appears or goes away, and the file asking shares no
+/// name with it (issue #1314).
+#[test]
+fn a_class_that_obstructs_enumeration_walks_the_file_asking() {
+    let x = |body| ("src/x.php", body);
+    let missing = x("class X extends \\Vendor\\Missing {}");
+    let closed = Some("class X {}");
+    let child = x("class X extends Y {}");
+    let property = ("src/ask.php", "function ask(Base $b): mixed { return $b->q; }");
+    warm_equals_fresh(
+        "a_class_that_obstructs_enumeration_walks_the_file_asking",
+        &[
+            row("unknown parent", (0, 1), &[ASK, BASE, missing], &[("src/x.php", closed)]),
+            row("its file deleted", (0, 1), &[ASK, BASE, missing], &[("src/x.php", None)]),
+            row("unknown interface", (0, 1), &[ASK, BASE, x("class X implements \\Vendor\\Missing {}")], &[("src/x.php", closed)]),
+            row("interface with an unknown parent", (0, 1), &[ASK, BASE, x("interface X extends \\Vendor\\Missing {}")], &[("src/x.php", Some("interface X {}"))]),
+            row("anonymous class, unknown parent", (0, 1), &[ASK, BASE, x("function mk(): object { return new class extends \\Vendor\\Missing {}; }")], &[("src/x.php", Some("function mk(): object { return new class {}; }"))]),
+            row("anonymous class, unknown interface", (0, 1), &[ASK, BASE, x("function mk(): object { return new class implements \\Vendor\\Missing {}; }")], &[("src/x.php", Some("function mk(): object { return new class {}; }"))]),
+            row("the unknown name declared", (0, 1), &[ASK, BASE, missing], &[("src/m.php", Some("<?php\nnamespace Vendor;\nclass Missing {}\n"))]),
+            row("the parent's file deleted", (1, 0), &[ASK, BASE, child, ("src/y.php", "class Y {}")], &[("src/y.php", None)]),
+            row("the parent renamed", (1, 0), &[ASK, BASE, child, ("src/y.php", "class Y {}")], &[("src/y.php", Some("class Z {}"))]),
+            row("the parent's package gone", (1, 0), &[ASK, BASE, child, ("vendor/acme/plug/src/y.php", "class Y {}")], &[("vendor/acme/plug/src/y.php", None)]),
+            row("the parent declared twice", (1, 0), &[ASK, BASE, child, ("src/y.php", "class Y {}")], &[("src/y2.php", Some("class Y {}"))]),
+            row("the parent's parent goes unknown", (1, 0), &[ASK, BASE, child, ("src/y.php", "class Y {}")], &[("src/y.php", Some("class Y extends \\Vendor\\Missing {}"))]),
+            row("the parent is an alias that goes", (1, 0), &[ASK, BASE, x("class X extends Al {}"), ("src/y.php", "class Y {}"), ("src/al.php", "<?php\nclass_alias('App\\Y', 'App\\Al');\n")], &[("src/al.php", None)]),
+            row(
+                "the only one stops being below the base",
+                (1, 0),
+                &[ASK, BASE, ("src/below.php", "class Below extends Base {}"), child, ("src/y.php", "class Y extends Base {}")],
+                &[("src/y.php", Some("class Y extends \\Vendor\\Missing {}"))],
+            ),
+            row("a property", (0, 1), &[property, BASE, missing], &[("src/x.php", closed)]),
+            row("one of two that stand", (0, 0), &[ASK, BASE, missing, ("src/w.php", "class W extends \\Vendor\\Gone {}")], &[("src/x.php", closed)]),
+        ],
+    );
+}
+
+/// The cost side of the same: with one class that obstructs already there, as a project
+/// with a vendor tree mostly has, an edit that brings another or edits the first walks no
+/// file that asks.
+#[test]
+fn an_edit_that_leaves_enumeration_obstructed_replays_the_file_asking() {
+    if !spawn_or_skip("an_edit_that_leaves_enumeration_obstructed_replays_the_file_asking") {
+        return;
+    }
+    let tmp = TempDir::new("obstructed");
+    let mut files = write_skip_fixture(&tmp.dir);
+    let dir = files[0].parent().expect("a fixture file has a directory").to_owned();
+    for (name, body) in [
+        ("ask.php", ASK.1),
+        ("base.php", BASE.1),
+        ("v.php", "class V extends \\Vendor\\Missing {}"),
+        ("w.php", "class W extends \\Vendor\\Gone {}"),
+        ("x.php", "class X {}"),
+    ] {
+        files.push(dir.join(name));
+        rewrite(&dir.join(name), &format!("<?php\nnamespace App;\n{body}\n"));
+    }
+    run(&tmp.dir, &tmp.dir, &files);
+    for body in [
+        "class X extends \\Vendor\\Missing {}",
+        "class X extends \\Vendor\\Other { function f(): int { return 1; } }",
+        "class X {}",
+    ] {
+        rewrite(&dir.join("x.php"), &format!("<?php\nnamespace App;\n{body}\n"));
+        let warm = run(&tmp.dir, &tmp.dir, &files);
+        assert_eq!(warm.report.walk.walked, 1, "{body}: {:#?}", warm.report.notes);
+        let fresh_store = TempDir::new("obstructed-fresh");
+        assert_eq!(canon(warm.findings), canon(run(&tmp.dir, &fresh_store.dir, &files).findings));
+    }
+}
+
 /// Change is file-level, not semantic: a callee edit that moves only line
 /// numbers still walks its caller, and the caller's descent-provenance message
 /// follows the callee's new line. This is slice A's vendor-whitespace oracle,
