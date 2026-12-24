@@ -428,7 +428,7 @@ second coercion table:
 | `OneOf` | all | the definite `type.argument-mismatch` / `type.return-mismatch`: every path throws (D6) |
 | `OneOf` | some | `type.maybe-argument-mismatch` / `type.maybe-return-mismatch` (`Floor::Strict`) |
 | `OneOf` | none | silent |
-| `Union`, `Refined`, `General` | any | unchanged (issue #291's ruling keeps all-refused silent) |
+| `Union`, `Refined`, `General` | any | unchanged (issue #291's ruling keeps all-refused silent; superseded at `Verified` by ADR-0109 §2, which makes it definite) |
 
 A `null` member is admitted where the position admits it on its own: a `?T` type, an
 implicit-nullable default, and the internal-null coercive carve-out (§9.3). An `Asserted`

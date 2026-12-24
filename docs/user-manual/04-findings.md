@@ -185,8 +185,10 @@ current build.
 ### `type.*` — native declared types, proven
 
 Five ids. The first three are proof layer on the default surface: each fires
-only when a folded value provably raises a `TypeError` against a *native*
-declaration under that file's own coercion mode. The last two
+only when a value provably raises a `TypeError` against a *native*
+declaration under that file's own coercion mode. The value is usually a folded
+one; an argument or a `return` known only by its type is judged too, and
+reported when *every* value of that type is refused. The last two
 (`type.maybe-argument-mismatch`, `type.maybe-return-mismatch`) ask the same
 question one notch weaker, about a type rather than a value, and reach only
 `strict`.
@@ -225,6 +227,38 @@ src/Native.php:19:8: error[type.argument-mismatch]: argument "1200" to charge() 
 `type.property-mismatch` an assignment against a property type. The handbook's
 [type system chapter](../handbook/02-the-type-system.md) covers what "cannot
 become" means for each PHP type.
+
+Where the value is not known but its type is, the first two name the type:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+function label(int $id): string
+{
+    return $id;
+}
+```
+
+```
+src/Label.php:7:12: error[type.return-mismatch]: return $id cannot become string (return type of label()) — every value of int raises a TypeError (strict mode)
+```
+
+The type has to come from something PHP enforces: a native declaration, a
+runtime test, or your PHP's own signature for a builtin. In a coercive file
+`int` becomes `string` without complaint, so the same function is silent
+there. Inside a condition Steins does not decide, or after one that may have
+left the function, the claim drops to the `type.maybe-*` id below: the
+condition may be one that no value of the type satisfies. A test of a
+parameter that leaves exactly the values that pass it (`if (is_int($id))` on a
+`mixed $id`) does not lower it; a test of a call's result does, since a function
+need not return every value its type allows. A call to a function or method
+declared `never`, by its return type or by a docblock, its own or one it
+inherits, counts as leaving; one that always throws and does not say so is
+taken to return. A callee Steins cannot name (`$callback()`, `$a->$method()`,
+`make()->run()`) counts as leaving when anything in the project is declared
+`never`.
 
 **`type.maybe-argument-mismatch`** is the fourth, and the odd one out: proof
 layer, but reaching only `strict`. It fires where the *type* an argument
@@ -293,10 +327,10 @@ src/Paths.php:22:20: error[type.maybe-argument-mismatch]: argument $home to shor
 Both reach `strict` and neither reaches `contracts`, because both make a
 *may* claim. Note the mode in the message: the judgment runs under the calling
 file's own `strict_types`. A `?string` into an `int` parameter fires in
-coercive mode — the `null` arm breaks, a numeric string does not — and says
-nothing in strict mode, where *every* arm breaks. That last silence is
-deliberate: "every arm breaks" is a claim about the declaration rather than
-about any value on any path, and it was measured to fire on nothing real.
+coercive mode — the `null` arm breaks, a numeric string does not. In strict
+mode *every* arm breaks, so whatever value arrives the call throws, and that is
+the definite `type.argument-mismatch` on the default surface, unless the call
+sits behind a condition Steins does not decide.
 
 **Arguments to builtins are judged too**, on the same two ids and the same
 relation. The parameter types come from your own PHP — Steins asks it, through
