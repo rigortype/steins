@@ -14,6 +14,7 @@ mod ast;
 mod enclosing;
 mod lower_arg_shape;
 mod lower_decl;
+mod lower_docs;
 mod lower_effect;
 mod lower_expr;
 mod lower_globals;

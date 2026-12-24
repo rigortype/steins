@@ -251,6 +251,8 @@ mod truth_table;
 mod try_bodies;
 mod type_aliases;
 mod type_predicate_guards;
+mod declared_never;
+mod undecided_exit;
 mod undefined_function;
 mod undefined_method;
 mod union_and_return;

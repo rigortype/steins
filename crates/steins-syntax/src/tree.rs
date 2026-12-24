@@ -10,9 +10,9 @@ use mago_syntax::cst::{Access, ArrayElement, Expression, Node, Program, Statemen
 
 use crate::ast::{
     AnonClassEdge, ArrayLiteralSite, CallExpr, ClassAliasEdge, ClassDecl, Comment, DynamismKind,
-    DynamismSite, ForeachSite, FunctionDecl, GlobalConstDecl, NameRef, NativeType, NsCtx,
-    OperandSite, ParseError, Position, ReflectionSite, RetBoundKind, Scope, Span, TypeMember,
-    UnsetSeedFacts,
+    DynamismSite, ForeachSite, FunctionDecl, GlobalConstDecl, KeywordNew, NameRef, NativeType,
+    NsCtx, OperandSite, ParseError, Position, ReflectedDoc, ReflectionSite, RetBoundKind, Scope,
+    Span, StaticClass, TypeMember, UnsetSeedFacts,
 };
 use crate::lower_decl::{DocIndex, collect_steins_aliases, lower_classes, walk};
 use crate::lower_expr::method_name_of;
@@ -51,6 +51,10 @@ pub struct SourceTree {
     /// Anonymous-class inheritance edges found file-wide (ADR-0049 A4), used by
     /// declared-receiver descendant closure to detect invisible descendants.
     anon_class_edges: Vec<AnonClassEdge>,
+    /// See [`Self::reflected_docs`]; by where each stands.
+    reflected_docs: Vec<ReflectedDoc>,
+    /// See [`Self::keyword_new_at`]; by where each starts.
+    keyword_news: Vec<KeywordNew>,
     /// Reflection-driven invocation sites found file-wide (issue #30), report-only —
     /// consumed by `steins doctor`'s posture, nothing decision-making. See [`ReflectionKind`].
     reflection: Vec<ReflectionSite>,
@@ -252,6 +256,9 @@ impl SourceTree {
             unset_seed_facts(&top, source, &comments)
         };
 
+        lowered.reflected_docs.sort_by_key(|d| d.at);
+        lowered.keyword_news.sort_by_key(|n| n.span.start);
+
         // Fill the lowercase-normalized FQN on every declaration from the context
         // that encloses its name.
         for f in &mut lowered.functions {
@@ -335,6 +342,8 @@ impl SourceTree {
             dynamism: lowered.dynamism,
             class_alias_edges: lowered.class_alias_edges,
             anon_class_edges: lowered.anon_class_edges,
+            reflected_docs: lowered.reflected_docs,
+            keyword_news: lowered.keyword_news,
             reflection: lowered.reflection,
             php_version_id_declared: lowered.php_version_id_declared,
             php_version_id_aliased: lowered.php_version_id_aliased,
@@ -600,6 +609,28 @@ impl SourceTree {
         self.preg_flag_const_aliased
     }
 
+    /// The docblocks PHP's reflection reads that no lowered declaration carries, in source
+    /// order (ADR-0109 §2.1).
+    #[must_use]
+    pub fn reflected_docs(&self) -> &[ReflectedDoc] {
+        &self.reflected_docs
+    }
+
+    /// The one of [`Self::reflected_docs`] for the declaration at `at` ([`ReflectedDoc::at`]).
+    #[must_use]
+    pub fn reflected_doc_at(&self, at: u32) -> Option<&str> {
+        let docs = &self.reflected_docs;
+        docs.binary_search_by_key(&at, |d| d.at).ok().map(|i| docs[i].text.as_str())
+    }
+
+    /// The class keyword of the `new self`, `new static` or `new parent` at `span`.
+    #[must_use]
+    pub fn keyword_new_at(&self, span: Span) -> Option<&StaticClass> {
+        let news = &self.keyword_news;
+        let found = news.binary_search_by_key(&span.start, |n| n.span.start).ok()?;
+        Some(&news[found]).filter(|n| n.span == span).map(|n| &n.class)
+    }
+
     /// The comment trivia found in the file, in source order (ADR-0023 inline
     /// `@steins-ignore` channel). Whitespace trivia is not included.
     #[must_use]
@@ -841,6 +872,8 @@ pub(crate) struct Lowered {
     pub(crate) dynamism: Vec<DynamismSite>,
     pub(crate) class_alias_edges: Vec<ClassAliasEdge>,
     pub(crate) anon_class_edges: Vec<AnonClassEdge>,
+    pub(crate) reflected_docs: Vec<ReflectedDoc>,
+    pub(crate) keyword_news: Vec<KeywordNew>,
     /// Reflection-driven invocation sites (issue #30) — report-only.
     pub(crate) reflection: Vec<ReflectionSite>,
     /// Issue #29: see [`SourceTree::php_version_id_declared`].

@@ -35,7 +35,7 @@ use crate::lower_site::{
 use crate::lower_stmt::{
     block_end, call_invalidation, expr_end, lower_expr_stmt, lower_stmt, named_call, node_poisons,
     push_byref_captures, scan_guard_chain_no_default, scan_opaque, scan_string_contexts,
-    subtree_has_function_exit, with_heap_fill,
+    has_inner_exit, subtree_has_function_exit, with_heap_fill,
 };
 use crate::lower_uses::{statement_uses, uses_of};
 use crate::names::{RefResolver, ctx_of};
@@ -577,6 +577,7 @@ fn build_hook_expr_scope(
                 // why an arrow-bodied `get` can never be a `type.return-missing` site.
                 end: BodyEnd::Terminates,
                 has_terminator: true,
+                inner_exit: subtree_has_function_exit(&node),
                 value_position: false,
                 // A hook body is never the top-level frame (issue #762).
                 runs: Runs::default(),
@@ -600,6 +601,7 @@ fn build_hook_expr_scope(
                 guards,
                 end: expr_end(expr),
                 has_terminator: subtree_has_function_exit(&node),
+                inner_exit: has_inner_exit(expr),
                 read_positions: read_positions_of_expr(expr, &base.kind),
                 uses: statement_uses(expr),
                 ..base
@@ -1930,6 +1932,7 @@ fn build_closure_scope_from_arrow(
         // site, no matter what it declares (ADR-0078, issue #199).
         end: BodyEnd::Terminates,
         has_terminator: true,
+        inner_exit: subtree_has_function_exit(&Node::Expression(af.expression)),
         value_position: false,
         // An arrow body is never the top-level frame (issue #762).
         runs: Runs::default(),

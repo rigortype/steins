@@ -1159,6 +1159,88 @@ fn an_edit_that_leaves_enumeration_obstructed_replays_the_file_asking() {
     }
 }
 
+/// That anything of the project says `never` is a fact every file's marks may rest on, for a
+/// callee it cannot name (ADR-0109 §2.1): the first one another file declares, and the last
+/// one it drops, walk the asking file again.
+#[test]
+fn the_first_never_of_the_project_walks_the_file_calling_a_value() {
+    if !spawn_or_skip("the_first_never_of_the_project_walks_the_file_calling_a_value") {
+        return;
+    }
+    let tmp = TempDir::new("skip-first-never");
+    let mut files = write_skip_fixture(&tmp.dir);
+    let dir = files[0].parent().expect("a fixture file has a directory").to_owned();
+    files.push(dir.join("value.php"));
+    rewrite(
+        &dir.join("value.php"),
+        "<?php\ndeclare(strict_types=1);\nnamespace App;\nfunction needs(string $s): void {}\n\
+         function calls(int $v, callable $f): void { $f(); needs($v); }\n",
+    );
+    files.push(dir.join("other.php"));
+    let without = "<?php\nnamespace App;\n";
+    for (step, never) in [without, "<?php\nnamespace App;\n$z = fn (): never => exit;\n", without]
+        .into_iter()
+        .enumerate()
+    {
+        rewrite(&dir.join("other.php"), never);
+        let found = run(&tmp.dir, &tmp.dir, &files).findings;
+        let definite =
+            found.iter().any(|d| d.path.ends_with("value.php") && d.id == steins_infer::ID);
+        assert_eq!(definite, step != 1, "step {step}: {found:#?}");
+        let fresh_store = TempDir::new("skip-first-never-fresh");
+        assert_eq!(canon(found), canon(run(&tmp.dir, &fresh_store.dir, &files).findings));
+    }
+}
+
+/// A class with a `@mixin` tag is not followed to what the tag names (ADR-0109 §2.1): the
+/// names answer for it, so an edit of the target's class leaves the caller as a cold run has it.
+#[test]
+fn a_mixin_target_that_turns_never_replays_nothing_stale() {
+    if !spawn_or_skip("a_mixin_target_that_turns_never_replays_nothing_stale") {
+        return;
+    }
+    for tag in ["@mixin", "@phpstan-mixin", "@psalm-mixin"] {
+        let tmp = TempDir::new("skip-mixin");
+        let mut files = write_skip_fixture(&tmp.dir);
+        let dir = files[0].parent().expect("a fixture file has a directory").to_owned();
+        let php = |body: &str| format!("<?php\ndeclare(strict_types=1);\nnamespace App;\n{body}\n");
+        let mut write = |name: &str, body: &str| {
+            let path = dir.join(name);
+            rewrite(&path, &php(body));
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        };
+        write(
+            "caller.php",
+            "function needs(string $s): void {}\n\
+             function calls(int $v): void { (new M)->doc(); needs($v); }",
+        );
+        write(
+            "mixed.php",
+            &format!(
+                "/** {tag} Target */ class M {{\n\
+                 function __call($n, $a) {{ (new Target)->$n(); }} }}"
+            ),
+        );
+        write("other.php", "class Other { function doc(): never { exit; } }");
+        write("target.php", "class Target { function doc() {} }");
+        let run_all = |files: &[_]| {
+            let found = run(&tmp.dir, &tmp.dir, files).findings;
+            let fresh = TempDir::new("skip-mixin-fresh");
+            assert_eq!(canon(found.clone()), canon(run(&tmp.dir, &fresh.dir, files).findings));
+            let of_caller = found.iter().filter(|d| d.path.ends_with("caller.php"));
+            of_caller.map(|d| d.id).collect::<Vec<_>>()
+        };
+        let marked = vec![steins_infer::TYPE_MAYBE_ARGUMENT_MISMATCH_ID];
+        assert_eq!(run_all(&files), marked, "{tag}");
+        for target in ["function doc(): never { exit; }", "function doc() {}"] {
+            rewrite(&dir.join("target.php"), &php(&format!("class Target {{ {target} }}")));
+            assert_eq!(run_all(&files), marked, "{tag}: {target}");
+        }
+    }
+}
+
 /// Change is file-level, not semantic: a callee edit that moves only line
 /// numbers still walks its caller, and the caller's descent-provenance message
 /// follows the callee's new line. This is slice A's vendor-whitespace oracle,

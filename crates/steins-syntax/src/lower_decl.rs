@@ -10,7 +10,7 @@ use mago_syntax::cst::{
     Access, Argument, ArrayElement, Attribute, BinaryOperator, Class, ClassLikeMember, ClassLikeMemberSelector, Expression,
     Function, FunctionCall, Hint, Identifier, Literal, MagicConstant, Method, MethodBody, Modifier,
     Node, PartialArgument, PlainProperty, Program, Property, PropertyItem, Statement,
-    TraitUseAdaptation, TraitUseSpecification, TriviaKind,
+    TraitUseAdaptation, TraitUseMethodReference, TraitUseSpecification, TriviaKind,
     UnaryPrefixOperator, UseItems,
 };
 
@@ -22,9 +22,10 @@ use crate::ast::{
     IncludePath, MethodDecl, NameRef, NativeType, Param, ParamTop, ParamTopKind, PropertyDecl,
     RefKind, ReflectionKind,
     ReflectionSite, RetBoundKeyword, RetBoundKind, ScalarType, Span, StaticClass, TypeMember,
-    TraitProp, Visibility, normalize_const_fqn,
+    TraitAlias, TraitProp, Visibility, normalize_const_fqn,
 };
 use crate::lower_arg_shape::Captures;
+use crate::lower_docs;
 use crate::lower_effect::{
     EffectScanCx, body_aliased, collect_body_callables, receiver_writes,
 };
@@ -66,6 +67,7 @@ pub(crate) fn walk(
     typed_sig: bool,
     out: &mut Lowered,
 ) {
+    lower_docs::collect(node, docs, out);
     match node {
         Node::Function(f) => out.functions.push(lower_function(f, aliases, docs, rc, conditional)),
         Node::FunctionCall(c) => {
@@ -195,6 +197,7 @@ pub(crate) fn walk(
                     .unwrap_or_default(),
                 declares_destructor: body.declares_destructor,
                 used_traits: body.used_traits,
+                trait_aliases: body.trait_aliases,
                 held_classes: body.held_classes,
                 holds_parent: body.holds_parent,
                 props: body.props,
@@ -938,6 +941,8 @@ pub(crate) struct BodyDestructor {
     /// Whether a `use` statement carries an adaptation (`insteadof` or `as`), which the
     /// trait composition declines on (ADR-0105).
     pub(crate) trait_adapted: bool,
+    /// The names those adaptations give.
+    pub(crate) trait_aliases: Vec<TraitAlias>,
     /// A `__destruct` method, or a trait adaptation that names a method `__destruct`
     /// (`use T { bye as __destruct; }`, which makes `bye` the destructor).
     pub(crate) declares_destructor: bool,
@@ -1031,16 +1036,11 @@ pub(crate) fn scan_body<'a, 'arena: 'a>(
                 out.used_traits.extend(tu.trait_names.iter().map(name_ref));
                 if let TraitUseSpecification::Concrete(spec) = &tu.specification {
                     out.trait_adapted |= !spec.adaptations.is_empty();
-                    let aliases_as = |magic: &str| {
-                        spec.adaptations.iter().any(|a| {
-                            matches!(a, TraitUseAdaptation::Alias(alias)
-                                if alias.alias.as_ref().is_some_and(|name| {
-                                    bytes_to_string(name.value).eq_ignore_ascii_case(magic)
-                                }))
-                        })
-                    };
-                    out.declares_destructor |= aliases_as("__destruct");
-                    out.declares_magic_set |= aliases_as("__set");
+                    for alias in spec.adaptations.iter().filter_map(trait_alias) {
+                        out.declares_destructor |= alias.alias.eq_ignore_ascii_case("__destruct");
+                        out.declares_magic_set |= alias.alias.eq_ignore_ascii_case("__set");
+                        out.trait_aliases.push(alias);
+                    }
                 }
             }
             _ => {}
@@ -1050,6 +1050,20 @@ pub(crate) fn scan_body<'a, 'arena: 'a>(
     out.holds_self = held.has_self;
     out.holds_parent = held.has_parent;
     out
+}
+
+/// The name `T::m as n` gives; `None` for an `insteadof`, and an `as` that gives only a
+/// visibility.
+fn trait_alias(adaptation: &TraitUseAdaptation<'_>) -> Option<TraitAlias> {
+    let TraitUseAdaptation::Alias(rule) = adaptation else { return None };
+    let method = match &rule.method_reference {
+        TraitUseMethodReference::Identifier(name) => name,
+        TraitUseMethodReference::Absolute(of) => &of.method_name,
+    };
+    Some(TraitAlias {
+        method: bytes_to_string(method.value),
+        alias: bytes_to_string(rule.alias.as_ref()?.value),
+    })
 }
 
 /// The members of a class or trait body, lowered alike (ADR-0105): a trait's members are
@@ -1153,6 +1167,7 @@ fn lower_trait(
         uses_traits: false,
         used_traits: body.used_traits,
         trait_adapted: body.trait_adapted,
+        trait_aliases: body.trait_aliases,
         declares_destructor: body.declares_destructor,
         declares_magic_set: body.declares_magic_set,
         held_classes: body.held_classes,
@@ -1211,6 +1226,7 @@ fn lower_class(c: &Class<'_>, aliases: &SteinsAttrAliases, docs: &DocIndex, rc: 
         uses_traits: members.uses_traits,
         used_traits: body.used_traits,
         trait_adapted: body.trait_adapted,
+        trait_aliases: body.trait_aliases,
         declares_destructor: body.declares_destructor,
         declares_magic_set: body.declares_magic_set,
         held_classes: Vec::new(),
@@ -1488,6 +1504,7 @@ fn lower_interface(i: &mago_syntax::cst::Interface<'_>, aliases: &SteinsAttrAlia
         uses_traits: false,
         used_traits: Vec::new(),
         trait_adapted: false,
+        trait_aliases: Vec::new(),
         declares_destructor,
         declares_magic_set: false,
         held_classes: Vec::new(),
@@ -1570,6 +1587,7 @@ fn lower_enum(e: &mago_syntax::cst::Enum<'_>, aliases: &SteinsAttrAliases, docs:
         uses_traits: members.uses_traits,
         used_traits: body.used_traits,
         trait_adapted: body.trait_adapted,
+        trait_aliases: body.trait_aliases,
         // …nor a destructor: PHP refuses one on an enum, imported or declared.
         declares_destructor: false,
         declares_magic_set: false,
@@ -1682,6 +1700,8 @@ pub(crate) struct DocIndex<'a> {
     source: &'a str,
     /// `(span, text)` of each docblock in source order: full file span + exact source text.
     blocks: Vec<(Span, String)>,
+    /// Every comment in source order, a docblock with its place in [`Self::blocks`].
+    comments: Vec<(Span, Option<usize>)>,
 }
 
 impl<'a> DocIndex<'a> {
@@ -1692,7 +1712,41 @@ impl<'a> DocIndex<'a> {
             .filter(|t| matches!(t.kind, TriviaKind::DocBlockComment))
             .map(|t| (to_span(t.span), bytes_to_string(t.value)))
             .collect();
-        Self { source, blocks }
+        let mut docblocks = 0..;
+        let comments = program
+            .trivia
+            .iter()
+            .filter(|t| !matches!(t.kind, TriviaKind::WhiteSpace))
+            .map(|t| {
+                let doc = matches!(t.kind, TriviaKind::DocBlockComment);
+                (to_span(t.span), doc.then(|| docblocks.next()).flatten())
+            })
+            .collect();
+        Self { source, blocks, comments }
+    }
+
+    /// The docblock PHP's reflection reads for a declaration whose first token is at `first`
+    /// (see [`crate::lower_docs`]), and whether it is the one [`Self::preceding`] gives: the
+    /// last between there and `upto`, else the last before it that only comments part from it.
+    pub(crate) fn reflected(&self, first: u32, upto: u32) -> Option<(&str, bool)> {
+        let text = |doc: usize| self.blocks[doc].1.as_str();
+        let before = |at: u32| &self.comments[..self.comments.partition_point(|c| c.0.start < at)];
+        let own = before(upto).iter().rev().take_while(|c| c.0.start >= first);
+        if let Some(doc) = own.filter_map(|c| c.1).next() {
+            return Some((text(doc), false));
+        }
+        let mut at = first;
+        for (span, doc) in before(first).iter().rev() {
+            let gap = self.source.get(span.end as usize..at as usize)?;
+            if !gap.chars().all(char::is_whitespace) {
+                return None;
+            }
+            if let Some(doc) = *doc {
+                return Some((text(doc), at == first));
+            }
+            at = span.start;
+        }
+        None
     }
 
     /// The docblock preceding `decl_start` (whitespace-only gap), as `(span, text)`.

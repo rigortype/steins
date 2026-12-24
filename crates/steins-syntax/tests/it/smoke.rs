@@ -1382,6 +1382,55 @@ fn a_trait_use_with_an_adaptation_is_marked() {
     assert!(class(&tree, "C").trait_adapted);
 }
 
+#[test]
+fn a_trait_adaptation_gives_its_names() {
+    let src = "<?php\ntrait T { function m() {} function o() {} }\nclass A { use T { T::m /* x */ AS h; o as protected; o as private p; } }\nclass B { use T, U { T::m insteadof U; } }\n$o = new class { use T { m as n; } };\n";
+    let tree = SourceTree::parse(src);
+    let of = |aliases: &[steins_syntax::TraitAlias]| -> Vec<(String, String)> {
+        aliases.iter().map(|a| (a.method.clone(), a.alias.clone())).collect()
+    };
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(of(&class(&tree, "A").trait_aliases), [pair("m", "h"), pair("o", "p")]);
+    assert!(class(&tree, "B").trait_aliases.is_empty());
+    assert_eq!(of(&tree.anonymous_class_edges()[0].trait_aliases), [pair("m", "n")]);
+}
+
+/// Each with what `ReflectionFunctionAbstract::getDocComment` gives (PHP 8.6.1).
+#[test]
+fn a_docblock_php_reflects_and_the_declaration_does_not_adopt_is_kept() {
+    let reflected = |src: &str| -> Vec<String> {
+        let tree = SourceTree::parse(&format!("<?php\n{src}\n"));
+        tree.reflected_docs().iter().map(|d| d.text.clone()).collect()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(reflected("/** a */ function f() {}"), none, "adopted");
+    assert_eq!(reflected("/** a */ // x\nfunction f() {}"), ["/** a */"]);
+    assert_eq!(reflected("#[X] /** a */ function f() {}"), ["/** a */"]);
+    assert_eq!(reflected("function /** a */ f() {}"), ["/** a */"]);
+    assert_eq!(reflected("/** a */ #[X] /** b */ function f() {}"), ["/** b */"]);
+    assert_eq!(reflected("function f /** a */ (/** b */ $x) /** c */ {}"), none);
+    assert_eq!(reflected("/** a */ $x = 1; function f() {}"), none);
+    assert_eq!(reflected("class A { public /** a */ function m() {} }"), ["/** a */"]);
+    assert_eq!(reflected("class A /** a */ extends B /** b */ {}"), ["/** b */"]);
+    assert_eq!(reflected("class A { /** a */ }"), none);
+    assert_eq!(reflected("$f = static /** a */ fn () => 1;"), ["/** a */"]);
+    assert_eq!(reflected("$o = new class { /** a */ function m() {} };"), ["/** a */"]);
+}
+
+#[test]
+fn a_new_by_a_keyword_keeps_its_class() {
+    let src = "<?php\nclass A { function m() { return [new /* x */ SELF(new static), new parent, new A]; } }\n";
+    let tree = SourceTree::parse(src);
+    let at = |text: &str| {
+        let start = src.find(text).expect("the source holds it") as u32;
+        tree.keyword_new_at(steins_syntax::Span { start, end: start + text.len() as u32 })
+    };
+    assert_eq!(at("new /* x */ SELF(new static)"), Some(&StaticClass::SelfKw));
+    assert_eq!(at("new static"), Some(&StaticClass::Static));
+    assert_eq!(at("new parent"), Some(&StaticClass::Parent));
+    assert_eq!(at("new A"), None);
+}
+
 // ADR-0049 A2i: the conditional flag
 
 #[test]

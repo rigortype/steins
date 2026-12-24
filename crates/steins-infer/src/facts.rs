@@ -13,6 +13,7 @@
 //! |---|---|
 //! | [`crate::dam::dam_facts`] | the first parse error, the dynamism sites |
 //! | `never_returning_names` | every `: never` function's FQN and method's name |
+//! | [`crate::declared_never`] | the names of the functions and methods declared `never`, by hint or docblock |
 //! | the PHP-view guard | whether the file declares `PHP_VERSION_ID` |
 //! | the parse-failure sweep | the first error and how many followed |
 //! | [`crate::affected`] | the footprint, the declared names, the inheritance refs |
@@ -115,6 +116,7 @@ use steins_syntax::{DynamismKind, IncludePath, RetHintKind, ScopeOwner, SourceTr
 use crate::affected::{alias_key_edges, declared_keys, footprint_keys, inherit_keys};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::class_surface::{class_surface, signatures};
+use crate::declared_never::declared_never_of;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::hierarchy::Hierarchy;
 use crate::purity::EffectOwnRow;
@@ -171,6 +173,9 @@ pub(crate) struct FileFacts {
     pub(crate) dynamism: Vec<DamCandidate>,
     /// The keys of this file's `: never` functions (lowercase FQN) and methods (lowercase simple name).
     pub(crate) never_returning: Vec<String>,
+    /// The keys of this file's functions and methods whose hint or docblock says `never`
+    /// ([`crate::declared_never::declared_never_of`]).
+    pub(crate) declared_never: Vec<String>,
     /// Whether the file declares a userland `PHP_VERSION_ID` (issue #29).
     pub(crate) version_id_declared: bool,
     /// Whether a name in the file sits over a byte the UTF-8 decode replaced (issue #927,
@@ -312,6 +317,7 @@ impl FileFacts {
             parse_error: parse_error_of(tree),
             dynamism: dam_candidates_of(path, tree),
             never_returning: never_returning_of(tree),
+            declared_never: declared_never_of(tree),
             version_id_declared: tree.php_version_id_declared(),
             names_lossy: tree.names_lossy(),
             spells_throws,
@@ -545,6 +551,7 @@ struct StoredFacts {
     parse_error: Option<ParseError>,
     dynamism: Vec<DamCandidate>,
     never_returning: Vec<String>,
+    declared_never: Vec<String>,
     version_id_declared: bool,
     names_lossy: bool,
     spells_throws: bool,
@@ -689,6 +696,7 @@ pub(crate) fn facts_payload(facts: &FileFacts) -> Vec<u8> {
         parse_error: facts.parse_error.clone(),
         dynamism: facts.dynamism.clone(),
         never_returning: facts.never_returning.clone(),
+        declared_never: facts.declared_never.clone(),
         version_id_declared: facts.version_id_declared,
         names_lossy: facts.names_lossy,
         spells_throws: facts.spells_throws,
@@ -777,6 +785,7 @@ pub(crate) fn read_facts(bytes: &[u8]) -> Result<FileFacts, Miss> {
         parse_error: stored.parse_error,
         dynamism: stored.dynamism,
         never_returning: stored.never_returning,
+        declared_never: stored.declared_never,
         version_id_declared: stored.version_id_declared,
         names_lossy: stored.names_lossy,
         spells_throws: stored.spells_throws,
@@ -865,6 +874,7 @@ mod tests {
 
         assert!(original.spells_throws, "the fixture must exercise the throws gate");
         assert!(!original.never_returning.is_empty(), "and the never-returning leg");
+        assert!(!original.declared_never.is_empty(), "and the declared-never leg");
         assert!(!original.dynamism.is_empty(), "and the dam leg");
         assert!(!original.alias_edges.is_empty(), "and the alias leg");
 

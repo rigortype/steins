@@ -554,6 +554,15 @@ fn alias_decls_of(text: &str) -> std::rc::Rc<AliasDecls> {
     decls
 }
 
+/// The body a docblock declares for the plain alias `name`; `None` for one it imports or
+/// does not declare.
+pub(crate) fn local_alias(docblock: &str, name: &str) -> Option<PType> {
+    match alias_decls_of(docblock).entries.get(name)? {
+        AliasBody::Local { ty, params } if params.is_empty() => Some(ty.clone()),
+        _ => None,
+    }
+}
+
 /// The [`AliasTable`] a class-like docblock declares, read at `(file, off)`.
 ///
 /// **Redeclaration follows PHPStan's resolution order, not source order**, and
@@ -983,10 +992,9 @@ pub(crate) fn neutralize_templates(ty: &mut PType, shadow: &TemplateShadow) {
 /// other tags are unaffected (ADR-0029). `@var`/`@throws` are out of scope.
 ///
 /// The context-free half of [`Cx::envelopes_of`], which since issue #1192 reaches
-/// it through [`parse_envelopes_under`] with an alias-aware view: production has
-/// no caller left, every consumer having a declaration context to read the
-/// docblock in. The unit tests pin the parse itself here.
-#[cfg_attr(not(test), expect(dead_code, reason = "the unit tests pin the context-free parse"))]
+/// it through [`parse_envelopes_under`] with an alias-aware view. One reader is left,
+/// which asks a docblock for `never` before any context exists
+/// ([`crate::declared_never`]); the unit tests pin the parse itself here.
 pub(crate) fn parse_envelopes(docblock: Option<&str>) -> Option<Envelopes> {
     parse_envelopes_under(docblock, &|shadow| shadow)
 }

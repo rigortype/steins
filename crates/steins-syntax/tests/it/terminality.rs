@@ -372,3 +372,43 @@ fn the_two_questions_are_independent() {
         "the unconditional class"
     );
 }
+
+/// `Stmt::inner_exit` of the first statement of `f`: an exit in an operand, which is not the
+/// statement's own (ADR-0109 §2.1).
+#[test]
+fn an_exit_in_an_operand_is_told_from_the_statements_own() {
+    let inner = |body: &str| scope_of(body).stmts[0].inner_exit;
+    for own in [
+        "return 1;",
+        "throw new E();",
+        "(throw new E());",
+        "exit;",
+        "die(f());",
+        "f($x);",
+        "$f = fn () => throw new E();",
+        "if ($c) { return 1; }",
+        "while ($c) { throw new E(); }",
+    ] {
+        assert!(!inner(own), "{own}");
+    }
+    for operand in [
+        "return $x ?? throw new E();",
+        "throw f($x ?? throw new E());",
+        "die($x ?? exit);",
+        "f($x ?? throw new E());",
+        "f($x) or die();",
+        "$y = $x ?: exit;",
+        "echo $x ?? throw new E();",
+    ] {
+        assert!(inner(operand), "{operand}");
+    }
+    let arrow = "<?php\n$f = fn ($x) => $x ?? throw new E();\n$g = fn ($x) => f($x);\n";
+    let tree = SourceTree::parse(arrow);
+    let bodies: Vec<bool> = tree
+        .scopes()
+        .iter()
+        .filter(|s| matches!(s.owner, ScopeOwner::Closure { .. }))
+        .map(|s| s.stmts[0].inner_exit)
+        .collect();
+    assert_eq!(bodies, [true, false]);
+}
