@@ -146,3 +146,4 @@ list in one place.
 | ADR-0106 | [A condition narrows along its paths, and a stored condition is a condition](0106-a-condition-narrows-along-its-paths.md) |
 | ADR-0107 | [Effect labels are spelled as PHPStan 2.4 spells them](0107-effect-labels-are-spelled-as-phpstan-spells-them.md) |
 | ADR-0108 | [A project callee's writes are judged at the call edge](0108-a-project-callee-s-writes-are-judged-at-the-call-edge.md) |
+| ADR-0110 | [Fact liveness: exposed names and same-statement writes](0110-fact-liveness.md) |

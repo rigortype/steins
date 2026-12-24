@@ -6,7 +6,7 @@
 //! walk applies on its answer.
 
 use steins_catalog::CarrierShape;
-use steins_syntax::{NameRef, RunArg, RunCall, Runs};
+use steins_syntax::{NameRef, RunArg, RunCall, Runs, Scope, Stmt};
 
 use crate::by_value::{is_assert_read_site, is_dump_read_site};
 use crate::cx::Cx;
@@ -64,6 +64,42 @@ pub(crate) fn may_run_userland(cx: &Cx, folder: &mut dyn Folder, runs: &Runs) ->
     runs.other
         || runs.functions.iter().any(|call| call_may_run_userland(cx, folder, call))
         || runs.constructs.iter().any(|class| !constructs_engine_class(cx, folder, class))
+}
+
+/// Whether evaluating `stmt` runs code that can write through a reference to a local held
+/// outside the frame (ADR-0110): the half of the question that is not the frame's own. The
+/// frame decides which locals such code reaches, and the three rules differ in nothing
+/// else:
+///
+/// | Frame | Reaches |
+/// | --- | --- |
+/// | the top-level one ([`top_level_rebind_risk`]) | every local, by `global` |
+/// | a generator that yields by reference ([`suspension_reaches_every_local`]) | every local, by the yielded reference |
+/// | any other | the exposed locals ([`crate::liveness`]) |
+///
+/// It runs such code when it suspends, when [`may_run_userland`] says so, when it calls an
+/// engine function that writes through a reference an earlier one kept
+/// ([`steins_catalog::writes_retained_reference`]), or when it makes a call [`Runs`] does
+/// not record (an anonymous class's constructor, an entry the central fill bypasses).
+pub(crate) fn foreign_run(cx: &Cx, folder: &mut dyn Folder, stmt: &Stmt) -> bool {
+    if stmt.suspends {
+        return true;
+    }
+    let calls = stmt.uses.as_deref().map_or(0, |u| u.calls) as usize;
+    let runs = &stmt.runs;
+    calls > 0
+        && (may_run_userland(cx, folder, runs)
+            || runs.functions.len() + runs.constructs.len() < calls
+            || runs
+                .functions
+                .iter()
+                .any(|c| steins_catalog::writes_retained_reference(&c.callee.raw)))
+}
+
+/// Whether `stmt` suspends a generator whose consumer can write any local it yields
+/// (issue #1048): the generator yields by reference, and the yielded place is not tracked.
+pub(crate) fn suspension_reaches_every_local(scope: &Scope, stmt: &Stmt) -> bool {
+    stmt.suspends && scope.yields_by_ref
 }
 
 /// Whether `new` of the class `r` names builds an **engine class**, whose

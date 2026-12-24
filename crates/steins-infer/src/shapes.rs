@@ -1032,8 +1032,13 @@ fn open_offset_barrier(w: &WalkCx, base: &str, env: &mut HashMap<String, Known>,
 ///
 /// [`top_level_rebind_risk`]: crate::rebind::top_level_rebind_risk
 fn offset_write_may_run_userland(base: &str, env: &HashMap<String, Known>) -> bool {
-    crate::walk::frame_is_top_level()
-        && !env.get(base).is_some_and(|k| k.fact.is_some() && k.stratum == Stratum::Verified)
+    crate::walk::frame_is_top_level() && offset_base_may_be_object(base, env)
+}
+
+/// The base half of [`offset_write_may_run_userland`], for every frame: what such a body
+/// writes through a held reference is any exposed name ([`crate::liveness`], ADR-0110).
+pub(crate) fn offset_base_may_be_object(base: &str, env: &HashMap<String, Known>) -> bool {
+    !env.get(base).is_some_and(|k| k.fact.is_some() && k.stratum == Stratum::Verified)
 }
 
 /// `$var[k] = v` / `$var[k1][k2] = v` and `unset($var[k])`, with `k` either a

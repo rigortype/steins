@@ -80,6 +80,7 @@ use steins_domain::Fact;
 use steins_syntax::{ArgValue, Callee, ClosureRef, NamedArg, Receiver, Stmt};
 
 use crate::env::{Known, Store, Stratum};
+use crate::rebind::suspension_reaches_every_local;
 use crate::walk::WalkCx;
 
 /// Mark escaped every heap object `value` may hand on **as itself** — an array
@@ -301,7 +302,7 @@ pub(crate) fn apply_hidden_heap_effects(
         }
     }
     if stmt.suspends {
-        if w.scope.yields_by_ref {
+        if suspension_reaches_every_local(w.scope, stmt) {
             env.clear();
             store.clear();
         } else {
