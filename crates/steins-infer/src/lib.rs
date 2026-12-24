@@ -69,6 +69,8 @@ mod affected;
 #[cfg(not(target_arch = "wasm32"))]
 mod class_surface;
 #[cfg(not(target_arch = "wasm32"))]
+mod hierarchy;
+#[cfg(not(target_arch = "wasm32"))]
 mod generation;
 #[cfg(not(target_arch = "wasm32"))]
 mod summaries;

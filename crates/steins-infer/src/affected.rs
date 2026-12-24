@@ -16,8 +16,9 @@
 //! digest, compared against the one the artifact carries, and a mismatch means
 //! the orchestrator never asks this module anything. What is here is the first
 //! three, plus two refinements the pinned list does not spell and soundness
-//! needs: the inheritance closure (see *Inheritance*) and the removal seed (see
-//! *The delta leg and the descent*).
+//! needs: the inheritance closure (see *Inheritance* and *What moves a question
+//! over descendants*) and the removal seed (see *The delta leg and the
+//! descent*).
 //!
 //! ## What a walk of F reads, and which leg answers for it
 //!
@@ -256,7 +257,10 @@
 //!
 //! 1. `D` is below `Base` in this universe or in the published one, and
 //! 2. a declaration on `D`'s chain, in either universe, says another thing, or a name on
-//!    it means another declaration.
+//!    it means another declaration;
+//!
+//! or, with no such `D`, whether the classes below `Base` can be enumerated at all, which
+//! *A class with no edge to any of it* below answers.
 //!
 //! [`moved_descendants`] finds the files of every such `D`, and of what `D` was below; the
 //! upward closure from them holds the file of `Base`, and the asker is a hop from it.
@@ -305,12 +309,24 @@
 //! | class deleted, renamed, its file deleted, its package gone | delta | `had`, then | `names` by a class inheriting it, then up, now | the same |
 //! | class moved to another file | delta | `had`, then, and supertype, now | `names` | the same |
 //! | class declared twice, or no longer | delta | `names` by its other declaration, then up, now | `names` by a class inheriting it | the same |
+//! | an unresolvable ancestor appears or goes away | delta | downward then up, now | the same | the same |
 //! | a line, a comment, a method's body | caller | supertype, now (over-approximation) | not walked: no declaration moved (the clone window's residue, #1315, is above) | not walked |
 //!
 //! The kind of fact asked (a method, a property, a constant, a `@method` or `@property`
 //! tag, `__call` or `__get`, the set of descendants) makes no difference to a row: each is
 //! read off the same declarations, and the leg is about files. `tests/it/warm_generation.rs`
 //! runs the rows, each forwards and back.
+//!
+//! *A class with no edge to any of it.* A class-like whose hierarchy leaves the project at
+//! a name nothing declares, or that is declared twice, may be below anything, and while one
+//! stands somewhere no class that is not above it can be enumerated (`Obstacle`, issue
+//! #1314). The edit that brings the first, or takes the last away, shares no name with the
+//! asker; it is the edit's effect on that one universal fact that is a seed: the files of
+//! the classes it obstructed or stopped obstructing ([`crate::hierarchy`]). An edit that
+//! leaves the set of them as it was, with a hundred such classes in the project or none,
+//! seeds nothing. The kinds of edit are the rows above: an edge added to an unknown name
+//! or taken from one, the class that has it or the class the name meant deleted, added,
+//! renamed or declared twice, in a named class or an anonymous one.
 //!
 //! A package whose sources did not move contributes no moved file, and one this run no
 //! longer has contributes every file it held; the published facts that cannot be read make
@@ -333,6 +349,7 @@ use std::collections::{HashMap, HashSet};
 use steins_syntax::{Callee, NameRef, RefKind, SourceTree, normalize_const_fqn};
 
 use crate::facts::{FileFacts, key_hash};
+use crate::hierarchy::{CatalogView, obstruction_moved};
 
 use crate::MAX_BINDING_DEPTH;
 
@@ -352,6 +369,8 @@ pub(crate) struct AffectedInputs<'a> {
     /// The files the edit moved, each with what the published generation held for it
     /// (see *What moves a question over descendants* in the module docs).
     pub(crate) moved: &'a [MovedFile],
+    /// How the run reads the builtin catalog, which the walk above a class goes through.
+    pub(crate) catalog: CatalogView,
 }
 
 /// One file whose bytes are not the published generation's: edited, new or gone.
@@ -425,11 +444,14 @@ pub(crate) fn affected_files(inputs: &AffectedInputs<'_>) -> HashSet<usize> {
     //   not move but which are what a descendant-enumerating file names — a
     //   seed rather than a target, so the file naming one is one hop away
     //   either way;
+    // * the classes whose descendants became enumerable, or stopped being: the
+    //   one leg an edit takes to a class it shares no name with;
     // * the delta hits on a name this universe no longer declares — the
     //   removal case, argued under *The delta leg and the descent*.
     let below = moved_descendants(inputs, &decls, &subtypes);
     let mut seeds = closure(&inherits, &below, usize::MAX);
     seeds.extend(closure(&subtypes, &inputs.changed, usize::MAX));
+    seeds.extend(obstruction_moved(inputs.facts, inputs.moved, inputs.catalog));
     seeds.extend(undeclared_hits);
     affected.extend(seeds.iter().copied());
 
@@ -993,6 +1015,8 @@ fn closure(edges: &[Vec<usize>], seeds: &HashSet<usize>, depth: usize) -> HashSe
 mod tests {
     use super::*;
 
+    const CATALOG: CatalogView = CatalogView { skew: false, floor: Some((8, 5)) };
+
     fn trees(sources: &[&str]) -> Vec<SourceTree> {
         sources.iter().map(|s| SourceTree::parse(s)).collect()
     }
@@ -1008,6 +1032,7 @@ mod tests {
             changed: changed.iter().copied().collect(),
             delta: delta.iter().map(|s| key_hash(s)).collect(),
             moved: &[],
+            catalog: CATALOG,
         };
         let mut out: Vec<usize> = affected_files(&inputs).into_iter().collect();
         out.sort_unstable();
@@ -1049,7 +1074,8 @@ mod tests {
                 moved.push(MovedFile { now: slot, old });
             }
         }
-        let inputs = AffectedInputs { facts: &facts, changed, delta, moved: &moved };
+        let inputs =
+            AffectedInputs { facts: &facts, changed, delta, moved: &moved, catalog: CATALOG };
         let mut out: Vec<&str> = affected_files(&inputs).into_iter().map(|f| names[f]).collect();
         out.sort_unstable();
         out

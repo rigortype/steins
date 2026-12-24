@@ -156,6 +156,7 @@ pub use steins_gen::PackageKind;
 use crate::affected::{AffectedInputs, affected_files};
 use crate::facts::fill_rows;
 use crate::fold_persist::{FoldTableArtifact, RecordingEngine, fold_package};
+use crate::hierarchy::CatalogView;
 use crate::progress::Progress;
 use crate::project::{FileUnit, Index, LazyTree, Res};
 use crate::summaries::{Summaries as StoredSummaries, read_summaries};
@@ -694,6 +695,7 @@ fn analyze(
             changed: delta.changed,
             delta: delta.names,
             moved: &delta.moved,
+            catalog: CatalogView::of_run(crate::Folder::php_minor(folder), p.layout),
         })
     } else {
         (0..diag.len()).collect()
