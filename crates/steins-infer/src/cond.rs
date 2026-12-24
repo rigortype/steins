@@ -14,6 +14,7 @@ use steins_syntax::{
     RefKind, Span, ValueOp,
 };
 
+use crate::enum_case_guard::case_verdict;
 use crate::by_value::value_stratum;
 use crate::fold::Folder;
 use crate::asserts::cond_invalidations;
@@ -174,6 +175,10 @@ pub(crate) fn eval_cond(
     store: &Store,
     poisoned: bool,
 ) -> Certainty {
+    // A test of a variable holding an enum case is decided by the case (issue #631).
+    if !poisoned && !store.cases.is_empty() && let Some(v) = case_verdict(w, cond, store) {
+        return v;
+    }
     match cond {
         CondExpr::Cmp { op, lhs, rhs } => {
             // The PHP_VERSION_ID guard fold (issue #29): a comparison of the

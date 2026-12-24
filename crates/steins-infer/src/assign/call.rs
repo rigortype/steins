@@ -15,8 +15,8 @@ use crate::builtin_returns::{
 };
 use crate::descent::summary_binds;
 use crate::env::{
-    CaseProps, ContractArm, Known, ReturnSummary, Store, Stratum, array_literal_fact, class_const_class_fact,
-    elem_place,
+    CaseProps, ContractArm, Known, ReturnSummary, Store, Stratum, array_literal_fact,
+    class_const_class_fact, elem_place,
 };
 use crate::refine::seed_shape_fact;
 use crate::remembered::REMEMBERED_BOUND;

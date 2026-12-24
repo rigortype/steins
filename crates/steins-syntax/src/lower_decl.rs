@@ -14,6 +14,7 @@ use mago_syntax::cst::{
     UnaryPrefixOperator, UseItems,
 };
 
+use crate::ArrayKey;
 use crate::ast::{
     AnonClassEdge, ArgValue, CatchClause, ClassAliasEdge, ClassConstDecl, ClassDecl, ClassRef,
     DynamismKind, DynamismSite, EffectEnvelope, EnforcedTop, EnumCaseDecl, FunctionDecl,
@@ -609,7 +610,7 @@ fn classify_define(c: &FunctionCall<'_>, conditional: bool, out: &mut Lowered) {
 /// A global constant's initializer when it is a `new` of a statically named class
 /// ([`GlobalConstDecl::init_new`], issue #1154), lowered as a local assignment lowers it.
 fn init_new(value: &Expression<'_>) -> Option<ArgValue> {
-    Some(lower_arg_value(value)).filter(|v| matches!(v, ArgValue::New(..)))
+    Some(declared_value(value)).filter(|v| matches!(v, ArgValue::New(..)))
 }
 
 /// Classify a `dl(...)` call (issue #928): any call of the global `dl` is an
@@ -743,7 +744,7 @@ pub(crate) fn lower_params(list: &mago_syntax::cst::FunctionLikeParameterList<'_
             default: p
                 .default_value
                 .as_ref()
-                .map(|d| lower_arg_value(d.value))
+                .map(|d| declared_value(d.value))
                 .filter(|v| !matches!(v, ArgValue::Other)),
             span: to_span(p.span()),
         })
@@ -1256,10 +1257,58 @@ fn lower_class_consts(
             init: crate::lower_arg_shape::const_init(item.value),
             override_attr,
         });
-        let v = lower_arg_value(item.value);
+        let v = declared_value(item.value);
         if !matches!(v, ArgValue::Other) {
             out.push((name, v));
         }
+    }
+}
+
+/// [`lower_arg_value`] for a **declaration's** value: a constant, a default or an
+/// enum case's backing. Such a value is read from other files, and the names inside
+/// it resolve where it is read, so an enum case's `->value` / `->name` there stays
+/// unlowered (issue #631).
+fn declared_value(expr: &Expression<'_>) -> ArgValue {
+    let mut value = lower_arg_value(expr);
+    decline_case_props(&mut value);
+    value
+}
+
+/// Turn every [`ArgValue::EnumCaseProp`] a constant expression can hold into
+/// [`ArgValue::Other`].
+fn decline_case_props(value: &mut ArgValue) {
+    match value {
+        ArgValue::EnumCaseProp { .. } => *value = ArgValue::Other,
+        ArgValue::Array(items) => {
+            for (key, v) in items {
+                if let ArrayKey::Expr(k) = key {
+                    decline_case_props(k);
+                }
+                decline_case_props(v);
+            }
+        }
+        ArgValue::New(_, args, named) => {
+            args.iter_mut().for_each(decline_case_props);
+            named.iter_mut().for_each(|n| decline_case_props(&mut n.value));
+        }
+        ArgValue::Concat(a, b) | ArgValue::Coalesce(a, b, _) => {
+            decline_case_props(a);
+            decline_case_props(b);
+        }
+        ArgValue::Binary { lhs, rhs, .. } | ArgValue::Logical { lhs, rhs, .. } => {
+            decline_case_props(lhs);
+            decline_case_props(rhs);
+        }
+        ArgValue::OffsetRead { base, key } => {
+            decline_case_props(base);
+            decline_case_props(key);
+        }
+        ArgValue::Ternary { then_val, else_val, .. } => {
+            decline_case_props(then_val);
+            decline_case_props(else_val);
+        }
+        ArgValue::Not(v) | ArgValue::Cast { operand: v, .. } => decline_case_props(v),
+        _ => {}
     }
 }
 
@@ -1306,7 +1355,7 @@ fn lower_plain_property(p: &PlainProperty<'_>, docs: &DocIndex, rc: &RefResolver
         let (name, has_default, default) = match item {
             PropertyItem::Abstract(a) => (strip_dollar(bytes_to_string(a.variable.name)), false, None),
             PropertyItem::Concrete(ci) => {
-                let v = lower_arg_value(ci.value);
+                let v = declared_value(ci.value);
                 let default = (!matches!(v, ArgValue::Other)).then_some(v);
                 (strip_dollar(bytes_to_string(ci.variable.name)), true, default)
             }
@@ -1348,7 +1397,7 @@ fn lower_promoted_params(m: &Method<'_>, rc: &RefResolver, out: &mut Vec<Propert
         let default = p
             .default_value
             .as_ref()
-            .map(|d| lower_arg_value(d.value))
+            .map(|d| declared_value(d.value))
             .filter(|v| !matches!(v, ArgValue::Other));
         out.push(PropertyDecl {
             name: strip_dollar(bytes_to_string(p.variable.name)),
@@ -1479,7 +1528,7 @@ fn lower_enum(e: &mago_syntax::cst::Enum<'_>, aliases: &SteinsAttrAliases, docs:
             let (name_id, value) = match &case.item {
                 mago_syntax::cst::EnumCaseItem::Unit(u) => (&u.name, None),
                 mago_syntax::cst::EnumCaseItem::Backed(b) => {
-                    let v = lower_arg_value(b.value);
+                    let v = declared_value(b.value);
                     (&b.name, (!matches!(v, ArgValue::Other)).then_some(v))
                 }
             };

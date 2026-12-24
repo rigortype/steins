@@ -198,6 +198,10 @@ pub(crate) fn is_assert_read_site(cx: &Cx<'_>, r: &NameRef) -> bool {
 /// A guard-derived class bound alone (`Member` with no heap object) deliberately
 /// does not follow it here — a separate consumer set to measure later.
 ///
+/// A variable holding an enum case answers `true` (issue #631): a case is immutable,
+/// so only a rebind could change what it reads. A condition that hands it to a call
+/// forgets it separately (`enum_case_guard`).
+///
 /// A name none of the lanes mention answers `false` too, purely as a cost gate:
 /// invalidating an unbound name is already a no-op.
 ///

@@ -1669,21 +1669,6 @@ pub(crate) struct CaseProps {
     pub(crate) value: Option<Fact>,
 }
 
-impl Store {
-    /// Forget `var`'s proven case on a path whose guard says it is not that case:
-    /// PHP may never run the path, and nothing read off the case holds there.
-    /// `among` is the cases the guard compares `var` with, `positive` whether the
-    /// path is the one where it equals one of them.
-    pub(crate) fn contradict_case(&mut self, var: &str, among: &[(String, &str)], positive: bool) {
-        let held = self.cases.get(var);
-        if held.is_some_and(|h| {
-            among.iter().any(|(fqn, case)| h.enum_fqn == *fqn && h.case == *case) != positive
-        }) {
-            self.cases.remove(var);
-        }
-    }
-}
-
 impl CaseProps {
     pub(crate) fn get(&self, prop: &str) -> Option<&Fact> {
         match prop {

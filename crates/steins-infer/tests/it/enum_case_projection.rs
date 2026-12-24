@@ -147,3 +147,72 @@ fn the_projection_declines_where_no_one_declaration_answers() {
     silent("function f(): void { takesInt(Status::Gone->value); takesInt(Status::Active->Value); }");
     silent("class H { const X = 'x'; } function f(): void { takesInt(H::X->value); takesInt(Gone::A->value); }");
 }
+
+/// A constant's initializer is read from other files and namespaces, where the names in
+/// it would resolve differently, so a projection written in a declaration stays unknown.
+/// Every row is clean.
+#[test]
+fn a_projection_in_a_constant_resolves_nowhere() {
+    let program = |declaring: &str, read: &str| {
+        format!(
+            "<?php\ndeclare(strict_types=1);\n{declaring}\n\
+             namespace Billing {{ enum Status: string {{ case Open = 'open'; }}\n\
+             /** @param int $x */ function setLevel($x): void {{}}\n\
+             {read} }}\n"
+        )
+    };
+    let shop = "enum Status: int { case Open = 1; }";
+    for source in [
+        program(
+            &format!("namespace Shop {{ {shop} class Conf {{ const LEVEL = Status::Open->value; }} }}"),
+            "setLevel(\\Shop\\Conf::LEVEL);",
+        ),
+        // Through a `use` import.
+        program(
+            &format!(
+                "namespace Levels {{ {shop} }}\n\
+                 namespace Shop {{ use Levels\\Status; class Conf {{ const LEVEL = Status::Open->value; }} }}"
+            ),
+            "setLevel(\\Shop\\Conf::LEVEL);",
+        ),
+        // Inside an array constant.
+        program(
+            &format!("namespace Shop {{ {shop} class Conf {{ const ALL = [Status::Open->value]; }} }}"),
+            "setLevel(\\Shop\\Conf::ALL[0]);",
+        ),
+    ] {
+        let tree = SourceTree::parse(&source);
+        let functions = tree.functions().to_vec();
+        let found: Vec<String> = check(&tree, &functions, "t.php")
+            .into_iter()
+            .filter(|d| !d.id.starts_with("untyped."))
+            .map(|d| format!("{}: {}", d.id, d.message))
+            .collect();
+        assert!(found.is_empty(), "{source}: {found:?}");
+    }
+}
+
+/// An `assert` is a test too: what follows one that cannot hold, or that the walk cannot
+/// decide, reads no case. PHP throws `AssertionError` before each silent read.
+#[test]
+fn an_assert_the_case_does_not_satisfy_forgets_it() {
+    let body = |test: &str| {
+        format!("function f(): void {{ $s = Status::Active; assert({test}); takesInt($s->value); }}")
+    };
+    for test in [
+        "is_string($s)",
+        "!($s instanceof Status)",
+        "$s === Status::Inactive",
+        "get_class($s) === 'Priority'",
+        "in_array($s, [Status::Inactive], true)",
+        "$s > Status::Inactive",
+    ] {
+        silent(&body(test));
+    }
+    // TypeError
+    for test in ["$s instanceof Status", "is_object($s)", "$s === Status::Active"] {
+        reports(&body(test), "\"active\"");
+    }
+    // A copy of the name is tested: the case is an object, so no scalar test holds.
+    silent("function f(): void { $s = Status::Active; $u = $s; if (is_string($u)) { takesInt($s->value); } }");
+}

@@ -686,8 +686,9 @@ pub(crate) fn lower_arg_value(expr: &Expression<'_>) -> ArgValue {
             ArgValue::Var(strip_dollar(bytes_to_string(dv.name)))
         }
         // A property read `$var->prop` (ADR-0036): only a simple variable receiver
-        // and a static property identifier are represented; a chain `$a->b->c`
-        // (object is itself an access) or a dynamic name lowers to `Other`.
+        // and a static property identifier are represented, plus `->value` / `->name`
+        // on a written case (issue #631); a chain `$a->b->c` (object is itself an
+        // access) or a dynamic name lowers to `Other`.
         Expression::Access(Access::Property(pa)) => match prop_fetch_of(pa.object, &pa.property) {
             Some((var, prop)) => ArgValue::PropFetch { var, prop },
             None => lower_enum_case_prop(pa.object, &pa.property).unwrap_or(ArgValue::Other),
