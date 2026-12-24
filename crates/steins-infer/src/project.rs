@@ -648,6 +648,11 @@ impl Index {
         }
     }
 
+    /// Every declaration of a function whose simple name is `simple`, in any namespace.
+    pub(crate) fn functions_by_simple(&self, simple: &str) -> &[Site] {
+        self.fn_by_simple.get(&simple.to_ascii_lowercase()).map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn has_simple_function(&self, simple: &str) -> bool {
         self.fn_by_simple.contains_key(&simple.to_ascii_lowercase())
     }

@@ -436,6 +436,44 @@ fn an_exposed_name_survives_no_run_between_the_write_and_the_read() {
     ]);
 }
 
+/// A function declared more than once resolves to no one of them: a polyfill beside the
+/// engine's own, the branches of a version test, two packages of stubs. PHP runs one of
+/// them, so a name is held where any of them may hold it and nowhere else.
+#[test]
+fn a_function_declared_twice_is_read_through_each_declaration() {
+    const TWICE: &str = "if (PHP_VERSION_ID < 0) { function two(mixed $p): bool { return true; } }";
+    let row = |decl: &str, call: &str| {
+        format!("{decl} function f(): void {{ $v = 5; {call} $v = 5; chg(); ts($v); }}")
+    };
+    for (decl, call) in [
+        ("else { function two(mixed $p): bool { return false; } }", "two($v);"),
+        ("else { function two(mixed $p, mixed &$q): bool { return false; } }", "two($v, $w);"),
+        (
+            "if (PHP_VERSION_ID < 0) { function is_int(mixed $x): bool { return true; } }",
+            "is_int($v);",
+        ),
+        (
+            "if (PHP_VERSION_ID < 0) { function is_int(mixed $x): bool { return true; } } \
+             if (PHP_VERSION_ID < 1) { function is_int(mixed $y): bool { return true; } }",
+            "is_int($v);",
+        ),
+    ] {
+        assert_kept(&[(decl, &row(&format!("{TWICE} {decl}"), call))]);
+    }
+    for (decl, call) in [
+        ("else { function two(mixed &$p): bool { H::$q = &$p; return false; } }", "two($v);"),
+        (
+            "else { function two(mixed $p, mixed &$q): bool { H::$q = &$q; return false; } }",
+            "two(1, $v);",
+        ),
+    ] {
+        assert_silent(&[(decl, &row(&format!("{TWICE} {decl}"), call))]);
+    }
+    // No declaration of the imported function is on record, whatever the global one does.
+    let import = row("use function Other\\is_int;", "is_int($v);");
+    assert_eq!(findings(&import), Vec::<String>::new());
+}
+
 #[test]
 fn a_by_reference_parameter_is_exposed_from_entry() {
     assert_silent(&[

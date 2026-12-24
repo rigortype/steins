@@ -211,6 +211,7 @@ the *same* statement could be judged against the entry fact. Every row was run o
 | a closure value the walk proved (`$f = fn(int $q) => …; $f($v)`) | as the function it is |
 | a method whose declaration alone is known | by value where the declaration says so (PHP refuses an override that changes it, a constructor's aside); else kept |
 | a builtin function | by value or once, from the mined arginfo; kept for the hand-kept `mysqli_stmt_bind_*`, `oci_bind_*` and `oci_define_by_name`, and for `array_walk`, whose callback is handed the elements by reference |
+| a function declared more than once, or beside a builtin of its name (a polyfill, a package of stubs) | the furthest any of the declarations, and the builtin, goes |
 | an engine constructor with a mined row; an engine method the pinned engine declares, on the class or interface that declares it | by value, the methods reflection says take a reference aside (`NumberFormatter::parse`, `mysqli_stmt::bind_result`, `PDOStatement::bindColumn`); those are kept |
 | anything else: dynamic callee, unresolved class, a method the engine class does not have (a subclass may) | kept |
 
@@ -266,9 +267,14 @@ the value after the run and are applied after it; vouches that name a symbol rat
   one bound by a call is not. Outside a construct a receiver that was itself passed to another
   method (`$n->m($o); $o->m($v);`) has lost its class, so `$v` is exposed even where that class is
   `final`.
+- **A `foreach` subject is read as the loop leaves it.** The loop iterates the array it was handed at
+  entry, but where the body hands `$rows[$i]` to a callee that passes the reference on, `$rows` is
+  exposed for every iteration and `$row` has no fact from it.
 - **`return ts($v)` and `yield ts($v)` with `$v` exposed** are given up, since a statement that
-  reads more after its call is not one call. In a generator that yields by reference every local is
-  forgotten at a statement that suspends, for the same reason.
+  reads more after its call is not one call. So is a read in a nested call: `$v = new R($v->n());`
+  with a by-reference `$v` reads it before either runs, and the statement holds two. In a generator
+  that yields by reference every local is forgotten at a statement that suspends, for the same
+  reason.
 - **A project call proven pure still counts as a foreign run** (§2.5).
 - **Two by-reference parameters are taken to share a variable**, and a property write to reach every
   exposed name, on no more evidence than that they may.

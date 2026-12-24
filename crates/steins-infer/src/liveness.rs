@@ -38,16 +38,17 @@ use steins_contract::ContractTy;
 use steins_domain::{Fact, Tail, Val};
 use steins_syntax::{
     ArmLanding, Callee, CondExpr, Handed, HandedSlot, HandedTo, Header, LocalUse, NameRef, Param,
-    Receiver, Scope, SlotTo, SourceTree, Span, Stmt, StmtKind,
+    Receiver, RefKind, Scope, SlotTo, SourceTree, Span, Stmt, StmtKind,
 };
 
 use crate::by_value::{is_assert_read_site, is_dump_read_site};
 use crate::cx::Cx;
 use crate::descent::scope_class;
 use crate::dispatch::{declared_receiver_class, resolve_call_target, resolve_declaration_target};
+use crate::dump::resolved_fn_fqn;
 use crate::env::{ClosureTarget, Known, Store, Stratum, arms_stratum};
 use crate::fold::Folder;
-use crate::project::FnResolution;
+use crate::project::{FnResolution, Site};
 use crate::rebind::{foreign_run, runs_foreign, suspension_reaches_every_local};
 use crate::shapes::offset_base_may_be_object;
 use crate::walk::{WalkCx, frame_is_top_level};
@@ -900,17 +901,48 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         match self.cx.resolve_function(r) {
             FnResolution::Builtin(name) => builtin(&name, slot),
-            FnResolution::User(site) => {
-                let body = self.cx.fn_scope(site);
-                let Some(p) = filled(&self.cx.fn_decl(site).params, slot) else {
-                    // A body that reaches the globals reaches the top-level frame's locals.
-                    let reaches = frame_is_top_level() && body.is_none_or(|(_, s)| s.poisoned);
-                    return if reaches { Passing::RefOnce } else { Passing::ByValue };
-                };
-                by_ref(self.cx, body, p)
-            }
-            FnResolution::Unknown => Passing::Kept,
+            FnResolution::User(site) => self.declared(site, slot),
+            FnResolution::Unknown => self.one_of_several(r, slot),
         }
+    }
+
+    fn declared(&self, site: Site, slot: &HandedSlot) -> Passing {
+        let body = self.cx.fn_scope(site);
+        let Some(p) = filled(&self.cx.fn_decl(site).params, slot) else {
+            // A body that reaches the globals reaches the top-level frame's locals.
+            let reaches = frame_is_top_level() && body.is_none_or(|(_, s)| s.poisoned);
+            return if reaches { Passing::RefOnce } else { Passing::ByValue };
+        };
+        by_ref(self.cx, body, p)
+    }
+
+    /// How a function with several declarations takes the argument: a polyfill's branches,
+    /// stub packages that declare the engine's own functions. Whichever PHP runs is one of
+    /// them, or the builtin of that name, so the answer is the furthest any goes; a name
+    /// nothing declares may keep it.
+    fn one_of_several(&self, r: &NameRef, slot: &HandedSlot) -> Passing {
+        let cx = self.cx;
+        let fqn = resolved_fn_fqn(cx, r);
+        let simple = fqn.rsplit('\\').next().unwrap_or(&fqn);
+        // An unqualified name no import binds falls back to the global function.
+        let imports = &cx.tree().ctx_at(r.offset).fn_imports;
+        let falls_back = r.kind == RefKind::Unqualified
+            && !imports.contains_key(&r.raw.to_ascii_lowercase());
+        let global = (falls_back || !fqn.contains('\\')).then_some(simple);
+        let declared = cx.index.functions_by_simple(simple).iter().copied().filter(|site| {
+            let name = &cx.fn_decl(*site).fqn;
+            name.eq_ignore_ascii_case(&fqn) || global.is_some_and(|g| name.eq_ignore_ascii_case(g))
+        });
+        let engine = global.filter(|g| steins_catalog::knows(g)).map(|g| builtin(g, slot));
+        declared
+            .map(|site| self.declared(site, slot))
+            .chain(engine)
+            .max_by_key(|p| match p {
+                Passing::ByValue => 0,
+                Passing::RefOnce => 1,
+                Passing::Kept => 2,
+            })
+            .unwrap_or(Passing::Kept)
     }
 
     fn method(&self, receiver: &Callee, slot: &HandedSlot) -> Passing {
