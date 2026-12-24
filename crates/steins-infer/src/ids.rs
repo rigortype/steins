@@ -21,9 +21,10 @@ pub const ID: &str = "type.argument-mismatch";
 ///
 /// Not a definite No — an over-approximating type never proves the rejected arm is
 /// inhabited on a live path — which is exactly why it takes the `Strict` floor and
-/// the gate's non-increase posture rather than the zero bar [`ID`] carries. Its
-/// all-arms-rejected sibling was measured empty on every public source and is
-/// deliberately not built (issue #291).
+/// the gate's non-increase posture rather than the zero bar [`ID`] carries. Where
+/// **every** arm is rejected the claim holds whichever is inhabited, and it is [`ID`]
+/// itself (ADR-0109, issue #554), unless the site is behind a condition the walk did not
+/// decide.
 pub const TYPE_MAYBE_ARGUMENT_MISMATCH_ID: &str = "type.maybe-argument-mismatch";
 
 /// The contract-layer twin of [`TYPE_MAYBE_ARGUMENT_MISMATCH_ID`]: the same
@@ -51,8 +52,8 @@ pub const RETURN_ID: &str = "type.return-mismatch";
 /// mode.
 ///
 /// [`TYPE_MAYBE_ARGUMENT_MISMATCH_ID`]'s judgment at the return seam: the same
-/// concrete-value relation, the same witness set, the same refusal to emit the
-/// all-arms-rejected verdict. PHP applies one coercion table to both boundaries —
+/// concrete-value relation, the same witness set, the same definite reading of the
+/// all-arms-rejected verdict ([`RETURN_ID`]). PHP applies one coercion table to both boundaries —
 /// measured cell for cell at 8.5.9 by `harness/coercion-grid` in return position —
 /// so the two ids differ in where they look and in nothing else.
 pub const TYPE_MAYBE_RETURN_MISMATCH_ID: &str = "type.maybe-return-mismatch";

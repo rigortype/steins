@@ -31,6 +31,7 @@ use crate::contract::{
 };
 use crate::dam::DamFacts;
 use crate::descent::nested_call_singleton;
+use crate::finite_verdict::every_value_clause;
 use crate::env::{Descent, Known, Store, Stratum, arg_of_val, singleton_fact, val_of};
 use crate::project::{Diagnostic, FileUnit, FnResolution, Index, Res, Site};
 use crate::purity::PurityOracle;
@@ -1704,6 +1705,27 @@ impl<'a> Cx<'a> {
         Diagnostic { id: ID, path: self.path().to_owned(), line: pos.line, column: pos.column, message, facet: None, fix: None }
     }
 
+    /// Build the abstract flavour of a `type.argument-mismatch` diagnostic (ADR-0109):
+    /// the argument is known by its type alone, and every value of that type is refused.
+    pub(crate) fn every_value_argument(
+        &self,
+        offset: u32,
+        value: &ArgValue,
+        subject: &str,
+        callee: &str,
+        param_name: &str,
+        ty: &NativeType,
+    ) -> Diagnostic {
+        let pos = self.tree().position(offset);
+        let message = format!(
+            "argument {} to {callee}() cannot become {} ${param_name} — {}",
+            value.render(),
+            ty.render(),
+            every_value_clause(self, subject),
+        );
+        Diagnostic { id: ID, path: self.path().to_owned(), line: pos.line, column: pos.column, message, facet: None, fix: None }
+    }
+
     /// Build the resource flavour of a `type.argument-mismatch` diagnostic
     /// (ADR-0056 §8) — same id and shape as [`Self::diagnostic`], but the tail
     /// omits the coercion mode: a resource has no coercion path into anything, so
@@ -1837,6 +1859,34 @@ impl<'a> Cx<'a> {
             ret,
             display,
             mode,
+        );
+        Diagnostic {
+            id: RETURN_ID,
+            path: self.path().to_owned(),
+            line: pos.line,
+            column: pos.column,
+            message,
+            facet: None,
+            fix: None,
+        }
+    }
+
+    /// The abstract flavour of [`Self::return_diagnostic`], as
+    /// [`Self::every_value_argument`] is at an argument (ADR-0109).
+    pub(crate) fn every_value_return(
+        &self,
+        offset: u32,
+        shown: &ArgValue,
+        subject: &str,
+        ret: &NativeType,
+        display: &str,
+    ) -> Diagnostic {
+        let pos = self.tree().position(offset);
+        let message = format!(
+            "return {} cannot become {} (return type of {display}()) — {}",
+            shown.render(),
+            ret.render(),
+            every_value_clause(self, subject),
         );
         Diagnostic {
             id: RETURN_ID,

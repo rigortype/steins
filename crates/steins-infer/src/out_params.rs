@@ -456,7 +456,10 @@ fn seed_out_param(
     env: &mut HashMap<String, Known>,
     store: &mut Store,
 ) {
-    env.insert(var.to_owned(), Known::value_strat(fact, line, Some(bound.to_owned()), stratum));
+    let mut known = Known::value_strat(fact, line, Some(bound.to_owned()), stratum);
+    // The call may be what the condition behind it tested (`condition_point::path_bits`).
+    known.guarded = store.past_condition;
+    env.insert(var.to_owned(), known);
     // The callee assigned the whole variable, so the guard-derived class facts and
     // the declared-arm lane the old value earned are void — the same reasoning any
     // rebinding applies.

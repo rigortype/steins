@@ -8,10 +8,10 @@
 //! routing is pinned from both sides, since a leg that only silenced the contract
 //! id would look green while the promotion leaked past it.
 //!
-//! The **all**-arms-rejected verdict of a *Verified* fact is not emitted at all — issue
-//! #291 measured it empty on every public source — and that silence is pinned too, so a
-//! later reader does not mistake it for a gap. (An *Asserted* fact rejected in every arm
-//! is the possibly grade since issue #1099: see `asserted_all_fail.rs`.)
+//! The **all**-arms-rejected verdict of a *Verified* fact is not this pair's: it is the
+//! definite `type.argument-mismatch` (ADR-0109, `every_arm_definite.rs`), pinned here from
+//! this side. (An *Asserted* fact rejected in every arm is the possibly grade since issue
+//! #1099: see `asserted_all_fail.rs`.)
 //!
 //! Issue #418 extends the premise reader past `ArgValue::Var` to the other
 //! carriers the propagated-argument checks already resolve a fact for: a
@@ -154,12 +154,25 @@ fn the_message_names_the_arm_the_declaration_spells_not_the_base_it_lowers_to() 
 
 
 #[test]
-fn the_all_arms_rejected_verdict_is_not_emitted() {
-    // The definite No of issue #291: every arm rejected. Measured empty on every
-    // public source and deliberately not built — silence here is the decision.
+fn the_all_arms_rejected_verdict_is_the_definite_id() {
+    // Every arm rejected: whichever is inhabited, the call throws (ADR-0109,
+    // superseding issue #291's silence). One finding, and not this pair's.
+    let src = strict("function f(int|bool $v): void { needString($v); }\n");
+    let d = run(&src);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].id, ID);
+    assert_eq!(
+        d[0].message,
+        "argument $v to needString() cannot become string $s — every value of int|bool raises \
+         a TypeError (strict mode)"
+    );
+}
+
+#[test]
+fn a_float_arm_declines_the_all_arms_verdict() {
+    // The domain's `float` admits integers, so the arm does not denote PHP's `float`.
     let src = strict("function f(int|float $v): void { needString($v); }\n");
-    assert!(family(&src).is_empty(), "{:?}", family(&src));
-    assert!(run(&src).iter().all(|d| d.id != ID), "and no definite id either");
+    assert!(run(&src).is_empty(), "{:?}", run(&src));
 }
 
 #[test]
@@ -209,7 +222,7 @@ fn an_implicitly_nullable_parameter_accepts_the_null_arm() {
 fn the_coercive_table_keeps_the_string_arm_alive() {
     // Coercive mode accepts a numeric string as an `int`, so the `string` arm is
     // NOT rejected — only the `null` one is, which is exactly the partial verdict.
-    // The same source in strict mode rejects both arms and says nothing at all.
+    // The same source in strict mode rejects both arms, which is the definite id.
     let loose = coercive("function f(?string $x): void { needInt($x); }\n");
     let d = proof(&loose);
     assert_eq!(d.len(), 1, "{d:?}");
@@ -218,6 +231,7 @@ fn the_coercive_table_keeps_the_string_arm_alive() {
 
     let tight = strict("function f(?string $x): void { needInt($x); }\n");
     assert!(family(&tight).is_empty(), "strict mode rejects both arms — the definite verdict");
+    assert!(run(&tight).iter().any(|d| d.id == ID), "{:?}", run(&tight));
 }
 
 

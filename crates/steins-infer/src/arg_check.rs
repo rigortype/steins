@@ -20,7 +20,9 @@ use crate::descent::{
 };
 use crate::dump::render_contract_arms;
 use crate::guard_scan;
-use crate::finite_verdict::{FiniteVerdict, arms_clause, check_oneof_argument, finite_verdict};
+use crate::finite_verdict::{
+    EveryGrade, FiniteVerdict, arms_clause, check_oneof_argument, every_grade, finite_verdict,
+};
 use crate::env::{ContractArm, HandleState, Known, Store, Stratum};
 use crate::heap::simple_class;
 use crate::project::Diagnostic;
@@ -32,6 +34,7 @@ use crate::builtin_returns::{
     builtin_call_return_fact, builtin_return_floor_for_call, store_holds_resource,
 };
 use crate::coerce::{member_accepts_coercive, member_accepts_strict};
+use crate::condition_point::path_bits;
 use crate::offsets::{place_of, shape_read_at};
 use crate::value_tops::{
     CLOSURE_FQN, builtin_null_rejected, closure_is_certain, resolve_native_value, top_arg_value,
@@ -266,12 +269,11 @@ pub(crate) fn object_world_guard_blind(in_descent: bool, ty: &NativeType, value:
 /// object-bearing silence [`is_type_error`] carried before ADR-0043's 2026-10-11
 /// amendment, kept here on purpose.
 ///
-/// The possibly grade emits only a partial rejection, and #291's ruling keeps the
-/// all-arms verdict silent. Reading the new `null` row there would turn a
-/// `?string` fact against `K` from "its `string` arm is rejected" into "every arm
-/// is rejected", silencing a finding the base reports, and would open a new
-/// partial verdict for `int|null` against `int|K`. Neither belongs to the value
-/// relation's opening; the possibly grade's `null` reading is its own question.
+/// Reading the new `null` row there would turn a `?string` fact against `K` from "its
+/// `string` arm is rejected" into "every arm is rejected", moving a possibly-grade
+/// finding to the definite id, and would open a new partial verdict for `int|null`
+/// against `int|K`. Neither belongs to the value relation's opening; the abstract
+/// rung's `null` reading is its own question.
 pub(crate) fn possibly_null_rejected(cx: &Cx, ty: &NativeType) -> bool {
     !ty.has_instance() && is_type_error(cx, ty, &ArgValue::Null)
 }
@@ -282,11 +284,11 @@ pub(crate) fn possibly_null_rejected(cx: &Cx, ty: &NativeType) -> bool {
 // parameter type and some is accepted. Two ids, one judgment, split by the
 // premise's minimum stratum (ADR-0052 §5).
 //
-// The ALL-arms-rejected verdict is deliberately NOT emitted at the `Verified`
-// stratum: issue #291 measured it empty on the pinned corpus, on phpstan-src's nsrt
-// and on php-typing-conformance, and closes with "don't build it". At `Asserted` the
-// premise is a claim, and the same shape reports the possibly grade (issue #1099,
-// ADR-0081's 2026-10-27 amendment).
+// The ALL-arms-rejected verdict is a definite No at the `Verified` stratum and takes
+// the seam's own definite id (ADR-0109, issue #554, superseding #291's silence); a
+// site behind a condition point demotes it to the possibly grade. At `Asserted` the premise is a claim,
+// and the same shape reports the possibly grade (issue #1099, ADR-0081's 2026-10-27
+// amendment). `finite_verdict::every_grade` holds the split.
 // ===========================================================================
 
 /// The witnesses that decide, for one [`Base`], whether a native type accepts
@@ -338,9 +340,8 @@ pub(crate) type AbstractArm = steins_domain::UnionArm;
 /// three-way verdict at a parameter and at a return (issue #537).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MaybeVerdict {
-    /// Every arm rejected — the definite No of issue #291. Measured empty, and
-    /// never emitted at `Verified`; an `Asserted` premise reports the possibly grade
-    /// (issue #1099): see the module header above.
+    /// Every arm rejected: the definite id at `Verified` (ADR-0109), the possibly
+    /// grade at `Asserted` (issue #1099). See the header above.
     Every,
     /// Some arm rejected, some accepted — the possibly-grade claim this pair of
     /// ids carries.
@@ -722,7 +723,7 @@ fn asserted_singleton(f: &Fact, stratum: Stratum) -> bool {
     matches!(f, Fact::Singleton(_)) && stratum == Stratum::Asserted
 }
 
-/// Emit the possibly-grade argument finding for one argument position. Called from
+/// Emit the abstract rung's argument finding for one argument position. Called from
 /// both propagated-call checks and from the builtin arm (ADR-0056 §9.2) at the
 /// point the native proof did **not** fire, so a definite No is never shadowed by
 /// its own weaker sibling.
@@ -730,8 +731,9 @@ fn asserted_singleton(f: &Fact, stratum: Stratum) -> bool {
 /// `null_tolerated` is the internal-null coercive carve-out, `false` everywhere but
 /// the builtin arm in a coercive file — see [`internal_null_tolerated`].
 ///
-/// Returns whether a **definite** finding was emitted: only a `OneOf` whose every
-/// member is rejected does, and the caller then treats the argument as judged.
+/// Returns whether a **definite** finding was emitted: a `OneOf` whose every member is
+/// rejected, or an abstract `Verified` fact whose every arm is (ADR-0109). The caller
+/// then treats the argument as judged.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_maybe_argument_mismatch(
     cx: &Cx,
@@ -790,13 +792,22 @@ pub(crate) fn check_maybe_argument_mismatch(
     }
     let (verdict, rejected, null_rejected) =
         maybe_arg_verdict(cx, param, ty, &fact, null_tolerated);
-    // An abstract `Every` at `Verified` is #291's definite No and stays unbuilt; at
-    // `Asserted` the premise is a claim and the same shape is the possibly grade
-    // (issue #1099, ADR-0081's 2026-10-27 amendment): "its every arm raises a TypeError".
-    let every = verdict == MaybeVerdict::Every
-        && stratum == Stratum::Asserted
-        && !guard_scan::declines(cx, value, arg_offset);
-    if verdict != MaybeVerdict::Partial && !every {
+    let grade = match verdict {
+        MaybeVerdict::Nothing => return false,
+        MaybeVerdict::Partial => None,
+        // The type-level claim is the callee's own, which its plain walk makes for every
+        // caller; what a descent adds is the bound values, and they are the exact rung's.
+        MaybeVerdict::Every if in_descent && stratum == Stratum::Verified => return false,
+        MaybeVerdict::Every => {
+            let guarded = path_bits(value, None, env, store).guarded;
+            let arms = lane.as_deref().unwrap_or(&[]);
+            let Some(grade) = every_grade(stratum, arms, &rejected, guarded) else {
+                return false;
+            };
+            Some(grade)
+        }
+    };
+    if grade == Some(EveryGrade::Asserted) && guard_scan::declines(cx, value, arg_offset) {
         return false;
     }
     let id = if stratum == Stratum::Verified {
@@ -814,8 +825,12 @@ pub(crate) fn check_maybe_argument_mismatch(
         .as_deref()
         .and_then(|arms| render_contract_arms(cx, arms))
         .unwrap_or_else(|| describe_fact(&fact).trim_start_matches("a value of type ").to_owned());
+    if grade == Some(EveryGrade::Definite) {
+        out.push(cx.every_value_argument(arg_offset, value, &subject, callee, &param.name, ty));
+        return true;
+    }
     let named = spell_rejected_arms(cx, lane.as_deref(), &rejected, null_rejected);
-    let arms = if every {
+    let arms = if grade == Some(EveryGrade::Asserted) {
         "its every arm raises a TypeError".to_owned()
     } else {
         arms_clause(&named)

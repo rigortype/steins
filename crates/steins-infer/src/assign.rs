@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use steins_domain::Fact;
 use steins_syntax::{ArgValue, CallExpr, ClosureRef};
 
+use crate::condition_point::path_bits;
 use crate::cx::Cx;
 use crate::fold::Folder;
 use crate::annotate::{FactKind, LineFact};
@@ -24,7 +25,7 @@ use crate::env::{
 use crate::heap::{build_closure_val, build_new_object, lock_construction_set};
 use crate::offsets::shape_read_at;
 use crate::env::val_of;
-use crate::oneof_guard::{inherits_thinned, narrowed_fact, oneof_guards};
+use crate::oneof_guard::{narrowed_fact, oneof_guards};
 use crate::project::Diagnostic;
 use crate::walk::WalkCx;
 
@@ -219,14 +220,12 @@ pub(crate) fn apply_assign(
     out: &mut Vec<Diagnostic>,
 ) {
     // Read before the binding unbinds its own target (`$x = $x . ''`).
-    let thinned = inherits_thinned(value, call, env);
+    let bits = path_bits(value, call, env, store);
     bind_value(
         w, folder, var, value, call, span_start, env, store, facts, summary, ctor_heap,
         return_arms, out,
     );
-    if thinned && let Some(k) = env.get_mut(var) {
-        k.thinned = true;
-    }
+    bits.mark(var, env, store);
 }
 
 /// Whether `clone` of `obj` may run a `__clone` (issue #1159): one its class

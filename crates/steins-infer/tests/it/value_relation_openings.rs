@@ -225,7 +225,7 @@ fn null_to_self_declines() {
 #[test]
 fn the_possibly_grade_keeps_its_object_bearing_null_reading() {
     // Kept shape: a `?string` fact against `K` still reports its string arm; the
-    // new null row does not turn it into an all-arms verdict (#291 ruling).
+    // new null row does not turn it into an all-arms verdict.
     let src = strict(&format!("{K}function tk(K $k): void {{}}\nfunction g(?string $s): void {{ tk($s); }}\n"));
     assert_eq!(ids(&src), vec!["type.maybe-argument-mismatch".to_owned()]);
 }

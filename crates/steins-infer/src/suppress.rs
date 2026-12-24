@@ -344,14 +344,14 @@ pub const DIAGNOSTIC_REGISTRY: &[(&str, Layer, Floor)] = &[
     // #391): some arm of the argument's abstract fact is rejected by the native
     // parameter and some is accepted. `Layer::Proof` + `Floor::Strict` is the
     // §8 derivation, so the fp-gate routes it to the tripwire bucket with no list
-    // to edit. Its ALL-arms-rejected sibling was measured empty and is not built.
+    // to edit. ALL arms rejected is a definite No and takes the definite id (ADR-0109).
     (TYPE_MAYBE_ARGUMENT_MISMATCH_ID, Layer::Proof, Floor::Strict),
     // The same judgment at the return seam (ADR-0081's 2026-08-27 amendment,
     // issue #537): some arm of the returned variable's declared type is rejected
     // by the enclosing function's native return type and some is accepted. Same
     // layer and floor as its argument sibling above, so the fp-gate's tripwire
     // bucket takes it by derivation with no list to edit; the all-arms-rejected
-    // verdict is not built here either.
+    // verdict takes the definite id here too.
     (TYPE_MAYBE_RETURN_MISMATCH_ID, Layer::Proof, Floor::Strict),
     // the discarded-call family (ADR-0096, issue #320): a statement-position call
     // proven to do nothing. `Layer::Proof` because every leg of the predicate is a

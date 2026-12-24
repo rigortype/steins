@@ -37,6 +37,7 @@ mod coerce;
 mod compare;
 mod compile_fatal_returns;
 mod cond;
+mod condition_point;
 mod conjunct_writes;
 mod const_object;
 mod contract;

@@ -373,12 +373,12 @@ fn a_declared_arm_list_keeps_its_own_table() {
 }
 
 #[test]
-fn union_refined_and_general_facts_are_unchanged() {
-    // Union, some rejected: the possibly grade (unchanged).
+fn union_refined_and_general_facts_have_their_own_rows() {
+    // Union, some rejected: the possibly grade.
     let some = "function h(int|string $x): int { return $x; }";
     fires(&strict(some), MAYBE_RET);
-    // General, all rejected: silent by #291's ruling (unchanged).
-    silent(&strict("function h(string $x): int { return $x; }"));
+    // General, all rejected: the definite id (ADR-0109, superseding #291's silence).
+    fires(&strict("function h(string $x): int { return $x; }"), RET);
 }
 
 // ---------------------------------------------------------------------------
@@ -656,8 +656,9 @@ fn a_ternary_no_member_decides_keeps_the_base_when_the_arms_agree() {
     // `'z'` and the set are strings: the result is a string, whichever arm is taken.
     let src = one_fn("$r = ctype_alpha($x) ? 'z' : $x; return $r->foo();");
     assert!(all_ids(&src).contains(&"call.on-non-object".to_owned()), "{:?}", all_ids(&src));
-    // A string into `: int` is the all-refused case of the general fact: silent.
-    silent(&one_fn("$r = ctype_alpha($x) ? 'z' : $x; return $r;"));
+    // A string into `: int` is the all-refused case of the general fact: PHP throws
+    // whichever arm is taken, so it is definite (ADR-0109).
+    fires(&one_fn("$r = ctype_alpha($x) ? 'z' : $x; return $r;"), RET);
     // Mixed bases bind nothing (og01 t4).
     silent(&one_fn("$r = ctype_alpha($x) ? 1 : $x; return $r;"));
 }

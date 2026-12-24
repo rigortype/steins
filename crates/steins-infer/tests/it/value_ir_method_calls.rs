@@ -216,7 +216,7 @@ fn a_diagnostic_inside_the_callee_is_emitted_once() {
     let src = "<?php\ndeclare(strict_types=1);\n\
         function needString(string $s): void {}\n\
         function f(mixed $v): void {}\n\
-        final class C { public function m(int $n): mixed { needString($n); return $n; } }\n\
+        final class C { public function m(mixed $n): mixed { needString($n); return $n; } }\n\
         $c = new C();\nf($c->m(1));\n";
     let f = findings(src);
     assert_eq!(f.len(), 1, "one walk, one finding: {f:#?}");
@@ -235,12 +235,12 @@ fn the_value_and_statement_positions_key_the_walk_alike() {
     let method = "<?php\ndeclare(strict_types=1);\n\
         function needString(string $s): void {}\n\
         function f(mixed $v): void {}\n\
-        final class C { public function m(int $n): mixed { needString($n); return $n; } }\n\
+        final class C { public function m(mixed $n): mixed { needString($n); return $n; } }\n\
         function t(): void {\n$c = new C();\n$x = $c->m(1);\nf($c->m(1));\n}\n";
     let function = "<?php\ndeclare(strict_types=1);\n\
         function needString(string $s): void {}\n\
         function f(mixed $v): void {}\n\
-        function m(int $n): mixed { needString($n); return $n; }\n\
+        function m(mixed $n): mixed { needString($n); return $n; }\n\
         function t(): void {\n$x = m(1);\nf(m(1));\n}\n";
     assert_eq!(findings(method).len(), findings(function).len(), "one shape, two spellings");
 
@@ -249,7 +249,7 @@ fn the_value_and_statement_positions_key_the_walk_alike() {
     let twice = "<?php\ndeclare(strict_types=1);\n\
         function needString(string $s): void {}\n\
         function f(mixed $a, mixed $b): void {}\n\
-        final class C { public function m(int $n): mixed { needString($n); return $n; } }\n\
+        final class C { public function m(mixed $n): mixed { needString($n); return $n; } }\n\
         $c = new C();\nf($c->m(1), $c->m(1));\n";
     let t = findings(twice);
     assert_eq!(t.len(), 1, "one walk for the two arguments: {t:#?}");

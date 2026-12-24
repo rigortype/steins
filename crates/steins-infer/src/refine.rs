@@ -18,6 +18,7 @@ use crate::cond::eval_cmp;
 use crate::contract::{
     FailedGuardIsa, ProjectIsa, TemplateShadow, neutralize_templates, parse_tag_type,
 };
+use crate::condition_point::name_bits;
 use crate::cx::Cx;
 use crate::dump::SHAPE_REFINED;
 use crate::env::{
@@ -1249,6 +1250,7 @@ pub(crate) fn apply_refinements(
                     leave_empty_domain(env, store, var);
                     continue;
                 }
+                let bits = name_bits(var, env, store);
                 env.insert(
                     var.clone(),
                     Known::value_strat(
@@ -1259,6 +1261,7 @@ pub(crate) fn apply_refinements(
                     ),
                 );
                 store.unbind_pinned(var);
+                bits.mark(var, env, store);
             }
             Refine::NotNull(var) => refine_fact(env, var, stratum, clear_null),
             Refine::Exclude(var, val) => {
@@ -1359,8 +1362,8 @@ pub(crate) fn refine_fact(
     let Some(kf) = &k.fact else { return };
     match f(kf) {
         Some(nf) => {
-            let (line, bound, stratum) = (k.line, k.bound.clone(), k.stratum.min(refine_stratum));
-            env.insert(var.to_owned(), Known::value_strat(nf, line, bound, stratum));
+            let next = k.derive(nf, k.bound.clone(), k.stratum.min(refine_stratum));
+            env.insert(var.to_owned(), next);
         }
         None => {
             env.remove(var);
