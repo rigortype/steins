@@ -31,10 +31,11 @@
 //! and a construct whose parts run out of order (a loop, a `try`) first exposes what any of
 //! its parts exposes ([`enter_construct`]).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use steins_contract::ContractTy;
-use steins_domain::{Fact, Val};
+use steins_domain::{Fact, Tail, Val};
 use steins_syntax::{
     ArmLanding, Callee, CondExpr, Handed, HandedSlot, HandedTo, Header, LocalUse, NameRef, Param,
     Receiver, Scope, SlotTo, Span, Stmt, StmtKind,
@@ -47,7 +48,7 @@ use crate::dispatch::{declared_receiver_class, resolve_call_target, resolve_decl
 use crate::env::{ClosureTarget, Known, Store, Stratum, arms_stratum};
 use crate::fold::Folder;
 use crate::project::FnResolution;
-use crate::rebind::{foreign_run, may_run_userland, suspension_reaches_every_local};
+use crate::rebind::{foreign_run, runs_foreign, suspension_reaches_every_local};
 use crate::shapes::offset_base_may_be_object;
 use crate::walk::{WalkCx, frame_is_top_level};
 
@@ -369,8 +370,13 @@ pub(crate) fn enter_landing(
     expose_traces(w, &[arm], Stale::All, env, store);
     let written: HashSet<String> = landing.writes.iter().cloned().collect();
     if !store.exposed.is_empty()
-        && (may_run_userland(w.cx, folder, &landing.runs)
-            || trace_writes_held(w, arm, &written, env, store))
+        && (runs_foreign(w.cx, folder, &landing.runs)
+            || trace_writes_held(w, arm, &written, env, store)
+            || {
+                let mut foreign = false;
+                visit(arm, &mut |s| foreign = foreign || foreign_run(w.cx, folder, s));
+                foreign
+            })
     {
         forget_exposed(None, env, store);
     }
@@ -449,15 +455,24 @@ fn holds_an_array(name: &str, env: &HashMap<String, Known>, store: &Store) -> bo
                 | ContractTy::Shape { .. }
         )
     };
-    built_array(name, env).is_some() || store.contract_arms(name).is_some_and(|arms| {
+    array_shape(name, env).is_some() || store.contract_arms(name).is_some_and(|arms| {
         arms_stratum(arms) == Stratum::Verified && arms.iter().all(|a| array(&a.ty))
     })
 }
 
 /// The array `name` holds as the walk built it, whose elements are plain values: a
-/// reference in one (`[&$x]`) would have poisoned the scope that made it. A declared array
-/// is not one, since `get_object_vars($o)` and a caller's array carry references along.
+/// reference in one (`[&$x]`) would have poisoned the scope that made it. An array with
+/// entries the walk cannot name is not one, since `(array) $o`, `get_object_vars($o)` and a
+/// caller's array carry references along.
 fn built_array<'e>(name: &str, env: &'e HashMap<String, Known>) -> Option<&'e Fact> {
+    array_shape(name, env).filter(|f| match f {
+        Fact::Shape { shape, .. } => shape.tail == Tail::Sealed,
+        _ => true,
+    })
+}
+
+/// The array value the walk proved `name` holds.
+fn array_shape<'e>(name: &str, env: &'e HashMap<String, Known>) -> Option<&'e Fact> {
     env.get(name)
         .filter(|k| k.stratum == Stratum::Verified)
         .and_then(|k| k.fact.as_ref())
@@ -529,12 +544,28 @@ fn expose_traces(
 ) {
     let mut names = Vec::new();
     {
-        let reader = Reader::of_walk(w, env, store, stale);
+        let mut reader = Reader::of_walk(w, env, store, stale);
         for trace in traces {
-            visit(trace, &mut |s| {
-                let uses = s.uses.as_deref().map_or(&[][..], |u| &u.names);
-                names.extend(uses.iter().filter(|u| reader.exposes(u)).map(|u| u.name.clone()));
-            });
+            visit(trace, &mut |s| names.extend(reader.exposed_by(s)));
+        }
+        // A receiver the trace itself binds by `new C` is a `C`, unless a reference to the
+        // receiver is held or a `goto` may skip the binding. Which are held is what is being
+        // read, so the reading starts from those held at entry and is repeated until it
+        // holds no other: the first reference the trace hands out is then always read right.
+        if !w.labelled && names.iter().any(|n| !store.exposed.contains(n)) {
+            let mut held = store.exposed.clone();
+            loop {
+                names.clear();
+                for trace in traces {
+                    reader.expose_run(trace, &held, &mut names);
+                    reader.fresh.clear();
+                }
+                let before = held.len();
+                held.extend(names.iter().cloned());
+                if held.len() == before {
+                    break;
+                }
+            }
         }
     }
     store.exposed.extend(names);
@@ -570,6 +601,9 @@ struct Reader<'r, 'a> {
     env: Option<&'r HashMap<String, Known>>,
     store: &'r Store,
     stale: Stale,
+    /// The variables a `new` in the trace being read bound ([`Reader::expose_run`]), which
+    /// the store does not hold yet.
+    fresh: Vec<(String, NameRef)>,
 }
 
 /// The writes a statement makes that a held reference may see, by when they land.
@@ -600,7 +634,68 @@ impl<'r, 'a> Reader<'r, 'a> {
             env: Some(env),
             store,
             stale,
+            fresh: Vec::new(),
         }
+    }
+
+    /// The names `stmt` itself exposes.
+    fn exposed_by(&self, stmt: &Stmt) -> Vec<String> {
+        let uses = stmt.uses.as_deref().map_or(&[][..], |u| &u.names);
+        uses.iter().filter(|u| self.exposes(u)).map(|u| u.name.clone()).collect()
+    }
+
+    /// The names `stmts`, run in order, expose, each `$v = new C;` read as the binding it is
+    /// until something may write `$v` again. `held` are the names a reference may be held to.
+    fn expose_run(&mut self, stmts: &[Stmt], held: &HashSet<String>, out: &mut Vec<String>) {
+        for stmt in stmts {
+            // Inside a construct a later iteration's write comes first too. A binding that
+            // goes may be the receiver that proved another's argument by value.
+            loop {
+                let (rebound, before) = (self.rebound_by(stmt), self.fresh.len());
+                self.fresh.retain(|(v, _)| !rebound.contains(v));
+                if self.fresh.len() == before {
+                    break;
+                }
+            }
+            out.extend(self.exposed_by(stmt));
+            for eval in stmt.kind.headers().into_iter().filter_map(|h| h.eval.as_deref()) {
+                out.extend(self.exposed_by(eval));
+            }
+            for sub in stmt.kind.sub_traces() {
+                let entry = self.fresh.clone();
+                self.expose_run(sub, held, out);
+                self.fresh = entry;
+            }
+            if let StmtKind::Assign { var, call: Some(call), .. } = &stmt.kind
+                && let Callee::Construct { class } = &call.receiver
+                && !held.contains(var)
+            {
+                self.fresh.push((var.clone(), class.clone()));
+            }
+        }
+    }
+
+    /// Every local `stmt` may write, the statements inside it included.
+    fn rebound_by(&self, stmt: &Stmt) -> HashSet<String> {
+        let mut out = HashSet::new();
+        visit(std::slice::from_ref(stmt), &mut |s| {
+            out.extend(construct_writes(&s.kind));
+            match &s.kind {
+                StmtKind::Assign { var, .. } => {
+                    out.insert(var.clone());
+                }
+                StmtKind::Opaque { writes, .. } => out.extend(writes.iter().cloned()),
+                _ => {}
+            }
+            let Some(uses) = s.uses.as_deref() else { return };
+            out.extend(uses.slots.iter().filter_map(|w| match &w.to {
+                SlotTo::Local(name) => Some(name.clone()),
+                _ => None,
+            }));
+            let written = |u: &&LocalUse| u.unset || self.may_write(u);
+            out.extend(uses.names.iter().filter(written).map(|u| u.name.clone()));
+        });
+        out
     }
 
     fn may_write(&self, u: &LocalUse) -> bool {
@@ -705,9 +800,10 @@ impl<'r, 'a> Reader<'r, 'a> {
                 self.method(&Callee::Construct { class: class.clone() }, &h.slot)
             }
             HandedTo::Method(span) => match self.method_at(*span) {
-                Some(receiver) => self.method(receiver, &h.slot),
+                Some(receiver) => self.method(&receiver, &h.slot),
                 None => Passing::Kept,
             },
+            HandedTo::Anonymous(span) => self.inherited_constructor(*span, &h.slot),
             HandedTo::Value(var) => self.closure(var, &h.slot),
             HandedTo::Yield if self.scope.yields_by_ref => Passing::Kept,
             HandedTo::Yield => Passing::ByValue,
@@ -716,18 +812,65 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     /// The receiver of the call at `span`, unless the store no longer describes it.
-    fn method_at(&self, span: Span) -> Option<&'r Callee> {
+    fn method_at(&self, span: Span) -> Option<Cow<'r, Callee>> {
         let callee = &self.scope.method_call_at(span)?.receiver;
-        if let Callee::Method { receiver: Receiver::Var(v), .. } = callee {
-            let stale = match &self.stale {
-                Stale::Names(names) => names.contains(v),
-                Stale::All => true,
+        let Callee::Method { receiver: Receiver::Var(v), method, nullsafe } = callee else {
+            return Some(Cow::Borrowed(callee));
+        };
+        if let Some((_, class)) = self.fresh.iter().rfind(|(name, _)| name == v) {
+            let class = class.clone();
+            let receiver = Receiver::New { class, args: Vec::new(), named: Vec::new() };
+            let (method, nullsafe) = (method.clone(), *nullsafe);
+            return Some(Cow::Owned(Callee::Method { receiver, method, nullsafe }));
+        }
+        let stale = match &self.stale {
+            Stale::Names(names) => names.contains(v),
+            Stale::All => true,
+        };
+        (!stale).then_some(Cow::Borrowed(callee))
+    }
+
+    /// How the constructor the anonymous class at `span` does not write takes an argument:
+    /// a trait's, else the nearest one up the `extends` chain, an engine class's by the
+    /// catalog. One that takes it by reference is assumed to keep it.
+    fn inherited_constructor(&self, span: Span, slot: &HandedSlot) -> Passing {
+        let (cx, tree) = (self.cx, self.cx.tree());
+        let Some(edge) = tree.anonymous_class_edges().iter().find(|e| e.span == span) else {
+            return Passing::Kept;
+        };
+        let takes = |params: &[Param]| match filled(params, slot) {
+            Some(_) => Passing::Kept,
+            None => Passing::ByValue,
+        };
+        for r in &edge.used_traits {
+            let Some((file, cd)) = cx.find_class(&tree.resolve_class_fqn(r)) else {
+                return Passing::Kept;
             };
-            if stale {
-                return None;
+            match cx.held_method(file, cd, "__construct") {
+                Err(_) => return Passing::Kept,
+                Ok(Some(m)) => return takes(&m.decl.params),
+                Ok(None) => {}
             }
         }
-        Some(callee)
+        let mut next = edge.parent.as_ref().map(|r| tree.resolve_class_fqn(r));
+        let mut seen = HashSet::new();
+        while let Some(fqn) = next {
+            if !seen.insert(fqn.to_ascii_lowercase()) {
+                return Passing::Kept;
+            }
+            let Some((file, cd)) = cx.find_class(&fqn) else {
+                let engine = cx.class_absent(&fqn)
+                    && steins_catalog::engine_constructor_by_value(&fqn);
+                return if engine { Passing::ByValue } else { Passing::Kept };
+            };
+            match cx.held_method(file, cd, "__construct") {
+                Err(_) => return Passing::Kept,
+                Ok(Some(m)) => return takes(&m.decl.params),
+                Ok(None) => {}
+            }
+            next = cd.parent.as_ref().map(|r| cx.units[file].tree.resolve_class_fqn(r));
+        }
+        Passing::ByValue
     }
 
     fn function(&self, r: &NameRef, slot: &HandedSlot) -> Passing {
@@ -837,6 +980,7 @@ fn may_keep(cx: &Cx, scope: &Scope, param: &str) -> bool {
         env: None,
         store: &store,
         stale: Stale::All,
+        fresh: Vec::new(),
     };
     let mut keeps = false;
     visit(&scope.stmts, &mut |s| {
@@ -863,10 +1007,11 @@ impl Reader<'_, '_> {
             && let Some(receiver) = self.method_at(*span)
         {
             let class = self.enclosing_class;
-            let t = resolve_declaration_target(self.cx, receiver, self.store, None, class, false);
+            let t = resolve_declaration_target(self.cx, &receiver, self.store, None, class, false);
             return t.is_none_or(|(t, _)| filled(&t.method.params, &h.slot).is_some());
         }
-        matches!(&h.to, HandedTo::Function(r) if self.function(r, &h.slot) == Passing::Kept)
+        matches!(&h.to, HandedTo::Function(_) | HandedTo::Anonymous(_))
+            && self.passing(h) == Passing::Kept
             || matches!(&h.to, HandedTo::New(_) | HandedTo::Value(_) | HandedTo::Unknown)
     }
 }

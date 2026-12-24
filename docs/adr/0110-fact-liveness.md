@@ -86,8 +86,8 @@ exposed name. It lands after the statement's own reads when it is the statement
 | the same places as a destructuring or `foreach` target | every exposed name |
 | the same places by reference to a callee (`settype($o->p, 'int')`) | every exposed name |
 | `$a['k'] = e` with `$a` not proven an array (neither an `array` parameter nor an `is_array` guard leaves a lane that proves it) | every exposed name: `offsetSet` |
-| `$a['k'] = e` with `$a` an array by its declared lane alone (a call declared `: array`) | every other exposed name: `get_object_vars($h)`, `(array) $h` and a caller's array share the held cell |
-| `$a[] = e` with `$a` an array; `$a['k'] = e` with `$a` an array the walk built | none: the slot is fresh, or its frame would be poisoned |
+| `$a['k'] = e` with `$a` an array whose entries the walk cannot all name (a call declared `: array`, a cast) | every other exposed name: `get_object_vars($h)`, `(array) $h` and a caller's array share the held cell |
+| `$a[] = e` with `$a` an array; `$a['k'] = e` with `$a` an array the walk built, every entry known | none: the slot is fresh, or its frame would be poisoned |
 | any write to one by-reference parameter | the other ones: `f($x, $x)` binds both to one variable |
 
 The other two rules of §2.5 do not ask this question. At top level #762 is about `global`, which
@@ -118,6 +118,18 @@ passes keeps its silencing half in the same way:
 | guards handed to a closure the scope creates | the closure's own walk | those of the ungated walk |
 
 The debug surface is no finding: a dump answers what the gated walk knows.
+
+The ungated walk must also be the walk the analyzer made before this ADR, or "subset" speaks of the
+wrong set: a forget both walks share is one the comparison cannot see. So **every forget of this ADR
+lives behind the gate**, and what the change touches outside `liveness.rs` forgets nothing:
+
+| Outside the gate | Why it changes no finding |
+| --- | --- |
+| `Stmt::uses`, `Scope::keeps_ref_params`, `Store::exposed` and its seed and join | read by the gate alone; the store field is no lane |
+| a header without a read position now has a record | its consumers judge read positions, of which it has none; its guard regions are left out, as before |
+| the invalidation set, `may_run_userland`, the by-value lane | as before. What the gate asks beyond them, an anonymous class's constructor and a builtin that iterates, it asks itself (§2.5, §4) |
+| `offset_base_may_be_object`, `suspension_reaches_every_local`, `mark_dead_sides` | the old conditions, named so that the gate can ask them |
+| the walk's calls into the gate | no-ops with it off |
 
 The alternative was to keep the stored condition as an undecided test that still vouches in one side
 and forgets what it read in both. It answers for the stored condition alone, and leaves decided
@@ -153,8 +165,9 @@ Three rules ask "may other code write this frame's locals here", and differ in w
 
 They share `may_run_userland` and `suspension_reaches_every_local` in `rebind.rs`; `foreign_run`
 adds to the first the suspension, the retained-reference writers and the unrecorded call.
-`iterator_to_array`, `iterator_count` and `iterator_apply` run the iterator they are handed, so
-`may_run_userland` answers yes for them, at top level too.
+`iterator_to_array`, `iterator_count` and `iterator_apply` run the iterator they are handed, and
+`foreign_run` alone asks that too. The top-level rule does not: its clear drops suppressions
+without a second walk (§2.3), so a new "yes" there adds false positives.
 
 The issue words the predicate as "a call the purity oracle cannot prove effect-free". The one built
 is wider on one side and narrower on the other. A project function counts as foreign even when its
@@ -180,7 +193,7 @@ the *same* statement could be judged against the entry fact. Every row was run o
 | the same, with a spread in the list | yes, opaque | **stale** | forgotten where any parameter is by reference |
 | by-reference argument of a method, static method or `new` | yes, opaque | **stale** | forgotten unless the declaration takes it by value |
 | argument of a dynamic callee | yes, opaque | **stale** | forgotten |
-| constructor argument of `new class(…) {}` | **no** | **stale** | in the set, and forgotten unless by value |
+| constructor argument of `new class(…) {}` | **no** | **stale** | forgotten, there and after, unless by value (§4) |
 | `settype($v, …)`, `sort`, `preg_match` and other by-reference builtins | yes | **stale** | forgotten |
 | `foreach (e as $k => $v)` targets | bound at the head | none: the subject is evaluated first | unchanged |
 | `foreach (e as &$v)`, `$r = &$v`, `use (&$v)`, `static $v`, `global $v`, `$$n`, `extract` | the frame is poisoned | none | unchanged (ADR-0001) |
@@ -194,6 +207,7 @@ the *same* statement could be judged against the entry fact. Every row was run o
 | Callee | Passing |
 | --- | --- |
 | a project function; a method or constructor whose body the site fixes, inherited or not | by value where the parameter is, or beyond the parameter list; else once, or *kept* where the body may keep it |
+| the constructor of `new class(…) {}`: the class's own, else a trait's, else the nearest up the `extends` chain | by value where the parameter is, or where there is none; else kept, as is one a `use` adaptation may rename and one a name does not resolve to |
 | a closure value the walk proved (`$f = fn(int $q) => …; $f($v)`) | as the function it is |
 | a method whose declaration alone is known | by value where the declaration says so (PHP refuses an override that changes it, a constructor's aside); else kept |
 | a builtin function | by value or once, from the mined arginfo; kept for the hand-kept `mysqli_stmt_bind_*`, `oci_bind_*` and `oci_define_by_name`, and for `array_walk`, whose callback is handed the elements by reference |
@@ -246,9 +260,10 @@ the value after the run and are applied after it; vouches that name a symbol rat
   slots that precede the write is the possible follow-up. The same exception would keep a builtin's
   own by-value slot (`preg_match($p, $m[0], $m)`).
 - **A name handed to a method whose body is not fixed is held for the rest of the scope.** Later
-  facts of it last until the next foreign run only. A loop or a `try` that binds the receiver itself
-  (`try { …; $p = new PharData($t); $p->buildFromIterator($i, $v); }`) is one of these: what it
-  exposes is read ahead of the walk, where the receiver is not known yet.
+  facts of it last until the next foreign run only. What a loop or a `try` exposes is read ahead of
+  the walk, so a receiver bound inside is known only where a `$p = new C;` comes first with nothing
+  in between that may write `$p` (`try { $p = new PharData($t); $p->buildFromIterator($i, $v); }`);
+  one bound by a call is not.
 - **`return ts($v)` and `yield ts($v)` with `$v` exposed** are given up, since a statement that
   reads more after its call is not one call. In a generator that yields by reference every local is
   forgotten at a statement that suspends, for the same reason.
@@ -265,10 +280,13 @@ the value after the run and are applied after it; vouches that name a symbol rat
   L2 are both rules about locals.
 - **Open: userland code no call spells.** A property read that reaches `__get`, an `unset` that
   reaches `__unset` or a nested `offsetUnset`, an `ArrayAccess` read, `clone`, `count($o)`, a spread
-  of an iterator, a conversion through `__toString`, a destructor and an error handler all run a
-  body that may write an exposed name, and the statement is not a foreign run. This is the
-  calibration `may_run_userland` already has at top level, where `strlen($t)` running a `__toString`
-  is pinned as unseen. Closing it belongs in the shared predicate, for both rules at once.
+  of an iterator (`[...$gen]`), a conversion through `__toString`, a destructor, an error handler and
+  an `ob_start` callback under `ob_end_flush` all run a body that may write an exposed name, and the
+  statement is not a foreign run. This is the calibration `may_run_userland` already has at top
+  level, where `strlen($t)` running a `__toString` is pinned as unseen. Closing it belongs in the
+  shared predicate, for both rules at once.
+- **Open: `clone($h, ['q' => 'x'])`** writes the property of the copy, and with it the cell a held
+  reference in `$h->q` shares. It is read as a call that writes nothing it was not handed.
 - **Open: top level.** A top-level statement that runs userland code and reads a local after it
   (`pair(bump(), $v)`, with `bump` writing `$v` through `global`) is still judged against the entry
   fact. #762 forgets after the statement only. Treating every top-level local as exposed is the
