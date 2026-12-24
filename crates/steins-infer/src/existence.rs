@@ -2,6 +2,7 @@
 //! `function_exists`, `class_exists` and kin answered from the project index with
 //! the dam's vouch.
 
+use steins_contract::ContractTy;
 use steins_domain::Certainty;
 use steins_syntax::{
     ArgValue, ArrayKey, CallExpr, ClassDecl, CondExpr, CondOperand, EXISTENCE_PREDICATES,
@@ -15,7 +16,7 @@ use crate::dam::DamKind;
 use crate::declared_receiver::{
     CALL_FALLBACK, declared_receiver_lacks_method, method_exists_dead_arms,
 };
-use crate::env::{GuardVar, Store, Vouch};
+use crate::env::{ContractArm, GuardVar, Store, Stratum, Vouch};
 use crate::fold::Folder;
 use crate::project::{FnResolution, Res};
 use crate::refine::{collect_guard_calls, delete_contract_arms};
@@ -264,7 +265,17 @@ pub(crate) fn apply_member_guard_narrowing(
             return;
         }
         let dead = method_exists_dead_arms(w.cx, folder, arms, method, holds);
-        delete_contract_arms(store, var, &dead);
+        // The types off the lane take the same test, each as an arm of its own.
+        let mut records: Vec<ContractArm> = Vec::new();
+        for ty in arms.iter().flat_map(|a| a.asserted_deleted.iter().chain(&a.unspelled)) {
+            if records.iter().all(|r| r.ty != *ty) {
+                records.push(ContractArm::new(ty.clone(), Stratum::Verified));
+            }
+        }
+        let dies = method_exists_dead_arms(w.cx, folder, &records, method, holds);
+        let dead_records: Vec<ContractTy> =
+            records.into_iter().zip(dies).filter(|(_, dies)| *dies).map(|(r, _)| r.ty).collect();
+        delete_contract_arms(store, var, &dead, &dead_records);
     }
 }
 

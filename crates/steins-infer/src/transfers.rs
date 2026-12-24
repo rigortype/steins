@@ -31,7 +31,7 @@ use steins_syntax::ArgValue;
 use crate::by_value::value_stratum;
 use crate::cx::Cx;
 use crate::env::{
-    ContractArm, Known, Store, Stratum, array_literal_fact, singleton_fact, val_of,
+    ContractArm, Known, Store, Stratum, arms_stratum, array_literal_fact, singleton_fact, val_of,
 };
 use crate::fold::Folder;
 use crate::global_consts::global_const_fact;
@@ -334,16 +334,14 @@ fn transfer_arg_known_once(
 /// which is the same honest floor the value-slot lowering takes everywhere else.
 pub(crate) fn declared_arm_known(arms: &[ContractArm]) -> Option<(Fact, Stratum)> {
     let mut acc: Option<Fact> = None;
-    let mut stratum = Stratum::Verified;
     for arm in arms {
         let f = steins_contract::to_fact(&arm.ty)?;
-        stratum = stratum.min(arm.stratum);
         acc = Some(match acc {
             None => f,
             Some(prev) => prev.join(&f)?,
         });
     }
-    Some((acc?, stratum))
+    Some((acc?, arms_stratum(arms)))
 }
 
 /// `array_key_exists($key, $array)` read as a VALUE (issue #343): the verdict the

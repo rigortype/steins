@@ -18,30 +18,33 @@ use crate::{CALL_ON_NON_OBJECT_ID, CALL_ON_NULL_ID, PROPERTY_ON_NON_OBJECT_ID};
 /// non-null-safe `$v->m(...)` whose receiver `$v` is proven `Singleton(null)` on
 /// the current path is a guaranteed runtime `Error`. A `OneOf` that merely
 /// includes null stays `Maybe` (silent), and `?->` never fires.
+///
+/// Returns whether it reported, so the declared-receiver lane does not say the same of the
+/// same call.
 pub(crate) fn check_call_on_null(
     w: &WalkCx,
     call: &CallExpr,
     env: &HashMap<String, Known>,
     store: &Store,
     out: &mut Vec<Diagnostic>,
-) {
+) -> bool {
     if w.scope.poisoned {
-        return;
+        return false;
     }
     let Callee::Method { receiver, method, nullsafe: false } = &call.receiver else {
-        return;
+        return false;
     };
     let Some((fact, stratum, display)) = call_receiver_fact(w.cx, receiver, env, store) else {
-        return;
+        return false;
     };
     if !matches!(fact, Fact::Singleton(Val::Null)) {
-        return;
+        return false;
     }
     // Proof-layer consumption rule (ADR-0052 §5): a receiver proven null only by an
     // `Asserted` fact (e.g. `@phpstan-assert null $x`) cannot premise this proof —
     // stay silent.
     if stratum != Stratum::Verified {
-        return;
+        return false;
     }
     let pos = w.cx.tree().position(call.span.start);
     out.push(Diagnostic {
@@ -55,6 +58,7 @@ pub(crate) fn check_call_on_null(
             "method call {display}->{method}() — {display} is proven null on this path — proven Error (Call to a member function on null)"
         ),
     });
+    true
 }
 
 // non-object receivers (ADR-0078, issue #190)
@@ -161,32 +165,34 @@ fn base_type_name(base: Base) -> &'static str {
 ///
 /// The receiver lane is exactly [`check_call_on_null`]'s, deliberately not
 /// widened here (issue #196 owns reach).
+///
+/// Returns whether it reported, as [`check_call_on_null`] does.
 pub(crate) fn check_call_on_non_object(
     w: &WalkCx,
     call: &CallExpr,
     env: &HashMap<String, Known>,
     store: &Store,
     out: &mut Vec<Diagnostic>,
-) {
+) -> bool {
     if w.scope.poisoned {
-        return;
+        return false;
     }
     let Callee::Method { receiver, method, .. } = &call.receiver else {
-        return;
+        return false;
     };
     let Some((fact, stratum, display)) = call_receiver_fact(w.cx, receiver, env, store) else {
-        return;
+        return false;
     };
     let Some(ty) = definite_non_object_type(fact) else {
-        return;
+        return false;
     };
     if ty == "null" {
-        return;
+        return false;
     }
     // Proof-layer consumption rule (ADR-0052 §5): an `Asserted` premise (a
     // `@phpstan-assert int $x`) cannot premise a proof-layer fatal.
     if stratum != Stratum::Verified {
-        return;
+        return false;
     }
     let pos = w.cx.tree().position(call.span.start);
     out.push(Diagnostic {
@@ -200,6 +206,7 @@ pub(crate) fn check_call_on_non_object(
             "method call {display}->{method}() — {display} is proven {ty} on this path — proven Error (Call to a member function on {ty})"
         ),
     });
+    true
 }
 
 /// The non-object receiver proof for a property fetch (`property.on-non-object`,

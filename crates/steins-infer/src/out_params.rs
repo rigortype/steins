@@ -23,7 +23,7 @@ use crate::asserts::guard_call_line;
 use crate::builtin_returns::transfer_declaration_admits;
 use crate::coerce::{php_cast_fact, settype_cast_target};
 use crate::cx::Cx;
-use crate::env::{Known, Store, Stratum};
+use crate::env::{Known, Store, Stratum, arms_stratum};
 use crate::existence::global_function_callee;
 use crate::refine::collect_truthy_calls;
 use crate::transfers::transfer_arg_known;
@@ -421,11 +421,6 @@ fn out_param_input_claim(
         return Some((fact.clone(), known.stratum));
     }
     let arms = store.contract_arms(var)?;
-    let stratum = if arms.iter().any(|a| a.stratum == Stratum::Asserted) {
-        Stratum::Asserted
-    } else {
-        Stratum::Verified
-    };
     let union =
         steins_contract::ContractTy::Union(arms.iter().map(|a| a.ty.clone()).collect());
     let fact = steins_contract::to_fact(&union).or_else(|| match arms {
@@ -434,7 +429,7 @@ fn out_param_input_claim(
         }
         _ => None,
     })?;
-    Some((fact, stratum))
+    Some((fact, arms_stratum(arms)))
 }
 
 /// Bind an out-parameter seed on a branch env (ADR-0077 §3.4).

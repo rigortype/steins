@@ -306,3 +306,82 @@ fn a_guarded_match_missing_a_case_still_reports() {
     );
     assert_eq!(undeclared(&scalar), Vec::new());
 }
+
+/// The runtime tests that together cover one native type.
+const COVERS: &[(&str, &[&str], &[&str])] = &[
+    ("User", &["$v instanceof User"], &["User"]),
+    ("Guest", &["$v instanceof Guest"], &["Guest"]),
+    ("Suit", &["$v === Suit::Hearts", "$v === Suit::Spades", "$v === Suit::Clubs"], &["Suit"]),
+    ("int", &["is_int($v)"], &["int", "1", "int<0, max>"]),
+    ("string", &["is_string($v)"], &["string", "'a'"]),
+    ("null", &["$v === null"], &["null"]),
+    ("bool", &["$v === true", "$v === false"], &["bool", "true"]),
+];
+
+fn guarded_match(native: &str, doc: Option<&str>, conditions: &[&str]) -> Vec<Diagnostic> {
+    let doc = doc.map_or(String::new(), |d| format!(" * @param {d} $v\n"));
+    let arms: Vec<String> = conditions.iter().map(|c| format!("{c} => 1")).collect();
+    undeclared(&format!(
+        "<?php\n{SUIT}\nfinal class User {{}}\nfinal class Guest {{}}\n\
+         /**\n{doc} * @throws \\RuntimeException\n */\n\
+         function f({native} $v): int {{ return match (true) {{ {} }}; }}\n",
+        arms.join(", ")
+    ))
+}
+
+/// A `match` that tests every type the native hint admits never throws, whatever part of
+/// the hint the docblock names (issue #1289), and one that tests only what the docblock
+/// names throws for the rest. Every pair of types, every docblock over it, both orders.
+#[test]
+fn a_docblock_moves_neither_side_of_the_native_exhaustion() {
+    let mut moved = Vec::new();
+    for (a, cover_a, docs_a) in COVERS {
+        for (b, cover_b, docs_b) in COVERS.iter().filter(|c| c.0 != *a) {
+            let native = format!("{a}|{b}");
+            let total: Vec<&str> = [*cover_a, *cover_b].concat();
+            let both = docs_a.iter().flat_map(|x| docs_b.iter().map(move |y| format!("{x}|{y}")));
+            let one = docs_a.iter().chain(*docs_b).map(|d| (*d).to_owned());
+            for doc in one.chain(both) {
+                if !guarded_match(&native, Some(&doc), &total).is_empty() {
+                    moved.push(format!("total: @param {doc} over {native}"));
+                }
+            }
+            for doc in *docs_a {
+                if guarded_match(&native, Some(doc), cover_a).len() != 1 {
+                    moved.push(format!("missing {b}: @param {doc} over {native}"));
+                }
+            }
+        }
+    }
+    assert!(moved.is_empty(), "{}", moved.join("\n"));
+}
+
+#[test]
+fn an_implicit_null_is_covered_by_its_own_arm() {
+    let f = |arms: &str| {
+        undeclared(&format!(
+            "<?php\nfinal class User {{}}\n/** @throws \\RuntimeException */\n\
+             function f(User $v = null): int {{ return match (true) {{ {arms} }}; }}\n"
+        ))
+    };
+    assert_eq!(f("$v instanceof User => 1, $v === null => 2"), Vec::new());
+    assert_eq!(f("$v === null => 2, $v instanceof User => 1"), Vec::new());
+    // PHP: `f()` throws `\UnhandledMatchError`.
+    assert_eq!(f("$v instanceof User => 1").len(), 1);
+}
+
+/// An assertion helper checks nothing, so the type it names still needs its arm.
+#[test]
+fn an_asserted_deletion_is_covered_by_a_runtime_test_of_the_deleted_type() {
+    let f = |arms: &str| {
+        undeclared(&format!(
+            "<?php\nfinal class User {{}}\nfinal class Guest {{}}\n\
+             /** @phpstan-assert !Guest $x */\nfunction ng(mixed $x): void {{}}\n\
+             /** @throws \\RuntimeException */\n\
+             function f(User|Guest $v): int {{ ng($v); return match (true) {{ {arms} }}; }}\n"
+        ))
+    };
+    assert_eq!(f("$v instanceof User => 1, $v instanceof Guest => 2"), Vec::new());
+    // PHP: `f(new Guest())` throws `\UnhandledMatchError`.
+    assert_eq!(f("$v instanceof User => 1").len(), 1);
+}

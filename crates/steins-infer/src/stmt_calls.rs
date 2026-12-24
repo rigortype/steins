@@ -289,11 +289,11 @@ pub(crate) fn check_stmt_calls(
             Callee::Method { .. } | Callee::Static { .. } | Callee::Construct { .. } => {
                 // Branch-sensitive null-dereference proof (ADR-0031): a `$v->m()`
                 // whose receiver is proven `Singleton(null)` on this path.
-                check_call_on_null(w, call, env, store, out);
+                let on_null = check_call_on_null(w, call, env, store, out);
                 // Sibling on the same receiver fact (ADR-0078, issue #190): a
                 // `$v->m()` whose receiver is proven a non-null non-object — same
                 // fatal, different id, disjoint from the null case by construction.
-                check_call_on_non_object(w, call, env, store, out);
+                let on_non_object = check_call_on_non_object(w, call, env, store, out);
                 // Absence flagship (ADR-0049 §4 / S2): fire only in the plain
                 // per-scope pass — a descent must not re-judge the same site.
                 if descent.is_none() {
@@ -305,7 +305,13 @@ pub(crate) fn check_stmt_calls(
                     // a phpdoc-declared receiver narrowed by branch analysis.
                     // Disjoint from S2 by construction — S2 fires on class_exact
                     // receivers, S6 only on non-exact ones with a narrowed arm lane.
-                    check_phpdoc_undefined_method(cx, folder, call, store, scope.poisoned, out);
+                    // Where the value lane just reported this call, it names the value and
+                    // says the same `Error` (issue #1289).
+                    if !on_null && !on_non_object {
+                        check_phpdoc_undefined_method(
+                            cx, folder, call, store, scope.poisoned, out,
+                        );
+                    }
                     // Method / constructor / static arity (ADR-0049 §6 / S5), under
                     // a proven-exact receiver only (the declared-receiver variant
                     // is unsound — see `resolve_arity_method`).

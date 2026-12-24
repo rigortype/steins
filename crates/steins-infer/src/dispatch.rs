@@ -9,7 +9,7 @@ use steins_syntax::{Callee, ClassDecl, MethodDecl, Receiver, StaticClass, Visibi
 use crate::contract::{GenericCarry, IsA};
 use crate::cx::Cx;
 use crate::declared_receiver::declared_receiver_conjuncts;
-use crate::env::{Store, Stratum};
+use crate::env::{Store, Stratum, arms_stratum};
 use crate::inaccessible::private_invisible;
 
 // ---------------------------------------------------------------------------
@@ -628,8 +628,7 @@ pub(crate) fn declared_receiver_class(cx: &Cx, store: &Store, var: &str) -> Opti
             && let [arm] = lane.as_slice()
             && let [only] = arm.conjuncts.as_slice()
         {
-            let stratum = arms.iter().fold(Stratum::Verified, |acc, a| acc.min(a.stratum));
-            return Some((only.clone(), stratum));
+            return Some((only.clone(), arms_stratum(arms)));
         }
         return None;
     }

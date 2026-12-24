@@ -549,9 +549,10 @@ pub(crate) fn apply_shape_guard(
 /// the one case PHP decides — `isset` on an offset of `null` is false, so an
 /// `isset`-true branch kills a `null` arm.
 ///
-/// An emptied lane drops to no-fact, never a death signal (ADR-0052 §2). Marks
+/// An emptied lane drops to no-fact, never a death signal (ADR-0052 §2); one with a
+/// record left is out of declared arms, as after any cut ([`cut_arms`]). Marks
 /// [`Store::narrowed`] on the way out (issue #428) — every path past the
-/// `kept.len() == arms.len()` no-op return below has already proven a kill.
+/// `cut.deleted` no-op return below has already proven a kill.
 fn subtract_shape_arms(g: &ShapeGuard, store: &mut Store) {
     let Some(arms) = store.contract.get(g.var()) else { return };
     // A single-arm lane has no discrimination to do.
@@ -562,15 +563,16 @@ fn subtract_shape_arms(g: &ShapeGuard, store: &mut Store) {
     let left = |ty: &ContractTy| {
         if shape_arm_survives(g, ty) { ArmFate::Survives } else { ArmFate::Dies }
     };
-    cut_arms(&mut kept, false, &left, |a| shape_arm_survives(g, &a.ty));
-    if kept.len() == arms.len() {
+    let cut = cut_arms(&mut kept, false, &left, |a| shape_arm_survives(g, &a.ty));
+    if !cut.deleted {
         return;
     }
     // **A count guard never empties the lane** (issue #272). Other guards refute
     // an arm on structural grounds, where an emptied lane means out-of-vocabulary;
     // a count guard refutes on arithmetic, where an emptied lane would mean the
     // branch is unreachable — a claim §2 reserves for the verdict. Left whole.
-    if kept.is_empty() && matches!(g, ShapeGuard::Count { .. }) {
+    let out_of_arms = kept.iter().all(|a| a.off_lane.is_some());
+    if out_of_arms && matches!(g, ShapeGuard::Count { .. }) {
         return;
     }
     store.narrowed.insert(g.var().to_owned());
@@ -696,7 +698,7 @@ pub(crate) fn mint_collapsed_shape(var: &str, env: &mut HashMap<String, Known>, 
     if env.get(var).is_some_and(|k| k.fact.is_some()) {
         return;
     }
-    let Some(arms) = store.contract.get(var) else { return };
+    let Some(arms) = store.contract_arms(var) else { return };
     let Some(fact) = seed_shape_fact(arms) else { return };
     let line = env.get(var).map_or(0, |k| k.line);
     env.insert(
