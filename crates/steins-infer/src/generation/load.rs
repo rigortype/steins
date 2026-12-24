@@ -18,6 +18,7 @@ use steins_syntax::{SourceTree, Utf8Loss, decode_source};
 
 use super::identity::analyzer_version;
 use super::{GenerationError, GenerationParams, sources_section};
+use crate::affected::MovedFile;
 use crate::facts::{FileFacts, key_hash, read_facts};
 use crate::fold_persist::fold_package;
 use crate::project::LazyTree;
@@ -146,8 +147,8 @@ pub(super) struct OpenArtifact {
 
 impl OpenArtifact {
     /// One file's payload from `index`, or `None` when the artifact cannot
-    /// give it. Used only by the republish path, where a `None` means "encode
-    /// it instead".
+    /// give it: "encode it instead" to the republish path, and an unknown
+    /// delta to [`name_delta`].
     pub(super) fn copy(&self, index: Option<&PayloadIndex>, path: &str) -> Option<Vec<u8>> {
         let index = index?;
         let mut reader = self.reader.lock().expect("the artifact lock is never poisoned");
@@ -432,8 +433,8 @@ pub(super) fn load_or_parse(
     }
 }
 
-/// The name delta and the changed-file set it was computed over — the two
-/// inputs [`affected_files`] takes besides the facts.
+/// The name delta and the files it was computed over — the inputs
+/// [`affected_files`] takes besides the facts.
 ///
 /// [`affected_files`]: crate::affected::affected_files
 pub(super) struct NameDelta {
@@ -444,6 +445,10 @@ pub(super) struct NameDelta {
     /// (`facts::key_hash`), since that is the form the affected set compares
     /// against.
     pub(super) names: HashSet<u64>,
+    /// Every file of a package that moved whose bytes are not the published
+    /// ones, with the facts the published generation held for it: what an edit
+    /// took away is in no fact of this run.
+    pub(super) moved: Vec<MovedFile>,
     /// Whether every old side could be read. `false` walks the whole run.
     pub(super) known: bool,
 }
@@ -463,6 +468,10 @@ pub(super) struct NameDelta {
 /// a package that *lost* a file loads every survivor and parses nothing at
 /// all, while the names the lost file declared are gone from the universe
 /// and must reach the delta.
+///
+/// The same files' published facts come with it ([`NameDelta::moved`], issue
+/// #1312), read from the artifact of the package that held them, a package
+/// this run no longer has included.
 pub(super) fn name_delta(
     current: Option<&Generation>,
     captured: &Captured,
@@ -475,7 +484,8 @@ pub(super) fn name_delta(
     let now: HashMap<&str, usize> =
         diag.iter().enumerate().map(|(slot, path)| (path.as_str(), slot)).collect();
     let mut delta: HashSet<u64> = HashSet::new();
-    let mut delta_known = true;
+    let mut old = OldSide { facts: HashMap::new(), known: true };
+    let mut moved_slots: Vec<usize> = Vec::new();
     for (i, plan) in captured.plans.iter().enumerate() {
         if loaded.states[i].sources_match && !loaded.states[i].degraded {
             continue;
@@ -483,9 +493,13 @@ pub(super) fn name_delta(
         match &loaded.old_shards[i] {
             // Old sites index the OLD universe, so they are resolved through
             // the old shard's own file map and compared as paths.
-            Some(old) => {
-                let gone = old_changed_slots(old, &changed, &now);
-                delta.extend(old.contributed_names_from(&gone).iter().map(|k| key_hash(k)));
+            Some(shard) => {
+                let gone = old_changed_slots(shard, &changed, &now);
+                delta.extend(shard.contributed_names_from(&gone).iter().map(|k| key_hash(k)));
+                old.read(&plan.name, shard, &gone, notes, |path| {
+                    let open = loaded.artifacts[i].as_ref()?;
+                    open.copy(open.facts.as_ref(), path)
+                });
             }
             None => {
                 // A name whose disappearance cannot be seen cannot be reasoned
@@ -494,7 +508,7 @@ pub(super) fn name_delta(
                 // verbatim — cannot reach here: taking it requires a load
                 // whose sources matched and which did not degrade, which is
                 // exactly what this loop skips.)
-                delta_known = false;
+                old.known = false;
                 notes.push(format!(
                     "package {}: its old symbols are unreadable; walking every file",
                     plan.name
@@ -504,19 +518,29 @@ pub(super) fn name_delta(
         let moved: HashSet<usize> =
             plan.slots.iter().copied().filter(|slot| changed.contains(slot)).collect();
         delta.extend(loaded.shards[i].contributed_names_from(&moved).iter().map(|k| key_hash(k)));
+        moved_slots.extend(plan.slots.iter().filter(|slot| changed.contains(slot)));
     }
     // A package the published generation had and this run does not: its names
     // vanished, and the files that referenced them must be walked. Wholesale
     // and deliberately so — every file it held left it, so no unchanged file
-    // of its own is left to narrow the set by.
+    // of its own is left to narrow the set by. (A file of it that another
+    // package holds now, unmoved, lost nothing: its facts are this run's.)
     if let Some(generation) = current {
         let live: HashSet<&PackageName> = captured.plans.iter().map(|plan| &plan.name).collect();
         let fold = fold_package();
         for gone in generation.packages().filter(|n| **n != fold && !live.contains(n)) {
-            match generation.artifact(gone).and_then(|mut r| read_shard(&mut r)) {
-                Ok(shard) => delta.extend(shard.contributed_names().iter().map(|k| key_hash(k))),
+            let read = generation.artifact(gone).and_then(|mut r| read_shard(&mut r).map(|s| (r, s)));
+            match read {
+                Ok((mut reader, shard)) => {
+                    delta.extend(shard.contributed_names().iter().map(|k| key_hash(k)));
+                    let index = PayloadIndex::open(&mut reader, facts_section()).ok();
+                    let slots = old_changed_slots(&shard, &changed, &now);
+                    old.read(gone, &shard, &slots, notes, |path| {
+                        index.as_ref()?.payload(&mut reader, path).ok()
+                    });
+                }
                 Err(miss) => {
-                    delta_known = false;
+                    old.known = false;
                     notes.push(format!(
                         "removed package {gone}: its old symbols are unreadable ({miss}); walking every file"
                     ));
@@ -524,7 +548,50 @@ pub(super) fn name_delta(
             }
         }
     }
-    NameDelta { changed, names: delta, known: delta_known }
+    let OldSide { mut facts, known } = old;
+    let mut moved: Vec<MovedFile> = moved_slots
+        .into_iter()
+        .map(|slot| MovedFile { now: Some(slot), old: facts.remove(&diag[slot]) })
+        .collect();
+    moved.extend(facts.into_values().map(|old| MovedFile { now: None, old: Some(old) }));
+    NameDelta { changed, names: delta, moved, known }
+}
+
+/// The published facts of the files that moved, collected package by package.
+struct OldSide {
+    /// Diagnostic path → its published facts.
+    facts: HashMap<String, FileFacts>,
+    /// Whether every old side asked for could be read.
+    known: bool,
+}
+
+impl OldSide {
+    /// Read the facts of `shard`'s files at `slots` through `payload`. One the
+    /// artifact cannot give makes the delta unknown, like an unreadable shard.
+    fn read(
+        &mut self,
+        package: &PackageName,
+        shard: &PackageShard,
+        slots: &HashSet<usize>,
+        notes: &mut Vec<String>,
+        mut payload: impl FnMut(&str) -> Option<Vec<u8>>,
+    ) {
+        let mut missed = 0usize;
+        for (path, _) in shard.files().filter(|(_, slot)| slots.contains(slot)) {
+            match payload(path).and_then(|bytes| read_facts(&bytes).ok()) {
+                Some(facts) => {
+                    self.facts.insert(path.to_owned(), facts);
+                }
+                None => missed += 1,
+            }
+        }
+        if missed > 0 {
+            self.known = false;
+            notes.push(format!(
+                "package {package}: the old facts of {missed} file(s) are unreadable; walking every file"
+            ));
+        }
+    }
 }
 
 /// Per universe slot, the persisted walk block that file could replay and the

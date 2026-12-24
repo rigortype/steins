@@ -222,11 +222,12 @@
 //!
 //! * **Subtypes of a changed file are affected.** Their own chain walks climb
 //!   through the changed declaration, with no descent in between.
-//! * **Supertypes of a changed file are seeds, not conclusions.** A superclass's
+//! * **Supertypes of a moved class are seeds, not conclusions.** A superclass's
 //!   walk does not read its subclass's file; what reads it is the *descendant
 //!   enumeration* a third file performs, and that file names the superclass —
 //!   so seeding the supertype puts every namer of it one hop away, which is
-//!   exactly the reach that leg needs.
+//!   exactly the reach that leg needs. Which classes count as moved is the
+//!   whole of the leg, and the next section derives it.
 //!
 //! **The two legs are coupled, deliberately.** The call graph's class edge lands
 //! on the class's own file and gets the chain above it from the per-hop subtype
@@ -243,6 +244,77 @@
 //! measured on `Seldaek/monolog`, where every handler and formatter shares one
 //! interface: editing `Logger.php` seeded **201 of 217 files** before a single
 //! call edge was considered. The two-leg reading seeds 4.
+//!
+//! ## What moves a question over descendants
+//!
+//! A file that asks about `Base` ("does anything below it have `extra()`") judges every
+//! class `D` below `Base` by `D`'s **whole chain**: its own members, and those of every
+//! parent, interface and trait it reaches, inside `Base`'s hierarchy or not (issue #1092).
+//! So the answer moves with an edit to a class that has no edge to `Base` at all, and with
+//! an edge this universe no longer holds (issue #1312). What moves it is a class `D` such
+//! that
+//!
+//! 1. `D` is below `Base` in this universe or in the published one, and
+//! 2. a declaration on `D`'s chain, in either universe, says another thing, or a name on
+//!    it means another declaration.
+//!
+//! [`moved_descendants`] finds the files of every such `D`, and of what `D` was below; the
+//! upward closure from them holds the file of `Base`, and the asker is a hop from it.
+//!
+//! *Every `D`.* Follow `D`'s chain, current or published, to the first point where the two
+//! universes part. Every edge before it stands in a file that did not move, so this run's
+//! graph has it. The point is one of three: a file whose class-likes say another thing
+//! (its slot is in `from`); a name declared, now or then, by such a file or by one that is
+//! gone (`names`: a class that inherits it, or shares it, is in `from` by that key, though
+//! nothing declares it any more); or an alias of such a name (closed over the same way).
+//! `D` is then in the downward closure of `from`.
+//!
+//! *Every `Base` above it.* By this run's edges, the upward closure. By a published edge
+//! alone: the first one on the way up that this run lacks stood in a file that moved, so
+//! it is in that file's published `inherits` (`had`), and either something declares its
+//! name now and the closure goes on from there, or nothing does and that name is itself in
+//! the delta of whoever asks about it. What was above *that* file, had it moved as well,
+//! is in its own published facts.
+//!
+//! *Nothing for a body.* The asker reads declarations: whether a member is there, whether
+//! a class is conditional, what a tag promises. An edit that leaves a file's
+//! [class surface](crate::class_surface) as it was moves none of these, so it starts no
+//! downward closure; without that, a line in a parent or a trait that most of a project
+//! imports would walk the namers of everything those classes implement. The changed file's
+//! own supertypes are seeded whatever the edit was, as they always were.
+//!
+//! **What it does not cover, stated rather than assumed**: the clone window
+//! (`clone_window.rs`) does read bodies. It follows a `__clone` into every method body it
+//! names, by method name over the whole project, and a trait's `__clone` counts for every
+//! class. A class-like that declares a `__clone` has its bodies in the surface, which
+//! covers an edit to that class-like only, for the classes above it; a body the window
+//! reaches in another class-like, or a trait that gains a `__clone` or an adaptation off
+//! the asked type's hierarchy, seeds nothing here. That residue is issue #1315.
+//!
+//! The table is the same argument by case: what was edited, where it sits from the asked
+//! type, and which leg puts the asker in the set. *Now* and *then* are the side whose
+//! facts name the edge: this run's, or the published generation's.
+//!
+//! | edit | the asked type itself | a class straight below it | on another path of a class below it: a second parent, a parent's interface, a trait, a trait's trait | above the class that holds the member |
+//! |---|---|---|---|---|
+//! | member or tag or modifier added, removed, changed | caller of a changed file | supertype of a changed file, now | downward from the changed file, then up, now | the same |
+//! | edge added | caller | supertype, now | downward then up, now | the same |
+//! | edge removed or retargeted (its text, an import, the namespace) | caller | `had`, then | downward then up, now; `had` for what the edge led to | the same |
+//! | `class_alias` retargeted or dropped | delta | alias names in `names`: downward then up, now | the same | the same |
+//! | class added | delta | supertype, now | a class inheriting its name: down then up, now | the same |
+//! | class deleted, renamed, its file deleted, its package gone | delta | `had`, then | `names` by a class inheriting it, then up, now | the same |
+//! | class moved to another file | delta | `had`, then, and supertype, now | `names` | the same |
+//! | class declared twice, or no longer | delta | `names` by its other declaration, then up, now | `names` by a class inheriting it | the same |
+//! | a line, a comment, a method's body | caller | supertype, now (over-approximation) | not walked: no declaration moved (the clone window's residue, #1315, is above) | not walked |
+//!
+//! The kind of fact asked (a method, a property, a constant, a `@method` or `@property`
+//! tag, `__call` or `__get`, the set of descendants) makes no difference to a row: each is
+//! read off the same declarations, and the leg is about files. `tests/it/warm_generation.rs`
+//! runs the rows, each forwards and back.
+//!
+//! A package whose sources did not move contributes no moved file, and one this run no
+//! longer has contributes every file it held; the published facts that cannot be read make
+//! the delta unknown, which walks the run.
 //!
 //! ## What over-approximation costs, and why the direction is fixed
 //!
@@ -277,6 +349,17 @@ pub(crate) struct AffectedInputs<'a> {
     /// ([`crate::facts::key_hash`]) — see the module docs for what belongs in
     /// it and why.
     pub(crate) delta: HashSet<u64>,
+    /// The files the edit moved, each with what the published generation held for it
+    /// (see *What moves a question over descendants* in the module docs).
+    pub(crate) moved: &'a [MovedFile],
+}
+
+/// One file whose bytes are not the published generation's: edited, new or gone.
+pub(crate) struct MovedFile {
+    /// Its slot in this universe, or `None` for a file that is gone.
+    pub(crate) now: Option<usize>,
+    /// Its facts in the published generation, or `None` for a file that is new.
+    pub(crate) old: Option<FileFacts>,
 }
 
 /// Which slots must be walked. Everything else may replay — subject to the
@@ -338,12 +421,14 @@ pub(crate) fn affected_files(inputs: &AffectedInputs<'_>) -> HashSet<usize> {
     // * the changed files themselves;
     // * their **subtypes**, whose every chain walk climbs through the changed
     //   declaration;
-    // * their **supertypes**, which a changed subtype does not move but which
-    //   are what a descendant-enumerating file names — a seed rather than a
-    //   target, so the file naming one is one hop away either way;
+    // * the **supertypes** of the classes an edit can have moved, which it does
+    //   not move but which are what a descendant-enumerating file names — a
+    //   seed rather than a target, so the file naming one is one hop away
+    //   either way;
     // * the delta hits on a name this universe no longer declares — the
     //   removal case, argued under *The delta leg and the descent*.
-    let mut seeds = closure(&inherits, &inputs.changed, usize::MAX);
+    let below = moved_descendants(inputs, &decls, &subtypes);
+    let mut seeds = closure(&inherits, &below, usize::MAX);
     seeds.extend(closure(&subtypes, &inputs.changed, usize::MAX));
     seeds.extend(undeclared_hits);
     affected.extend(seeds.iter().copied());
@@ -379,6 +464,66 @@ pub(crate) fn affected_files(inputs: &AffectedInputs<'_>) -> HashSet<usize> {
         frontier = next;
     }
     affected
+}
+
+/// The files whose supertypes are seeds: every file holding a class whose chain the edit
+/// can have moved, and what the published generation had above them. *What moves a question
+/// over descendants* in the module docs argues that nothing else can.
+fn moved_descendants(
+    inputs: &AffectedInputs<'_>,
+    decls: &DeclTable,
+    subtypes: &[Vec<usize>],
+) -> HashSet<usize> {
+    // The files whose class-likes changed what they say, and the names those files
+    // declare or declared. The rest moved in bodies at most, which only the clone window
+    // reads (issue #1315).
+    let mut from: HashSet<usize> = HashSet::new();
+    let mut names: HashSet<u64> = HashSet::new();
+    let mut had: Vec<u64> = Vec::new();
+    for moved in inputs.moved {
+        let new = moved.now.map(|slot| &inputs.facts[slot]);
+        if let (Some(old), Some(new)) = (&moved.old, new)
+            && same_classes(old, new)
+        {
+            continue;
+        }
+        from.extend(moved.now);
+        for side in moved.old.iter().chain(new) {
+            names.extend(side.declares.iter().copied());
+        }
+        had.extend(moved.old.iter().flat_map(|old| &old.inherits));
+    }
+    // An alias of a moved name is one, whoever writes the `class_alias`.
+    loop {
+        let before = names.len();
+        for (alias, target) in inputs.facts.iter().flat_map(|facts| &facts.alias_edges) {
+            if names.contains(target) {
+                names.insert(*alias);
+            }
+        }
+        if names.len() == before {
+            break;
+        }
+    }
+    // A name that moved moved for the class it names, so its other declarations count, and
+    // for a class that inherits it, whether or not anything declares it still.
+    from.extend(names.iter().filter_map(|name| decls.files_of(*name)).flatten());
+    if !names.is_empty() {
+        let inherits_moved = |facts: &FileFacts| facts.inherits.iter().any(|k| names.contains(k));
+        from.extend((0..inputs.facts.len()).filter(|&file| inherits_moved(&inputs.facts[file])));
+    }
+    let mut below = closure(subtypes, &from, usize::MAX);
+    below.extend(inputs.changed.iter().copied());
+    below.extend(had.iter().filter_map(|key| decls.files_of(*key)).flatten());
+    below
+}
+
+/// Whether the class-likes of one file say the same on both sides of an edit: their
+/// surface, the names they inherit from and the aliases the file writes.
+fn same_classes(old: &FileFacts, new: &FileFacts) -> bool {
+    old.surface == new.surface
+        && old.inherits == new.inherits
+        && old.alias_edges == new.alias_edges
 }
 
 // ---------------------------------------------------------------------------
@@ -862,6 +1007,7 @@ mod tests {
             facts: &facts,
             changed: changed.iter().copied().collect(),
             delta: delta.iter().map(|s| key_hash(s)).collect(),
+            moved: &[],
         };
         let mut out: Vec<usize> = affected_files(&inputs).into_iter().collect();
         out.sort_unstable();
@@ -880,6 +1026,85 @@ mod tests {
         ]);
         assert_eq!(affected(&t, &[0], &[]), vec![0, 1, 2]);
         assert_eq!(affected(&t, &[3], &[]), vec![3]);
+    }
+
+    /// [`affected`] of an edit given as the old and the new source of each file, `None` on
+    /// the side that lacks it: the changed set, the delta and the moved files a run derives
+    /// from it. Answers with the files' names.
+    fn walked_after(files: &[(&'static str, Option<&str>, Option<&str>)]) -> Vec<&'static str> {
+        let facts_of = |src: &str| FileFacts::from_tree("t.php", &SourceTree::parse(src));
+        let (mut names, mut facts) = (Vec::new(), Vec::new());
+        let (mut changed, mut delta, mut moved) = (HashSet::new(), HashSet::new(), Vec::new());
+        for (name, old, new) in files {
+            let slot = new.map(|src| {
+                names.push(*name);
+                facts.push(facts_of(src));
+                facts.len() - 1
+            });
+            if old != new {
+                let old = old.map(facts_of);
+                delta.extend(old.iter().flat_map(|f| f.declares.clone()));
+                delta.extend(slot.iter().flat_map(|slot| facts[*slot].declares.clone()));
+                changed.extend(slot);
+                moved.push(MovedFile { now: slot, old });
+            }
+        }
+        let inputs = AffectedInputs { facts: &facts, changed, delta, moved: &moved };
+        let mut out: Vec<&str> = affected_files(&inputs).into_iter().map(|f| names[f]).collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// A changed file that stops extending a class is still an edit to that class's
+    /// descendants, for whoever names the class or one above it.
+    #[test]
+    fn a_base_the_changed_file_had_is_seeded() {
+        let mid = Some("<?php class Mid extends Base { }\n");
+        let base = Some("<?php class Base { }\n");
+        let user = Some("<?php function u(Base $b) { }\n");
+        let alone = Some("<?php function alone(): int { return 7; }\n");
+        let had = Some("<?php class Z extends Mid { }\n");
+        for z in [None, Some("<?php class Z { }\n")] {
+            let out = walked_after(&[
+                ("z", had, z),
+                ("mid", mid, mid),
+                ("base", base, base),
+                ("user", user, user),
+                ("alone", alone, alone),
+            ]);
+            assert_eq!(out[..3], ["base", "mid", "user"], "{out:?}");
+            assert!(!out.contains(&"alone"), "{out:?}");
+        }
+    }
+
+    /// A class reaches the type asked about by one edge and takes the member from another:
+    /// what moves that other parent walks whoever names the type, and an edit to a body of
+    /// it does not.
+    #[test]
+    fn a_second_parent_that_moves_seeds_the_first() {
+        let unmoved = [
+            ("base", "<?php interface Base { }\n"),
+            ("below", "<?php class Below extends P implements Base { }\n"),
+            ("user", "<?php function u(Base $b) { }\n"),
+            ("alone", "<?php function alone(): int { return 7; }\n"),
+        ];
+        let p = "<?php class P { function f() { return 1; } }\n";
+        let walked = |new: Option<&str>| {
+            let mut files: Vec<_> = unmoved.map(|(n, src)| (n, Some(src), Some(src))).to_vec();
+            files.push(("p", Some(p), new));
+            walked_after(&files)
+        };
+        for new in [
+            None,
+            Some("<?php class P { function g() { return 1; } }\n"),
+            Some("<?php class P extends G { function f() { return 1; } }\n"),
+            Some("<?php class Q { function f() { return 1; } }\n"),
+        ] {
+            let out = walked(new);
+            assert!(out.contains(&"user") && !out.contains(&"alone"), "{new:?}: {out:?}");
+        }
+        let body = walked(Some("<?php class P { function f() { return 2; } }\n// x\n"));
+        assert_eq!(body, ["below", "p"]);
     }
 
     /// The depth bound is the descent's: a chain longer than

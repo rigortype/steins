@@ -538,6 +538,353 @@ fn a_removed_symbol_walks_its_caller_through_the_old_shards_names() {
     assert_eq!(canon(warm.findings), canon(run(&tmp.dir, &fresh_store.dir, &files).findings));
 }
 
+/// One edit under a file that asks a question over a class's descendants (the table in
+/// `affected.rs`, *Inheritance*).
+struct Row {
+    name: &'static str,
+    /// Every file before the edit, as `(path, body)`; a body with no opening tag is put in
+    /// `namespace App`.
+    files: Vec<(&'static str, &'static str)>,
+    /// What the edit writes, or deletes with `None`.
+    edit: Vec<(&'static str, Option<&'static str>)>,
+    /// How many findings `src/ask.php` has before the edit and after it.
+    asks: (usize, usize),
+}
+
+/// The asker every row has unless it brings its own.
+const ASK: (&str, &str) = ("src/ask.php", "function ask(Base $b): void { $b->extra(); }");
+const BASE: (&str, &str) = ("src/base.php", "class Base { function own(): void {} }");
+/// The type asked about, as an interface: a class can reach it and extend another.
+const IBASE: (&str, &str) = ("src/base.php", "interface Base {}");
+
+fn row(
+    name: &'static str,
+    asks: (usize, usize),
+    files: &[(&'static str, &'static str)],
+    edit: &[(&'static str, Option<&'static str>)],
+) -> Row {
+    Row { name, files: files.to_vec(), edit: edit.to_vec(), asks }
+}
+
+/// Run every row's edit, and the edit back, each over a store of its own: the warm run must
+/// report what a fresh store reports, `src/ask.php` must hold the findings the row says, and
+/// some file must still replay (unless the edit is to the lock file). Every row runs
+/// whatever the others did, so a failure names them all.
+fn warm_equals_fresh(test: &str, rows: &[Row]) {
+    if !spawn_or_skip(test) {
+        return;
+    }
+    let mut failed: Vec<String> = Vec::new();
+    for row in rows {
+        let lock = r#"{"packages": [{"name": "acme/lib"}, {"name": "acme/plug"}], "packages-dev": []}"#;
+        let mut before: Tree = [
+            ("composer.json", COMPOSER_JSON),
+            ("composer.lock", lock),
+            // Names nothing and is named by nothing, so only a run that walks everything
+            // walks it.
+            ("src/leaf.php", SKIP_LEAF),
+        ]
+        .into();
+        before.extend(row.files.iter().copied());
+        let mut after = before.clone();
+        for (path, body) in &row.edit {
+            match body {
+                Some(body) => after.insert(path, body),
+                None => after.remove(path),
+            };
+        }
+        failed.extend(warm_after(row, "there", (&before, row.asks.0), (&after, row.asks.1)));
+        failed.extend(warm_after(row, "back", (&after, row.asks.1), (&before, row.asks.0)));
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The files of one side of a [`Row`], by path.
+type Tree = std::collections::BTreeMap<&'static str, &'static str>;
+
+/// One step of [`warm_equals_fresh`]: a cold run over `from`, the edit, a warm run over
+/// `to`. Each side comes with the findings `src/ask.php` has there.
+fn warm_after(row: &Row, way: &str, from: (&Tree, usize), to: (&Tree, usize)) -> Vec<String> {
+    let mut failed: Vec<String> = Vec::new();
+    let tmp = TempDir::new("row");
+    let write = |tree: &Tree| -> Vec<PathBuf> {
+        for (path, body) in tree {
+            let path = tmp.dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            if body.starts_with("<?php") || body.starts_with('{') {
+                rewrite(&path, body);
+            } else {
+                rewrite(&path, &format!("<?php\nnamespace App;\n{body}\n"));
+            }
+        }
+        tree.keys().filter(|path| path.ends_with(".php")).map(|p| tmp.dir.join(p)).collect()
+    };
+    let asks = |findings: &[Diagnostic]| {
+        findings.iter().filter(|d| d.path.ends_with("src/ask.php")).count()
+    };
+    let cold = run(&tmp.dir, &tmp.dir, &write(from.0));
+    if asks(&cold.findings) != from.1 {
+        failed.push(format!("{} ({way}): cold {:#?}", row.name, cold.findings));
+    }
+    for path in from.0.keys().filter(|path| !to.0.contains_key(*path)) {
+        std::fs::remove_file(tmp.dir.join(path)).unwrap();
+    }
+    let files = write(to.0);
+    let warm = run(&tmp.dir, &tmp.dir, &files);
+    assert_eq!(warm.report.mode, GenerationMode::Warm);
+    let store = TempDir::new("row-fresh");
+    let fresh = run(&tmp.dir, &store.dir, &files);
+    let (warm_asks, fresh_asks) = (asks(&warm.findings), asks(&fresh.findings));
+    if fresh_asks != to.1 {
+        failed.push(format!("{} ({way}): a fresh run has {fresh_asks}", row.name));
+    }
+    // The dependency graph is the layout's, which the replay stamp holds.
+    let same_lock = from.0.get("composer.lock") == to.0.get("composer.lock");
+    if same_lock && warm.report.walk.replayed == 0 {
+        failed.push(format!("{} ({way}): nothing replayed", row.name));
+    }
+    if canon(warm.findings) != canon(fresh.findings) {
+        failed.push(format!(
+            "{} ({way}): STALE, {warm_asks} in ask.php against {fresh_asks} fresh",
+            row.name
+        ));
+    }
+    failed
+}
+
+/// An edge of a class below the type asked about goes away, or comes back: only the
+/// published generation knows the class was below it (issue #1312).
+#[test]
+fn an_edge_that_leaves_walks_the_file_asking_about_the_base() {
+    const BELOW: (&str, &str) =
+        ("src/below.php", "class Below extends Base { function extra(): void {} }");
+    const LOST: Option<&str> = Some("class Below { function extra(): void {} }");
+    let mid = ("src/mid.php", "class Mid extends Base {}");
+    let below_mid = ("src/below.php", "class Below extends Mid { function extra(): void {} }");
+    let other = ("src/other.php", "<?php\nnamespace Oth;\nclass Base {}\n");
+    warm_equals_fresh(
+        "an_edge_that_leaves_walks_the_file_asking_about_the_base",
+        &[
+            row("extends", (0, 1), &[ASK, BASE, BELOW], &[("src/below.php", LOST)]),
+            row("file deleted", (0, 1), &[ASK, BASE, BELOW], &[("src/below.php", None)]),
+            row(
+                "implements",
+                (0, 1),
+                &[ASK, IBASE, ("src/below.php", "class Below implements Base { function extra(): void {} }")],
+                &[("src/below.php", LOST)],
+            ),
+            row(
+                "interface extends",
+                (0, 1),
+                &[ASK, IBASE, ("src/below.php", "interface J {} interface K extends J, Base { function extra(): void; }")],
+                &[("src/below.php", Some("interface J {} interface K extends J { function extra(): void; }"))],
+            ),
+            row(
+                "enum",
+                (0, 1),
+                &[ASK, IBASE, ("src/below.php", "enum Below implements Base { case A; function extra(): void {} }")],
+                &[("src/below.php", Some("enum Below { case A; function extra(): void {} }"))],
+            ),
+            row(
+                "anonymous class",
+                (0, 1),
+                &[ASK, BASE, ("src/below.php", "function mk(): object { return new class extends Base { function extra(): void {} }; }")],
+                &[("src/below.php", Some("function mk(): object { return new class { function extra(): void {} }; }"))],
+            ),
+            row(
+                "import retargeted",
+                (0, 1),
+                &[ASK, BASE, other, ("src/below.php", "<?php\nnamespace App;\nuse App\\Base;\nclass Below extends Base { function extra(): void {} }\n")],
+                &[("src/below.php", Some("<?php\nnamespace App;\nuse Oth\\Base;\nclass Below extends Base { function extra(): void {} }\n"))],
+            ),
+            row(
+                "namespace retargeted",
+                (0, 1),
+                &[ASK, BASE, other, BELOW],
+                &[("src/below.php", Some("<?php\nnamespace Oth;\nclass Below extends Base { function extra(): void {} }\n"))],
+            ),
+            row(
+                "alias retargeted",
+                (0, 1),
+                &[
+                    ASK,
+                    BASE,
+                    ("src/other.php", "class Other {}"),
+                    ("src/al.php", "<?php\nclass_alias('App\\Base', 'App\\Al');\n"),
+                    ("src/below.php", "class Below extends Al { function extra(): void {} }"),
+                ],
+                &[("src/al.php", Some("<?php\nclass_alias('App\\Other', 'App\\Al');\n"))],
+            ),
+            row(
+                "alias edge dropped",
+                (0, 1),
+                &[
+                    ASK,
+                    BASE,
+                    ("src/al.php", "<?php\nclass_alias('App\\Base', 'App\\Al');\n"),
+                    ("src/below.php", "class Below extends Al { function extra(): void {} }"),
+                ],
+                &[("src/below.php", LOST)],
+            ),
+            row(
+                "class moved to another file without its edge",
+                (0, 1),
+                &[ASK, BASE, BELOW],
+                &[("src/below.php", None), ("src/moved.php", LOST)],
+            ),
+            row("middle class loses it", (0, 1), &[ASK, BASE, mid, below_mid], &[("src/mid.php", Some("class Mid {}"))]),
+            row("lowest of three loses it", (0, 1), &[ASK, BASE, mid, below_mid], &[("src/below.php", LOST)]),
+            row(
+                "middle and lowest go together",
+                (0, 1),
+                &[ASK, BASE, mid, below_mid],
+                &[("src/mid.php", None), ("src/below.php", LOST)],
+            ),
+            row(
+                "one of two declarations of the class",
+                (0, 1),
+                &[ASK, BASE, BELOW, ("src/below2.php", "class Below {}")],
+                &[("src/below.php", LOST)],
+            ),
+        ],
+    );
+}
+
+/// The same with the class in a package of its own: the last file of a package takes the
+/// package out of the run, with the lock file or without it.
+#[test]
+fn a_package_that_leaves_walks_the_file_asking_about_the_base() {
+    const PLUG: &str = "vendor/acme/plug/src/below.php";
+    const BELOW: (&str, &str) = (PLUG, "class Below extends Base { function extra(): void {} }");
+    let vendor_base = ("vendor/acme/lib/src/base.php", "class Base { function own(): void {} }");
+    let lock = Some(r#"{"packages": [{"name": "acme/lib"}], "packages-dev": []}"#);
+    warm_equals_fresh(
+        "a_package_that_leaves_walks_the_file_asking_about_the_base",
+        &[
+            row("its last file", (0, 1), &[ASK, vendor_base, BELOW], &[(PLUG, None)]),
+            row("its last file, under a root class", (0, 1), &[ASK, BASE, BELOW], &[(PLUG, None)]),
+            row(
+                "one file of two",
+                (0, 1),
+                &[ASK, vendor_base, BELOW, ("vendor/acme/plug/src/k.php", "class K {}")],
+                &[(PLUG, None)],
+            ),
+            row(
+                "a package no lock lists",
+                (0, 1),
+                &[ASK, BASE, ("vendor/foo/bar/x.php", BELOW.1)],
+                &[("vendor/foo/bar/x.php", None)],
+            ),
+            row(
+                "the class comes to the project without its edge",
+                (0, 1),
+                &[ASK, vendor_base, BELOW],
+                &[(PLUG, None), ("src/below.php", Some("class Below { function extra(): void {} }"))],
+            ),
+            row(
+                "the lock file too",
+                (0, 1),
+                &[ASK, vendor_base, BELOW],
+                &[(PLUG, None), ("composer.lock", lock)],
+            ),
+        ],
+    );
+}
+
+/// The class reaches the type asked about by one edge and the member by another, so the
+/// edit is to a class with no edge to that type at all: a parent, a trait, a trait's trait.
+#[test]
+fn a_second_path_that_moves_walks_the_file_asking_about_the_first() {
+    let via_parent = ("src/below.php", "class Below extends P implements Base {}");
+    let via_trait = ("src/below.php", "class Below extends Base { use T; }");
+    let g = ("src/g.php", "class G { function extra(): void {} }");
+    let u = ("src/u.php", "trait U { function extra(): void {} }");
+    let p = "src/p.php";
+    let t = "src/t.php";
+    warm_equals_fresh(
+        "a_second_path_that_moves_walks_the_file_asking_about_the_first",
+        &[
+            row("parent loses its edge", (0, 1), &[ASK, IBASE, g, (p, "class P extends G {}"), via_parent], &[(p, Some("class P {}"))]),
+            row("trait loses its edge", (0, 1), &[ASK, BASE, u, (t, "trait T { use U; }"), via_trait], &[(t, Some("trait T {}"))]),
+            row("parent loses the method", (0, 1), &[ASK, IBASE, (p, "class P { function extra(): void {} }"), via_parent], &[(p, Some("class P {}"))]),
+            row("trait loses the method", (0, 1), &[ASK, BASE, (t, "trait T { function extra(): void {} }"), via_trait], &[(t, Some("trait T {}"))]),
+            row("parent's parent loses it", (0, 1), &[ASK, IBASE, g, (p, "class P extends G {}"), via_parent], &[("src/g.php", Some("class G {}"))]),
+            row("trait's trait loses it", (0, 1), &[ASK, BASE, u, (t, "trait T { use U; }"), via_trait], &[("src/u.php", Some("trait U {}"))]),
+            row("method renamed", (0, 1), &[ASK, IBASE, (p, "class P { function extra(): void {} }"), via_parent], &[(p, Some("class P { function other(): void {} }"))]),
+            row("interface of the parent", (0, 1), &[ASK, IBASE, (p, "class P implements Base {}"), ("src/below.php", "class Below extends P { function extra(): void {} }")], &[(p, Some("class P {}"))]),
+            row("tag on the parent", (0, 1), &[ASK, IBASE, (p, "/** @method void extra() */ class P {}"), via_parent], &[(p, Some("class P {}"))]),
+            row("property tag on the parent", (0, 1), &[ASK, IBASE, (p, "/** @property int $q */ class P {}"), via_parent], &[(p, Some("class P {}"))]),
+            row("magic method of the parent", (0, 1), &[ASK, IBASE, (p, "class P { function __call(string $n, array $a): mixed { return 1; } }"), via_parent], &[(p, Some("class P {}"))]),
+            row("magic method of the trait", (0, 1), &[ASK, BASE, (t, "trait T { function __call(string $n, array $a): mixed { return 1; } }"), via_trait], &[(t, Some("trait T {}"))]),
+            row(
+                "property of the trait",
+                (0, 1),
+                &[
+                    ("src/ask.php", "function ask(Base $b): mixed { return $b->q; }"),
+                    BASE,
+                    (t, "trait T { public int $q = 1; }"),
+                    via_trait,
+                ],
+                &[(t, Some("trait T {}"))],
+            ),
+            row("parent declared under a condition", (1, 1), &[ASK, IBASE, (p, "class P {}"), via_parent], &[(p, Some("if (PHP_VERSION_ID > 80000) { class P {} }"))]),
+            row("parent's name imported from elsewhere", (0, 1), &[ASK, IBASE, g, ("src/g2.php", "<?php\nnamespace Oth;\nclass G {}\n"), (p, "<?php\nnamespace App;\nuse App\\G;\nclass P extends G {}\n"), via_parent], &[(p, Some("<?php\nnamespace App;\nuse Oth\\G;\nclass P extends G {}\n"))]),
+        ],
+    );
+}
+
+/// The second path moves because a name on it does: the parent or the trait is deleted or
+/// added, declared twice, or an alias of it moves. No class says a different thing.
+#[test]
+fn a_name_on_the_second_path_that_moves_walks_the_file_asking_about_the_first() {
+    let via_parent = ("src/below.php", "class Below extends P implements Base {}");
+    let via_trait = ("src/below.php", "class Below extends Base { use T; }");
+    let p = ("src/p.php", "class P {}");
+    let t = ("src/t.php", "trait T {}");
+    let alias = ("src/al.php", "<?php\nclass_alias('App\\P', 'App\\Al');\n");
+    let via_alias = ("src/below.php", "class Below extends Al implements Base {}");
+    warm_equals_fresh(
+        "a_name_on_the_second_path_that_moves_walks_the_file_asking_about_the_first",
+        &[
+            row("parent deleted", (1, 0), &[ASK, IBASE, p, via_parent], &[("src/p.php", None)]),
+            row("trait deleted", (1, 0), &[ASK, BASE, t, via_trait], &[("src/t.php", None)]),
+            row("parent renamed", (1, 0), &[ASK, IBASE, p, via_parent], &[("src/p.php", Some("class Q {}"))]),
+            row("parent declared twice", (1, 0), &[ASK, IBASE, p, via_parent], &[("src/p2.php", Some("class P {}"))]),
+            row("trait declared twice", (1, 0), &[ASK, BASE, t, via_trait], &[("src/t2.php", Some("trait T {}"))]),
+            row("the class itself declared twice", (1, 1), &[ASK, IBASE, p, via_parent], &[("src/below2.php", Some("class Below {}"))]),
+            row("parent in a package that goes", (1, 0), &[ASK, IBASE, ("vendor/acme/plug/src/p.php", "class P {}"), via_parent], &[("vendor/acme/plug/src/p.php", None)]),
+            row("alias of the parent, target deleted", (1, 0), &[ASK, IBASE, p, alias, via_alias], &[("src/p.php", None)]),
+            row("alias of the parent, its call deleted", (1, 0), &[ASK, IBASE, p, alias, via_alias], &[("src/al.php", None)]),
+        ],
+    );
+}
+
+/// The type asked about, and a class straight below it, move under every kind of member
+/// question: the legs that name the edited file, kept as they were.
+#[test]
+fn a_member_that_moves_on_the_first_path_walks_the_file_asking() {
+    let below = |body| ("src/below.php", body);
+    let plain = "class Below extends Base {}";
+    let property = ("src/ask.php", "function ask(Base $b): mixed { return $b->q; }");
+    let constant = ("src/ask.php", "function ask(): mixed { return Below::EXTRA; }");
+    warm_equals_fresh(
+        "a_member_that_moves_on_the_first_path_walks_the_file_asking",
+        &[
+            row("asked class loses it", (0, 1), &[ASK, ("src/base.php", "class Base { function extra(): void {} }")], &[("src/base.php", Some(BASE.1))]),
+            row("method below", (0, 1), &[ASK, BASE, below("class Below extends Base { function extra(): void {} }")], &[("src/below.php", Some(plain))]),
+            row("signature below", (0, 0), &[ASK, BASE, below("class Below extends Base { function extra(): void {} }")], &[("src/below.php", Some("class Below extends Base { protected static function extra(int $n): int { return $n; } }"))]),
+            row("property below", (0, 1), &[property, BASE, below("class Below extends Base { public int $q = 1; }")], &[("src/below.php", Some(plain))]),
+            row("tag below", (0, 1), &[ASK, BASE, below("/** @method void extra() */ class Below extends Base {}")], &[("src/below.php", Some(plain))]),
+            row("magic method below", (0, 1), &[ASK, BASE, below("class Below extends Base { function __call(string $n, array $a): mixed { return 1; } }")], &[("src/below.php", Some(plain))]),
+            row("constant of a trait", (0, 1), &[constant, BASE, ("src/t.php", "trait T { const EXTRA = 1; }"), below("class Below extends Base { use T; }")], &[("src/t.php", Some("trait T {}"))]),
+            row("constant above", (0, 1), &[constant, ("src/base.php", "class Base { const EXTRA = 1; }"), below(plain)], &[("src/base.php", Some(BASE.1))]),
+            row("asked class deleted", (0, 1), &[ASK, BASE, below("class Below extends Base { function extra(): void {} }")], &[("src/base.php", None)]),
+            row("asked class declared twice", (1, 0), &[ASK, BASE, below(plain)], &[("src/base2.php", Some("class Base {}"))]),
+            row("asked class renamed", (1, 1), &[ASK, BASE, below(plain)], &[("src/base.php", Some("class Base2 { function own(): void {} }"))]),
+        ],
+    );
+}
+
 /// Change is file-level, not semantic: a callee edit that moves only line
 /// numbers still walks its caller, and the caller's descent-provenance message
 /// follows the callee's new line. This is slice A's vendor-whitespace oracle,

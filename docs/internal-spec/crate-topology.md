@@ -164,12 +164,12 @@ generation's own sidecar rather than in a package artifact, so that an artifact
 stays a function of its sources alone and can be shared with the next
 generation instead of rewritten; and `facts`, the per-file projection every
 whole-universe phase reads *instead of a tree* (issue #516: the dam row, the
-never-returning names, the parse-failure row, the affected set's footprint, the
-two fixpoints' own rows, the file's own shard contribution, and the three
-reporting gates). The line is the same one `steins-gen` draws one level up: a
-section's bytes belong to whoever knows what they mean, and `Diagnostic` / the
-diagnostic registry / `Facet` / `Fix` / `EffectOwnRow` are not things
-`steins-db` knows.
+never-returning names, the parse-failure row, the affected set's footprint, what
+its class-likes declare, the two fixpoints' own rows, the file's own shard
+contribution, and the three reporting gates). The line is the same one
+`steins-gen` draws one level up: a section's bytes belong to whoever knows what
+they mean, and `Diagnostic` / the diagnostic registry / `Facet` / `Fix` /
+`EffectOwnRow` are not things `steins-db` knows.
 
 **Defends:** the zero-FP bar itself. This is where `Maybe` becomes silence —
 including across a generation: a file may only replay a persisted block when

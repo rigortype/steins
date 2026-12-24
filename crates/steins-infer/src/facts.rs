@@ -113,6 +113,8 @@ use steins_syntax::{DynamismKind, IncludePath, RetHintKind, ScopeOwner, SourceTr
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::affected::{alias_key_edges, declared_keys, footprint_keys, inherit_keys};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::class_surface::class_surface;
 use crate::purity::EffectOwnRow;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::site::{Binding, GapKind};
@@ -185,6 +187,10 @@ pub(crate) struct FileFacts {
     pub(crate) declares: Vec<u64>,
     /// The class keys this file's class-likes inherit from, hashed and sorted.
     pub(crate) inherits: Vec<u64>,
+    /// What the declarations of this file's class-likes say, hashed
+    /// (`class_surface.rs`): equal on both sides of an edit that moves no member, edge or
+    /// modifier.
+    pub(crate) surface: u64,
     /// This file's literal `class_alias` edges as `(alias, target)` key pairs.
     pub(crate) alias_edges: Vec<(u64, u64)>,
     /// The file's own [`PackageShard`] contribution, built at the canonical
@@ -307,6 +313,7 @@ impl FileFacts {
             footprint: footprint_keys(tree),
             declares: declared_keys(tree),
             inherits: inherit_keys(tree),
+            surface: class_surface(tree),
             alias_edges: alias_key_edges(tree),
             shard,
             rows: None,
@@ -543,6 +550,7 @@ struct StoredFacts {
     declares: Vec<u64>,
     #[serde(with = "packed_keys")]
     inherits: Vec<u64>,
+    surface: u64,
     #[serde(with = "packed_keys")]
     alias_edges: Vec<u64>,
     shard: PackageShard,
@@ -678,6 +686,7 @@ pub(crate) fn facts_payload(facts: &FileFacts) -> Vec<u8> {
         footprint: facts.footprint.clone(),
         declares: facts.declares.clone(),
         inherits: facts.inherits.clone(),
+        surface: facts.surface,
         alias_edges: alias,
         shard: facts.shard.clone(),
         rows: StoredRows {
@@ -763,6 +772,7 @@ pub(crate) fn read_facts(bytes: &[u8]) -> Result<FileFacts, Miss> {
         footprint: stored.footprint,
         declares: stored.declares,
         inherits: stored.inherits,
+        surface: stored.surface,
         alias_edges: alias.chunks(2).map(|p| (p[0], p[1])).collect(),
         shard: stored.shard,
         rows: Some(OwnRows {
