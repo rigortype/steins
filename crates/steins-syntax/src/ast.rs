@@ -3978,7 +3978,7 @@ pub struct Stmt {
 /// What evaluating a statement does to the frame's locals, as the fact-liveness gate reads
 /// it (ADR-0110): the syntax layer records positions and spellings, and the walk asks each
 /// callee whether it takes the argument by reference.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
 pub struct LocalUses {
     /// The locals an embedded expression writes, a call is handed, or an `unset` drops, in
@@ -3990,6 +3990,37 @@ pub struct LocalUses {
     /// Whether it calls `get_defined_vars()`, whose result shares the cell of every local
     /// that is a reference.
     pub takes_frame: bool,
+    /// Every write into a place that is not a local, and the locals the statement itself
+    /// assigns: a slot of an object or an array may share its cell with a local of this frame.
+    pub slots: Vec<SlotWrite>,
+}
+
+/// One write of a [`LocalUses`] record.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct SlotWrite {
+    pub to: SlotTo,
+    /// Whether it is the statement's own write, which lands after everything the statement
+    /// reads; `false` for one inside an expression.
+    pub last: bool,
+}
+
+/// Where a [`SlotWrite`] lands.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum SlotTo {
+    /// A property, a static property, an element of `$GLOBALS`, or anything under one or
+    /// under a call result.
+    Held,
+    /// An element of the array or object the local `base` holds (`$a['k'] = e`); `append`
+    /// for `$a[] = e`, which makes a fresh slot, and `nested` for a longer chain, whose
+    /// inner values may be objects of their own.
+    Element { base: String, append: bool, nested: bool },
+    /// A place that is not a plain local, handed to a call (`settype($o->p, 'int')`).
+    Handed(Handed),
+    /// A local the statement assigns as its target. An embedded write of a local is
+    /// [`LocalUse::written`].
+    Local(String),
 }
 
 /// One local of a [`LocalUses`] record.
@@ -4004,7 +4035,8 @@ pub struct LocalUse {
     pub mentions: u32,
     /// Whether an embedded assignment, increment or destructuring writes it.
     pub written: bool,
-    /// Whether the statement is an `unset` of the variable itself.
+    /// Whether the statement is itself an `unset` of the variable. One inside an unwalked
+    /// construct may not run and is recorded as a write.
     pub unset: bool,
     /// Every call argument it is handed as, itself or as the root of an offset chain.
     pub handed: Vec<Handed>,
@@ -4030,6 +4062,11 @@ pub enum HandedTo {
     Method(Span),
     /// A call through a value, a constructor nothing names, a partial application.
     Unknown,
+    /// A call of the value a variable holds (`$f($v)`).
+    Value(String),
+    /// The operand of a `yield`, which a generator returning by reference hands its
+    /// consumer as a reference.
+    Yield,
 }
 
 /// Which parameter a [`Handed`] argument fills.
@@ -4791,6 +4828,10 @@ pub struct Scope {
     /// (`function &g()`), whose consumer can write the yielded local itself
     /// (issue #1048): a [`Stmt::suspends`] statement then forgets every local.
     pub yields_by_ref: bool,
+    /// Whether the signature alone lets a by-reference parameter outlive the call
+    /// (ADR-0110): the function returns by reference (`function &f(&$p)`), or it is a
+    /// constructor promoting one (`private mixed &$p`).
+    pub keeps_ref_params: bool,
     /// `true` if the scope has any construct defeating local value tracking (`extract`/
     /// `compact`, `global`, `static $x`, variable-variables, ref assignment, by-ref closure
     /// capture, `include`/`require`/`eval`) — no variable is ever known when poisoned.

@@ -23,15 +23,17 @@ open.
 One function, `liveness::enter`, runs at the start of every statement the walk visits, in the
 scope's own pass and in a call-site descent, before any check reads the environment. What it refuses
 it removes: the name leaves the env (value fact, bound closure, declared lane of a value) and is
-unbound in the store (heap binding, declared arms, resource, stored conditions and what they
-vouch for). A lookup after that finds nothing in any lane, so no check consults the gate itself, and
-a check added later passes it without knowing. `enter_header` does the same for a header a
+unbound in the store (heap binding, declared arms, resource, stored conditions and what they vouch
+for). A lookup after that finds nothing in any lane, so no check asks the gate for a premise, and a
+check added later passes it without knowing. What a forget must not do is lose something that
+*silences* another finding; §2.3 is the rule for that. `enter_header` does the same for a header a
 construct's walker evaluates (an `if` or loop condition, a `foreach` subject).
 
 **L1, within a statement.** Where statement S may write local `n` and mentions `n` more than once,
 `n` is forgotten at the start of S. One mention keeps the fact: in `sort($v)` the read is the
-write's own slot. (No check judges a by-reference argument today, so the exception costs nothing and
-keeps the slot open for one that does.) No evaluation order is used, because PHP reads a plain variable operand lazily
+write's own slot. (The `sort($v)` row is vacuous today: `check_propagated_args` skips a by-reference
+parameter, so no check judges it either way. The exception keeps the slot open for one that does.)
+No evaluation order is used, because PHP reads a plain variable operand lazily
 (`$i + ($i = 5)` is 10).
 
 **L2, across statements.** A local is *exposed* while a reference to its cell may be held outside
@@ -41,13 +43,15 @@ runs. What re-minted the fact (an assignment, a guard, an `assert`, an out-param
 difference.
 
 - **Exposure.** A by-reference parameter of the frame, from entry. A name handed to a callee that
-  may keep the reference (§4). It is monotone along a path, a join takes the union, and only
-  `unset($n)` ends it: an assignment writes through the reference.
+  may keep the reference (§4). A name a generator that yields by reference yields. It is monotone
+  along a path and a join takes the union. An assignment does not end it, since it writes through
+  the reference; §2.1 says what does.
 - **Foreign run.** The statement suspends its generator, may run userland code
   (`rebind::may_run_userland`), calls an engine function that writes through a reference an
   earlier call kept (`mysqli_stmt_fetch`, the `oci_*` fetches and `oci_execute`), makes a call
-  no list records, iterates a subject not proven an array, or writes at an offset of a base not
-  proven an array (`offsetSet`, the same test #762 uses).
+  no list records, or iterates a subject not proven an array.
+- **The frame's own write.** A held reference is a slot somewhere, and the frame may write that slot
+  itself without a call (§2.2).
 - **Order inside a construct.** A loop and a `try` run their parts more than once or out of order,
   so what any part exposes is exposed from the construct's start, and if any part is a foreign run
   no exposed name keeps its entry fact in the body, a handler, the `finally` or the successor.
@@ -56,7 +60,88 @@ difference.
 
 The poisoned frame is skipped: it holds no fact (ADR-0001).
 
-### 2.1 One foreign-run predicate
+### 2.1 What ends exposure
+
+An `unset($v)` that is a statement of its own, in a scope without a label. It detaches the name from
+the cell, and it does so on every path that reaches the next statement of the same trace. Every
+other form leaves some path on which the reference is still held:
+
+| Form | Ends it |
+| --- | --- |
+| `unset($v);`, `unset($a, $v);`, the same inside a block or a structured branch | on that path; the join takes the union, so one branch is not enough and both are |
+| inside a construct the walk does not structure (a `switch` that falls through, `declare(ticks=1) {…}`) | no: the record cannot say it ran |
+| anywhere in a scope that holds a `goto` label | no: a jump may pass it, forwards or backwards |
+| in a loop body or a `try` | inside, from that statement on; not for the next iteration, a handler or the successor |
+| `unset($v[0])`, `$v = null` | no: neither detaches `$v` |
+
+### 2.2 Writes through the holder
+
+A property or element write on anything not proven unable to hold the reference is a write to every
+exposed name. It lands after the statement's own reads when it is the statement
+(`$h->q = 'x';`), and before any other read otherwise.
+
+| Write | Reaches |
+| --- | --- |
+| `$o->p = e`, any operator, `++`, a static property, `$GLOBALS['k'] = e`, anything under one | every exposed name |
+| the same places as a destructuring or `foreach` target | every exposed name |
+| the same places by reference to a callee (`settype($o->p, 'int')`) | every exposed name |
+| `$a['k'] = e` with `$a` not proven an array (neither an `array` parameter nor an `is_array` guard leaves a lane that proves it) | every exposed name: `offsetSet` |
+| `$a['k'] = e` with `$a` an array by its declared lane alone (a call declared `: array`) | every other exposed name: `get_object_vars($h)`, `(array) $h` and a caller's array share the held cell |
+| `$a[] = e` with `$a` an array; `$a['k'] = e` with `$a` an array the walk built | none: the slot is fresh, or its frame would be poisoned |
+| any write to one by-reference parameter | the other ones: `f($x, $x)` binds both to one variable |
+
+The other two rules of §2.5 do not ask this question. At top level #762 is about `global`, which
+only a body can spell, and a top-level name a callee holds is exposed like any other; in a generator
+that yields by reference a yielded name is exposed. So all three frames answer it through exposure.
+
+### 2.3 Premises and suppressions
+
+What a forget removes is one of two things. A **premise** proves a finding: losing it can only
+silence. A **suppression** keeps another finding silent: losing it can add one, or revive a side the
+walk had proven dead. §5 classifies every entry. The two are not separate fields. `$has =
+function_exists('x')` leaves a stored condition that proves one side of `if ($has)` dead *and*
+vouches for `x()` in the other, and a `false` in the env is a premise for a type check and the
+reason an `if` body is never judged. So no list of what may be dropped can be right by inspection,
+and it would be wrong again when the store gains a field.
+
+**The invariant: the gate never adds a finding. Against the same program walked without the gate,
+the findings are a subset.** It holds by construction. When the gate forgot something in a scope,
+the scope is walked a second time without it, and a finding stands only where both walks make it
+(`file_walk::keep_ungated`). Findings are matched by id and place, not by wording. Every suppression
+therefore survives the forget, in the ungated walk that holds it. What a scope's walk hands to later
+passes keeps its silencing half in the same way:
+
+| Side output | Read by | Kept |
+| --- | --- | --- |
+| dead regions | `class.undefined`, `constant.undefined`, the declaration fatals, the direct pass | a region either walk proves dead |
+| `match` statements proven uncovered | `throw.undeclared` | those both prove |
+| guards handed to a closure the scope creates | the closure's own walk | those of the ungated walk |
+
+The debug surface is no finding: a dump answers what the gated walk knows.
+
+The alternative was to keep the stored condition as an undecided test that still vouches in one side
+and forgets what it read in both. It answers for the stored condition alone, and leaves decided
+values, narrowed marks and every later entry to be found one by one. What the second walk costs is
+time, in the scopes where the gate forgets. What it gives up is a finding inside a side the ungated
+walk calls dead by a stale value: `$v = false; g(); if ($v) { … }` with `$v` exposed is still not
+judged, exactly as before this ADR.
+
+**#762 is not held to it.** The top-level clear drops suppressions too, and
+`$has = function_exists('x'); g(); if ($has) { x(); }` is a false positive at top level today. The
+same second walk would silence it and, with it, every finding in
+`$conn = null; require 'boot.php'; if ($conn !== null) { … }`, a side PHP does run and the
+ungated walk calls dead. That changes #762's rule beyond the false positives, so it is its own
+change.
+
+### 2.4 Order of the two walks
+
+The gated walk runs first and records whether it forgot anything; a scope where it did not is walked
+once. Nor is a scope walked again where nothing it left can break the invariant: it reported
+nothing, proved no `match` uncovered, holds no closure to seed, and no later pass that skips dead
+regions reports inside it. The second walk mutes the harness observers. `without_fact_liveness` runs a whole check
+without the gate, which is what the tests compare against.
+
+### 2.5 One foreign-run predicate
 
 Three rules ask "may other code write this frame's locals here", and differ in which locals:
 
@@ -68,6 +153,8 @@ Three rules ask "may other code write this frame's locals here", and differ in w
 
 They share `may_run_userland` and `suspension_reaches_every_local` in `rebind.rs`; `foreign_run`
 adds to the first the suspension, the retained-reference writers and the unrecorded call.
+`iterator_to_array`, `iterator_count` and `iterator_apply` run the iterator they are handed, so
+`may_run_userland` answers yes for them, at top level too.
 
 The issue words the predicate as "a call the purity oracle cannot prove effect-free". The one built
 is wider on one side and narrower on the other. A project function counts as foreign even when its
@@ -106,36 +193,51 @@ the *same* statement could be judged against the entry fact. Every row was run o
 
 | Callee | Passing |
 | --- | --- |
-| a project function; a method or constructor whose body the site fixes | by value where the parameter is, or beyond the parameter list; else once, or *kept* where the body may keep it |
+| a project function; a method or constructor whose body the site fixes, inherited or not | by value where the parameter is, or beyond the parameter list; else once, or *kept* where the body may keep it |
+| a closure value the walk proved (`$f = fn(int $q) => …; $f($v)`) | as the function it is |
 | a method whose declaration alone is known | by value where the declaration says so (PHP refuses an override that changes it, a constructor's aside); else kept |
-| a builtin function | by value or once, from the mined arginfo; kept for the hand-kept `mysqli_stmt_bind_*`, `oci_bind_*` and `oci_define_by_name` |
-| an engine constructor or method with a mined row | by value |
-| anything else: dynamic callee, unresolved class, `PDOStatement::bindParam` and `bindColumn` | kept |
+| a builtin function | by value or once, from the mined arginfo; kept for the hand-kept `mysqli_stmt_bind_*`, `oci_bind_*` and `oci_define_by_name`, and for `array_walk`, whose callback is handed the elements by reference |
+| an engine constructor with a mined row; an engine method the pinned engine declares, on the class or interface that declares it | by value, the methods reflection says take a reference aside (`NumberFormatter::parse`, `mysqli_stmt::bind_result`, `PDOStatement::bindColumn`); those are kept |
+| anything else: dynamic callee, unresolved class, a method the engine class does not have (a subclass may) | kept |
 
-A body may keep the reference its parameter binds if it holds a reference construct, is a
-generator, reads its frame with `get_defined_vars()`, gathers the parameter as a variadic, or
-passes it on to a callee that takes it by reference or cannot be resolved. PHP 8.6 confirms that
-`compact()` and `func_get_args()` copy.
+A body can keep the reference its parameter `$p` binds in these ways, and the default for a body
+that is not read is that it does:
 
-## 5. Table B: every premise a check reads at a site
+| In the callee | Read as |
+| --- | --- |
+| `$this->q = &$p`, `self::$q = &$p`, `$GLOBALS['q'] = &$p`, `$a['k'] = &$p`, `[&$p]`, `$r = &$p` | the body is poisoned: kept |
+| `static $s`, `global $g`, `use (&$p)`, a closure returned with it, `foreach ($p as &$e)`, `$$n`, `extract` | the same |
+| a promoted parameter: `__construct(private mixed &$p)` | `Scope::keeps_ref_params`: kept, for a child class without a constructor too |
+| `return $p;` in `function &f(mixed &$p)` | `Scope::keeps_ref_params`: kept, whatever the call is handed to |
+| the frame of a generator | kept |
+| `get_defined_vars()`, a variadic parameter's array | kept |
+| `$p` handed on: to a parameter taken by reference, a callee that does not resolve, `f($p, ?)`, a constructor, `Closure::fromCallable(…)` called with it | kept |
+| `$p` captured by value or by `fn`, `compact()`, `func_get_args()`, `debug_backtrace()`, an exception's trace | not kept: PHP 8.6 copies |
 
-| Premise | Lives in | Through the gate |
-| --- | --- | --- |
-| value fact, its stratum and provenance | `env` | yes: the entry is removed |
-| array shape | `env` | yes, with the value fact |
-| proven closure value | `env` | yes, with the value fact |
-| `OneOf` path taint (`suspect`) | `env` | yes, with the value fact |
-| declared-type lane (contract arms), the types a docblock keeps off it and its non-class arms (#1289) | store | yes: unbound; each is part of an arm |
-| the `method_exists` / `property_exists` vouch of a variable | store | yes, with the name |
-| heap binding, and the class, properties and type arguments read through it | store | yes: unbound, and the object is marked escaped |
-| resource handle | store | yes: unbound |
-| stored condition over the name, and what it vouches for (`$b = is_int($v)`) | store | yes: unbinding a name drops every condition that reads it |
-| `isset` and existence vouches | store | yes, with the name |
-| values an `if` hands back after its join (`restore`, untested lanes) | local to `walk_if` | yes: filtered by the header's run |
-| remembered call results (ADR-0102) | store | yes: keyed on names, swept when one is unbound |
-| the statement's own out-parameter seed and `assert` facts | applied after the run | they describe the value after the run, so they are applied after the exposed names are forgotten |
-| a property reached through a reference to it (`&$o->p`) | heap object | **no, §6** |
-| a static property, a global read in a function | no local's fact | out of scope: no local is written |
+## 5. Table B: everything a forget removes, and what becomes of it
+
+"Premise" and "suppression" are §2.3's. Every suppression survives in the ungated walk.
+
+| Entry | Lives in | As a premise | As a suppression |
+| --- | --- | --- | --- |
+| value fact, its stratum, provenance and array shape | `env` | every type, operand and argument check | a decided test proves the other side dead; a key proven present answers `offset.maybe-missing` |
+| proven closure value | `env` | arity and argument checks of `$f(…)` | none |
+| declared-type lane: arms, records, non-class arms (#1289) | store `contract` | receiver and `maybe` families | arms a guard removed (`is_string($s)`) no longer do |
+| the marks of that lane | `narrowed` | none | tells a guarded lane from the bare declaration |
+| `OneOf` taint, path cap | `suspect`, `paths_capped` | none | withholds a proof over a value of uncertain origin |
+| heap binding, and the class, properties and type arguments read through it | `refs`, `heap` | property, method and receiver checks | a decided `instanceof` or property test |
+| an enum case (#1296) | `cases` | `->value` and `->name` literals | a decided test of the case; a `match` proven covered |
+| resource handle | `resources` | closed-handle checks | an open handle |
+| guarded member classes | `members` | member checks | an `instanceof` guard of a member |
+| stored condition of the name, and those that read it | `guard_vars` | a decided `if ($b)`, the narrowing it carries | everything the condition vouches for: functions, classes, constants, methods, extensions, `isset` |
+| `method_exists` and `property_exists` vouch of a variable | `vouched` | none | yes |
+| remembered call result (ADR-0102) | `remembered` | the result's fact | a decided test of the call; the narrowing a guard put on it |
+| values an `if` hands back after its join | local to `walk_if` | as the value | as the value |
+| dead sides, uncovered `match`es, closure seeds | the walk's side outputs | uncovered `match`es | dead sides and seeds: §2.3's table |
+
+Not removed, so not gated: the statement's own out-parameter seed and `assert` facts, which describe
+the value after the run and are applied after it; vouches that name a symbol rather than a variable
+(`if (function_exists('x'))`); and a property reached through a reference to it (§6).
 
 ## 6. What the rule gives up, and what it leaves open
 
@@ -144,29 +246,40 @@ passes it on to a callee that takes it by reference or cannot be resolved. PHP 8
   slots that precede the write is the possible follow-up. The same exception would keep a builtin's
   own by-value slot (`preg_match($p, $m[0], $m)`).
 - **A name handed to a method whose body is not fixed is held for the rest of the scope.** Later
-  facts of it last until the next foreign run only.
+  facts of it last until the next foreign run only. A loop or a `try` that binds the receiver itself
+  (`try { …; $p = new PharData($t); $p->buildFromIterator($i, $v); }`) is one of these: what it
+  exposes is read ahead of the walk, where the receiver is not known yet.
 - **`return ts($v)` and `yield ts($v)` with `$v` exposed** are given up, since a statement that
   reads more after its call is not one call. In a generator that yields by reference every local is
   forgotten at a statement that suspends, for the same reason.
-- **A project call proven pure still counts as a foreign run** (§2.1).
-- **Open: a reference to a property.** `$h->hold($o->p); $o->p = 5; $h->set(); ts($o->p);` is still
-  a false positive: exposure is a set of locals, and the held cell is a slot of an object. The slot
-  would need the same mark in the heap object, kept across a property write.
-- **Open: userland code no call spells.** A property read or write that reaches `__get` or `__set`,
-  an `ArrayAccess` read, `clone`, `count($o)`, a spread of an iterator, a conversion through
-  `__toString`, a destructor and an error handler all run a body that may write an exposed name, and
-  the statement is not a foreign run. This is the calibration `may_run_userland` already has at top
-  level, where `strlen($t)` running a `__toString` is pinned as unseen. Closing it belongs in the
-  shared predicate, for both rules at once.
+- **A project call proven pure still counts as a foreign run** (§2.5).
+- **Two by-reference parameters are taken to share a variable**, and a property write to reach every
+  exposed name, on no more evidence than that they may.
+- **An engine method the return table has no row for is taken to keep its argument** (a `void`
+  method, or one read through a child class that does not redeclare it), so a name handed to one by
+  value is exposed.
+- **Open: a property slot (#1305).** `$h->hold($o->p); $o->p = 5; $h->set(); ts($o->p);` is still a
+  false positive: exposure is a set of locals, and the held cell is a slot of an object. So is a
+  slot that shares a local's cell (`$o = new Prom($v); $v = 'x'; ts($o->r);`), and a slot the same
+  statement writes before it reads (`pair($o->set(), $o->q)`, `pair($p->q = 'x', $o->q)`): L1 and
+  L2 are both rules about locals.
+- **Open: userland code no call spells.** A property read that reaches `__get`, an `unset` that
+  reaches `__unset` or a nested `offsetUnset`, an `ArrayAccess` read, `clone`, `count($o)`, a spread
+  of an iterator, a conversion through `__toString`, a destructor and an error handler all run a
+  body that may write an exposed name, and the statement is not a foreign run. This is the
+  calibration `may_run_userland` already has at top level, where `strlen($t)` running a `__toString`
+  is pinned as unseen. Closing it belongs in the shared predicate, for both rules at once.
 - **Open: top level.** A top-level statement that runs userland code and reads a local after it
   (`pair(bump(), $v)`, with `bump` writing `$v` through `global`) is still judged against the entry
   fact. #762 forgets after the statement only. Treating every top-level local as exposed is the
-  shared predicate's natural reading, and it changes that rule's output, so it is its own change.
+  shared predicate's natural reading, and it changes that rule's output, so it is its own change. So
+  is the guard the top-level clear loses (§2.3).
 
 ## 7. Persisted formats
 
-`Stmt` gains `uses`, appended last: per name the count of mentions, whether an expression writes
-or unsets it, and the calls it is handed to with their argument slots; plus the number of calls the
-statement makes. It rides on the trace payload, which is decoded only past the analyzer
-fingerprint. The `symbols` shard holds names, sites and sets and the `summaries` rows hold
-diagnostics and uncovered lines: neither holds a statement. No `SCHEMA_VERSION` bump.
+`Stmt` gains `uses`, appended last: per name the count of mentions, whether an expression writes or
+unsets it, and the calls it is handed to with their argument slots; plus the number of calls the
+statement makes and the places other than locals it writes. `Scope` gains `keeps_ref_params`. Both
+ride on the trace payload, which is decoded only past the analyzer fingerprint. The `symbols` shard
+holds names, sites and sets and the `summaries` rows hold diagnostics and uncovered lines: neither
+holds a statement. No `SCHEMA_VERSION` bump.

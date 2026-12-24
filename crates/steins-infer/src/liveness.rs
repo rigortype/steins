@@ -2,7 +2,12 @@
 //! passes. It is applied by forgetting: a fact the gate refuses is dropped from the env
 //! and the store before the statement is judged, so a value read, a declared lane, a heap
 //! binding, a stored condition and a suspect value are all refused by the same drop and no
-//! check asks a question of its own.
+//! check asks for a premise of its own.
+//!
+//! Some of what a forget drops silences other findings (a stored guard, a decided test), so
+//! a scope where it dropped anything is walked again without the gate and a finding stands
+//! only where both walks make it: **the gate never adds a finding**
+//! ([`watched`], [`without_fact_liveness`], `file_walk::keep_ungated`).
 //!
 //! Two rules:
 //!
@@ -13,11 +18,13 @@
 //! * **An exposed name** ([`Store::exposed`]): a reference to the local's cell may be held
 //!   outside the frame's code, so any foreign run ([`foreign_run`]) may rewrite it. Its
 //!   facts go after every foreign run ([`Run::leave`]), and inside S whenever a run can come
-//!   before a read.
+//!   before a read. The frame's own write of a place that may hold the reference
+//!   (`$h->q = 'x'`) counts as one ([`Writes`]).
 //!
 //! A name becomes exposed where it is a by-reference parameter of the frame, or is handed
-//! to a callee that may keep the reference ([`Passing::Kept`]). It stops being exposed at
-//! `unset($v)` and nowhere else, since an assignment writes through the reference. In-frame
+//! to a callee that may keep the reference ([`Passing::Kept`]). It stops being exposed at an
+//! `unset($v)` of its own in a scope no `goto` lands in, and nowhere else: an assignment
+//! writes through the reference, and any other `unset` may not have run. In-frame
 //! references (`$r = &$v`, `use (&$v)`, `global`) poison the scope instead (ADR-0001).
 //!
 //! A structured construct applies the gate at each header it evaluates ([`enter_header`]),
@@ -30,19 +37,23 @@ use steins_contract::ContractTy;
 use steins_domain::{Fact, Val};
 use steins_syntax::{
     ArmLanding, Callee, CondExpr, Handed, HandedSlot, HandedTo, Header, LocalUse, NameRef, Param,
-    Receiver, Scope, Span, Stmt, StmtKind,
+    Receiver, Scope, SlotTo, Span, Stmt, StmtKind,
 };
 
 use crate::by_value::{is_assert_read_site, is_dump_read_site};
 use crate::cx::Cx;
 use crate::descent::scope_class;
 use crate::dispatch::{declared_receiver_class, resolve_call_target, resolve_declaration_target};
-use crate::env::{Known, Store, Stratum, arms_stratum};
+use crate::env::{ClosureTarget, Known, Store, Stratum, arms_stratum};
 use crate::fold::Folder;
 use crate::project::FnResolution;
 use crate::rebind::{foreign_run, may_run_userland, suspension_reaches_every_local};
 use crate::shapes::offset_base_may_be_object;
 use crate::walk::{WalkCx, frame_is_top_level};
+
+/// The env of a body the walk is not in.
+static NO_LOCALS: std::sync::LazyLock<HashMap<String, Known>> =
+    std::sync::LazyLock::new(HashMap::new);
 
 /// What one evaluation does to the locals it leaves behind, read before any of it is
 /// applied: [`enter`] answers it and the walk settles it once the statement's own reads
@@ -55,6 +66,82 @@ pub(crate) struct Run {
     unset: Vec<String>,
     /// Whether it runs code that can write through a held reference.
     foreign: bool,
+    /// What its own writes may reach through one.
+    writes: Vec<Reached>,
+}
+
+/// The exposed names one write of the frame's own may reach (ADR-0110 §2.2).
+#[derive(Clone, PartialEq, Eq)]
+enum Reached {
+    /// All but one: an element write of the array that one holds leaves its own fact to the
+    /// walk's array rules.
+    AllBut(Option<String>),
+    /// These: the other by-reference parameters, which the caller may have bound to the
+    /// same variable as the written one.
+    These(Vec<String>),
+}
+
+impl Reached {
+    fn hits(&self, name: &str) -> bool {
+        match self {
+            Self::AllBut(but) => but.as_deref() != Some(name),
+            Self::These(names) => names.iter().any(|n| n == name),
+        }
+    }
+}
+
+thread_local! {
+    /// The state of the gate on this thread ([`Gate`]).
+    static GATE: std::cell::Cell<Gate> = const { std::cell::Cell::new(Gate::On { forgot: false }) };
+}
+
+/// Whether the walk applies the gate, and whether an applied one has forgotten anything.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    On { forgot: bool },
+    Off,
+}
+
+fn is_off() -> bool {
+    GATE.with(std::cell::Cell::get) == Gate::Off
+}
+
+fn note_forgot() {
+    GATE.with(|g| {
+        if g.get() != Gate::Off {
+            g.set(Gate::On { forgot: true });
+        }
+    });
+}
+
+/// Restores the gate's previous state on drop, so an unwinding walk leaves none behind.
+struct GateState(Gate);
+
+impl GateState {
+    fn set(gate: Gate) -> Self {
+        Self(GATE.with(|g| g.replace(gate)))
+    }
+}
+
+impl Drop for GateState {
+    fn drop(&mut self) {
+        GATE.with(|g| g.set(self.0));
+    }
+}
+
+/// Run `walk` and answer whether the gate forgot anything in it.
+pub(crate) fn watched<R>(walk: impl FnOnce() -> R) -> (R, bool) {
+    let state = if is_off() { Gate::Off } else { Gate::On { forgot: false } };
+    let _restore = GateState::set(state);
+    let answer = walk();
+    (answer, GATE.with(std::cell::Cell::get) == Gate::On { forgot: true })
+}
+
+/// Run `walk` with the gate disabled. A tool for the gate's own invariant (ADR-0110 §2.3)
+/// and for the test that states it, never a mode of the analyzer.
+pub fn without_fact_liveness<R>(walk: impl FnOnce() -> R) -> R {
+    let _restore = GateState::set(Gate::Off);
+    walk()
 }
 
 /// Gate `stmt` at its start: forget every local whose entry fact is not what each of the
@@ -93,7 +180,7 @@ fn gate(
     env: &mut HashMap<String, Known>,
     store: &mut Store,
 ) -> Run {
-    if w.scope.poisoned {
+    if w.scope.poisoned || is_off() {
         return Run::default();
     }
     let names = stmt.uses.as_deref().map_or(&[][..], |u| &u.names);
@@ -105,37 +192,48 @@ fn gate(
     } else {
         false
     };
-    let reader = Reader::of_walk(w, store, Stale::Names(rebound));
+    let reader = Reader::of_walk(w, env, store, Stale::Names(rebound));
     let mut run = Run {
         exposes: names.iter().filter(|u| reader.exposes(u)).map(|u| u.name.clone()).collect(),
-        unset: names.iter().filter(|u| u.unset).map(|u| u.name.clone()).collect(),
-        foreign: false,
+        // Where a `goto` may jump over it, no `unset` is on every path to what follows.
+        unset: names
+            .iter()
+            .filter(|u| u.unset && !w.labelled)
+            .map(|u| u.name.clone())
+            .collect(),
+        ..Run::default()
     };
     let rewritten: Vec<&String> = names
         .iter()
         .filter(|u| u.mentions > 1 && u.name != "this" && reader.may_write(u))
         .map(|u| &u.name)
         .collect();
+    let idle = store.exposed.is_empty() && run.exposes.is_empty();
+    let writes = if idle { Writes::default() } else { reader.writes(stmt) };
     for name in rewritten {
         forget(name, env, store);
     }
     if suspension_reaches_every_local(w.scope, stmt) {
+        note_forgot();
         env.clear();
         store.clear();
     }
-    if store.exposed.is_empty() && run.exposes.is_empty() {
+    if idle {
         return run;
     }
     // An unwalked construct may iterate anything.
-    run.foreign = unwalked
-        || offset_written(&stmt.kind).is_some_and(|base| {
-            offset_base_may_be_object(base, env) && !holds_an_array(base, env, store)
-        })
-        || foreign_run(w.cx, folder, stmt);
+    run.foreign = unwalked || writes.callee || foreign_run(w.cx, folder, stmt);
     // A run before a read: only a statement that is one call reads everything first.
     if run.foreign && !one_call {
         forget_exposed(None, env, store);
     }
+    // The statement's own last write lands after its reads; every other write may precede
+    // one, and one a callee makes does wherever the call does.
+    let by_call: &[Reached] = if one_call { &[] } else { &writes.by_call };
+    for reached in writes.embedded.iter().chain(by_call) {
+        forget_reached(reached, None, env, store);
+    }
+    run.writes = [writes.embedded, writes.by_call, writes.last].concat();
     run
 }
 
@@ -171,22 +269,32 @@ impl Run {
         for name in &self.unset {
             store.exposed.remove(name);
         }
+        self.forget_written(target, env, store);
+    }
+
+    fn forget_written(
+        &self,
+        except: Option<&str>,
+        env: &mut HashMap<String, Known>,
+        store: &mut Store,
+    ) {
         if self.foreign {
-            forget_exposed(target, env, store);
+            forget_exposed(except, env, store);
+        }
+        for reached in &self.writes {
+            forget_reached(reached, except, env, store);
         }
     }
 
     /// Forget what a condition's narrowing said about an exposed name, where a foreign run
     /// of the same condition may have come after the test.
     pub(crate) fn forget_narrowed(&self, env: &mut HashMap<String, Known>, store: &mut Store) {
-        if self.foreign {
-            forget_exposed(None, env, store);
-        }
+        self.forget_written(None, env, store);
     }
 
     /// Whether the run may have rewritten `name`.
     pub(crate) fn may_rewrite(&self, name: &str, store: &Store) -> bool {
-        self.foreign && store.exposed.contains(name)
+        (self.foreign || self.writes.iter().any(|r| r.hits(name))) && store.exposed.contains(name)
     }
 }
 
@@ -202,15 +310,16 @@ pub(crate) fn enter_construct(
     env: &HashMap<String, Known>,
     store: &mut Store,
 ) -> bool {
-    if w.scope.poisoned {
+    if w.scope.poisoned || is_off() {
         return false;
     }
     let rebound = construct_writes(&stmt.kind);
-    expose_traces(w, &[std::slice::from_ref(stmt)], Stale::Names(rebound), store);
+    let trace = std::slice::from_ref(stmt);
+    expose_traces(w, &[trace], Stale::Names(rebound.clone()), env, store);
     if store.exposed.is_empty() {
         return false;
     }
-    let mut foreign = false;
+    let mut foreign = trace_writes_held(w, trace, &rebound, env, store);
     visit(std::slice::from_ref(stmt), &mut |s| {
         foreign = foreign
             || match &s.kind {
@@ -219,8 +328,8 @@ pub(crate) fn enter_construct(
                     s.span != stmt.span
                         || !subject.as_deref().is_some_and(|v| holds_an_array(v, env, store))
                 }
-                // Nor is the base's entry value the one a later iteration writes to.
-                kind if offset_written(kind).is_some() => true,
+                // Nor is the base's entry value the one a later iteration unsets in.
+                StmtKind::OffsetUnset { .. } => true,
                 StmtKind::Opaque { .. } => true,
                 _ => foreign_run(w.cx, folder, s),
             };
@@ -231,14 +340,17 @@ pub(crate) fn enter_construct(
 /// Expose every name the scope exposes anywhere, where a `goto` may land in the middle of
 /// its trace (ADR-0103).
 pub(crate) fn enter_scope(w: &WalkCx, store: &mut Store) {
-    if w.scope.poisoned {
+    if w.scope.poisoned || is_off() || !w.labelled {
         return;
     }
+    expose_traces(w, &[&w.scope.stmts], Stale::All, &HashMap::new(), store);
+}
+
+/// Whether the scope holds a label a `goto` may land on ([`WalkCx::labelled`]).
+pub(crate) fn holds_a_label(scope: &Scope) -> bool {
     let mut labelled = false;
-    visit(&w.scope.stmts, &mut |s| labelled |= matches!(s.kind, StmtKind::Label { .. }));
-    if labelled {
-        expose_traces(w, &[&w.scope.stmts], Stale::All, store);
-    }
+    visit(&scope.stmts, &mut |s| labelled |= matches!(s.kind, StmtKind::Label { .. }));
+    labelled
 }
 
 /// The edge a `break` in a `switch` arm carries to the successor: what the arm exposes and
@@ -251,11 +363,15 @@ pub(crate) fn enter_landing(
     env: &mut HashMap<String, Known>,
     store: &mut Store,
 ) {
-    if w.scope.poisoned {
+    if w.scope.poisoned || is_off() {
         return;
     }
-    expose_traces(w, &[arm], Stale::All, store);
-    if !store.exposed.is_empty() && may_run_userland(w.cx, folder, &landing.runs) {
+    expose_traces(w, &[arm], Stale::All, env, store);
+    let written: HashSet<String> = landing.writes.iter().cloned().collect();
+    if !store.exposed.is_empty()
+        && (may_run_userland(w.cx, folder, &landing.runs)
+            || trace_writes_held(w, arm, &written, env, store))
+    {
         forget_exposed(None, env, store);
     }
 }
@@ -263,6 +379,7 @@ pub(crate) fn enter_landing(
 /// Forget `name` in every lane. The object or handle it holds escapes with it, since the
 /// statement's own calls are still to be applied and can no longer find it by name.
 fn forget(name: &str, env: &mut HashMap<String, Known>, store: &mut Store) {
+    note_forgot();
     store.mark_escaped(name);
     store.sweep_object(name);
     env.remove(name);
@@ -275,8 +392,22 @@ pub(crate) fn forget_exposed(
     env: &mut HashMap<String, Known>,
     store: &mut Store,
 ) {
-    let names: Vec<String> =
-        store.exposed.iter().filter(|n| Some(n.as_str()) != except).cloned().collect();
+    forget_reached(&Reached::AllBut(None), except, env, store);
+}
+
+/// Forget every exposed name a write reached, but `except`.
+fn forget_reached(
+    reached: &Reached,
+    except: Option<&str>,
+    env: &mut HashMap<String, Known>,
+    store: &mut Store,
+) {
+    let names: Vec<String> = store
+        .exposed
+        .iter()
+        .filter(|n| Some(n.as_str()) != except && reached.hits(n))
+        .cloned()
+        .collect();
     for name in &names {
         forget(name, env, store);
     }
@@ -307,16 +438,6 @@ fn is_call_test(cond: &CondExpr) -> bool {
     }
 }
 
-/// The base of an offset write, which runs `offsetSet` or `offsetUnset` on an object.
-fn offset_written(kind: &StmtKind) -> Option<&str> {
-    match kind {
-        StmtKind::OffsetWrite { base, .. }
-        | StmtKind::OffsetAppend { base, .. }
-        | StmtKind::OffsetUnset { base, .. } => Some(base),
-        _ => None,
-    }
-}
-
 /// Whether `name` is proven an array, whose iteration and offset writes run nothing.
 fn holds_an_array(name: &str, env: &HashMap<String, Known>, store: &Store) -> bool {
     let array = |ty: &ContractTy| {
@@ -328,12 +449,49 @@ fn holds_an_array(name: &str, env: &HashMap<String, Known>, store: &Store) -> bo
                 | ContractTy::Shape { .. }
         )
     };
-    matches!(
-        env.get(name).filter(|k| k.stratum == Stratum::Verified).and_then(|k| k.fact.as_ref()),
-        Some(Fact::Shape { nullable: false, .. } | Fact::Singleton(Val::Array(_)))
-    ) || store.contract_arms(name).is_some_and(|arms| {
+    built_array(name, env).is_some() || store.contract_arms(name).is_some_and(|arms| {
         arms_stratum(arms) == Stratum::Verified && arms.iter().all(|a| array(&a.ty))
     })
+}
+
+/// The array `name` holds as the walk built it, whose elements are plain values: a
+/// reference in one (`[&$x]`) would have poisoned the scope that made it. A declared array
+/// is not one, since `get_object_vars($o)` and a caller's array carry references along.
+fn built_array<'e>(name: &str, env: &'e HashMap<String, Known>) -> Option<&'e Fact> {
+    env.get(name)
+        .filter(|k| k.stratum == Stratum::Verified)
+        .and_then(|k| k.fact.as_ref())
+        .filter(|f| {
+            matches!(f, Fact::Shape { nullable: false, .. } | Fact::Singleton(Val::Array(_)))
+        })
+}
+
+/// Whether some statement of `trace`, which runs where `env` may not describe it any more,
+/// writes a place a held reference may reach. `written` are the locals it writes.
+fn trace_writes_held(
+    w: &WalkCx,
+    trace: &[Stmt],
+    written: &HashSet<String>,
+    env: &HashMap<String, Known>,
+    store: &Store,
+) -> bool {
+    let reader = Reader::of_walk(w, env, store, Stale::Names(written.clone()));
+    let aliases = reader.aliases();
+    let mut held = aliases.len() > 1 && aliases.iter().any(|n| written.contains(*n));
+    visit(trace, &mut |s| {
+        let Some(uses) = s.uses.as_deref() else { return };
+        held = held
+            || uses.slots.iter().any(|s| match &s.to {
+                SlotTo::Held | SlotTo::Element { .. } => true,
+                SlotTo::Handed(h) => reader.passing(h) != Passing::ByValue,
+                SlotTo::Local(_) => false,
+            })
+            || aliases.len() > 1
+                && uses.names.iter().any(|u| {
+                    aliases.contains(&u.name.as_str()) && reader.may_write(u)
+                });
+    });
+    held
 }
 
 fn construct_writes(kind: &StmtKind) -> HashSet<String> {
@@ -362,10 +520,16 @@ fn visit<'s>(stmts: &'s [Stmt], f: &mut dyn FnMut(&'s Stmt)) {
     }
 }
 
-fn expose_traces(w: &WalkCx, traces: &[&[Stmt]], stale: Stale, store: &mut Store) {
+fn expose_traces(
+    w: &WalkCx,
+    traces: &[&[Stmt]],
+    stale: Stale,
+    env: &HashMap<String, Known>,
+    store: &mut Store,
+) {
     let mut names = Vec::new();
     {
-        let reader = Reader::of_walk(w, store, stale);
+        let reader = Reader::of_walk(w, env, store, stale);
         for trace in traces {
             visit(trace, &mut |s| {
                 let uses = s.uses.as_deref().map_or(&[][..], |u| &u.names);
@@ -402,17 +566,38 @@ struct Reader<'r, 'a> {
     scope: &'r Scope,
     this_exact: Option<&'r str>,
     enclosing_class: Option<&'r str>,
+    /// The env, where the walk holds one: what says which closure a variable is.
+    env: Option<&'r HashMap<String, Known>>,
     store: &'r Store,
     stale: Stale,
 }
 
+/// The writes a statement makes that a held reference may see, by when they land.
+#[derive(Default)]
+struct Writes {
+    /// By a callee, through a place other than a local (`settype($o->p, 'int')`).
+    callee: bool,
+    /// By a callee, into a by-reference parameter it was handed.
+    by_call: Vec<Reached>,
+    /// In the middle of the evaluation.
+    embedded: Vec<Reached>,
+    /// After everything the statement reads.
+    last: Vec<Reached>,
+}
+
 impl<'r, 'a> Reader<'r, 'a> {
-    fn of_walk(w: &'r WalkCx<'a, 'r>, store: &'r Store, stale: Stale) -> Self {
+    fn of_walk(
+        w: &'r WalkCx<'a, 'r>,
+        env: &'r HashMap<String, Known>,
+        store: &'r Store,
+        stale: Stale,
+    ) -> Self {
         Self {
             cx: w.cx,
             scope: w.scope,
             this_exact: w.this_exact,
             enclosing_class: w.enclosing_class,
+            env: Some(env),
             store,
             stale,
         }
@@ -426,6 +611,93 @@ impl<'r, 'a> Reader<'r, 'a> {
         u.name != "this" && u.handed.iter().any(|h| self.passing(h) == Passing::Kept)
     }
 
+    /// The by-reference parameters still exposed. The caller may have bound two of them to
+    /// one variable (`f($x, $x)`), so writing one may write every other.
+    fn aliases(&self) -> Vec<&'r str> {
+        let params = self.cx.scope_params(self.scope).unwrap_or_default();
+        let exposed = &self.store.exposed;
+        params
+            .iter()
+            .filter(|p| p.by_ref && exposed.contains(&p.name))
+            .map(|p| p.name.as_str())
+            .collect()
+    }
+
+    /// The writes of `stmt` a held reference may see.
+    fn writes(&self, stmt: &Stmt) -> Writes {
+        let mut out = Writes::default();
+        let aliases = self.aliases();
+        let beside = |name: &str| {
+            let others = aliases.iter().filter(|n| **n != name).map(|n| (*n).to_owned());
+            (aliases.len() > 1 && aliases.contains(&name))
+                .then(|| Reached::These(others.collect()))
+        };
+        if let StmtKind::OffsetUnset { base, .. } = &stmt.kind {
+            let env = self.env.unwrap_or(&*NO_LOCALS);
+            if offset_base_may_be_object(base, env) && !holds_an_array(base, env, self.store) {
+                out.last.push(Reached::AllBut(None));
+            }
+            out.last.extend(beside(base));
+        }
+        let Some(uses) = stmt.uses.as_deref() else { return out };
+        for u in &uses.names {
+            if u.written {
+                out.embedded.extend(beside(&u.name));
+            } else if self.may_write(u) {
+                out.by_call.extend(beside(&u.name));
+            }
+        }
+        for s in &uses.slots {
+            let to = if s.last { &mut out.last } else { &mut out.embedded };
+            match &s.to {
+                SlotTo::Held => to.push(Reached::AllBut(None)),
+                SlotTo::Local(name) => to.extend(beside(name)),
+                SlotTo::Element { base, append, nested } => {
+                    to.extend(self.element_write(base, *append, *nested));
+                    to.extend(beside(base));
+                }
+                SlotTo::Handed(h) => out.callee |= self.passing(h) != Passing::ByValue,
+            }
+        }
+        out
+    }
+
+    /// What an offset write under `base` may reach: everything where it may run an
+    /// `offsetSet`, the cells a declared array may share, nothing in an array the walk built.
+    fn element_write(&self, base: &str, append: bool, nested: bool) -> Option<Reached> {
+        let env = self.env.unwrap_or(&*NO_LOCALS);
+        match built_array(base, env) {
+            Some(Fact::Singleton(_)) => return None,
+            Some(_) if !nested => return None,
+            _ => {}
+        }
+        if !nested && holds_an_array(base, env, self.store) {
+            return (!append).then(|| Reached::AllBut(Some(base.to_owned())));
+        }
+        (nested || offset_base_may_be_object(base, env)).then_some(Reached::AllBut(None))
+    }
+
+    /// The callee a proven closure value names, unless the name was rebound.
+    fn closure(&self, var: &str, slot: &HandedSlot) -> Passing {
+        let stale = match &self.stale {
+            Stale::Names(names) => names.contains(var),
+            Stale::All => true,
+        };
+        let held = self.env.and_then(|e| e.get(var)).and_then(|k| k.closure.as_ref());
+        match held.filter(|_| !stale).map(|c| &c.target) {
+            Some(ClosureTarget::Named(r)) => self.function(r, slot),
+            Some(ClosureTarget::Scope(at)) => {
+                self.cx.closure_scope(*at).map_or(Passing::Kept, |scope| {
+                    match filled(&scope.params, slot) {
+                        Some(p) => by_ref(self.cx, Some((self.cx.cur, scope)), p),
+                        None => Passing::ByValue,
+                    }
+                })
+            }
+            None => Passing::Kept,
+        }
+    }
+
     fn passing(&self, h: &Handed) -> Passing {
         match &h.to {
             HandedTo::Function(r) => self.function(r, &h.slot),
@@ -436,6 +708,9 @@ impl<'r, 'a> Reader<'r, 'a> {
                 Some(receiver) => self.method(receiver, &h.slot),
                 None => Passing::Kept,
             },
+            HandedTo::Value(var) => self.closure(var, &h.slot),
+            HandedTo::Yield if self.scope.yields_by_ref => Passing::Kept,
+            HandedTo::Yield => Passing::ByValue,
             HandedTo::Unknown => Passing::Kept,
         }
     }
@@ -498,7 +773,8 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     /// Whether the call runs an engine constructor or method that takes every argument by
-    /// value ([`steins_catalog::engine_constructor_by_value`], or a mined argument row).
+    /// value ([`steins_catalog::engine_constructor_by_value`],
+    /// [`steins_catalog::engine_method_by_value`]).
     fn engine_by_value(&self, receiver: &Callee) -> bool {
         let engine = |fqn: String| -> Option<String> { self.cx.class_absent(&fqn).then_some(fqn) };
         match receiver {
@@ -514,7 +790,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 };
                 class
                     .and_then(engine)
-                    .is_some_and(|c| steins_catalog::method_arg_reach(&c, method).is_some())
+                    .is_some_and(|c| steins_catalog::engine_method_by_value(&c, method))
             }
             _ => false,
         }
@@ -543,12 +819,13 @@ fn by_ref(cx: &Cx, body: Option<(usize, &Scope)>, p: &Param) -> Passing {
     }
 }
 
-/// Whether a body may leave a reference to its by-reference parameter `param` behind: it
-/// holds a reference construct, it is a generator (whose frame outlives the call), it reads
+/// Whether a body may leave a reference to its by-reference parameter `param` behind: its
+/// signature does (it returns by reference, or promotes one: [`Scope::keeps_ref_params`]),
+/// it holds a reference construct, it is a generator (whose frame outlives the call), it reads
 /// its frame through `get_defined_vars()`, or it passes the parameter on to a callee that is
 /// not known to take it by value or to let it go.
 fn may_keep(cx: &Cx, scope: &Scope, param: &str) -> bool {
-    if scope.poisoned || scope.is_generator {
+    if scope.poisoned || scope.is_generator || scope.keeps_ref_params {
         return true;
     }
     let store = Store::default();
@@ -557,6 +834,7 @@ fn may_keep(cx: &Cx, scope: &Scope, param: &str) -> bool {
         scope,
         this_exact: None,
         enclosing_class: scope_class(scope),
+        env: None,
         store: &store,
         stale: Stale::All,
     };
@@ -589,7 +867,7 @@ impl Reader<'_, '_> {
             return t.is_none_or(|(t, _)| filled(&t.method.params, &h.slot).is_some());
         }
         matches!(&h.to, HandedTo::Function(r) if self.function(r, &h.slot) == Passing::Kept)
-            || matches!(&h.to, HandedTo::New(_) | HandedTo::Unknown)
+            || matches!(&h.to, HandedTo::New(_) | HandedTo::Value(_) | HandedTo::Unknown)
     }
 }
 

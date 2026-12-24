@@ -8,7 +8,7 @@
 use steins_db::{Project, ProjectLayout, SourceFile, SteinsDatabase};
 use steins_infer::{
     CALL_ON_NON_OBJECT_ID, CALL_ON_NULL_ID, CALL_UNDEFINED_METHOD_ID, Folder, ID, NoFold,
-    check_project,
+    check_project, without_fact_liveness,
 };
 use steins_syntax::ArgValue;
 
@@ -51,6 +51,15 @@ function fhold2(mixed &$p): void { fhold($p); }
 function fholdv(mixed &...$p): void { H::$q = $p; }
 function fholdg(mixed &$p): void { H::$q = get_defined_vars(); }
 function gen(mixed &$p): Generator { yield 1; $p = 'x'; yield 2; }
+function &same(mixed &$p): mixed { return $p; }
+class Prom {
+    public function __construct(private mixed &$r) {}
+    public function set(): void { $this->r = 'x'; }
+}
+final class PromChild extends Prom {}
+final class PubHold { public mixed $q; public function hold(mixed &$p): void { $this->q = &$p; } }
+final class Rows { public static function all(PubHold $h): array { return get_object_vars($h); } }
+function keep(mixed &$e): void { H::$q = &$e; }
 ";
 
 const JUDGED: [&str; 4] =
@@ -218,7 +227,8 @@ fn a_foreign_run_forgets_a_name_a_callee_holds() {
         ),
         (
             "generator",
-            "function f(): void { $v = 1; $z = gen($v); $z->current(); $v = 5; $z->next(); ts($v); }",
+            "function f(): void { $v = 1; $z = gen($v); $z->current(); $v = 5; $z->next(); \
+             ts($v); }",
         ),
         (
             "iterated generator",
@@ -303,8 +313,6 @@ fn a_by_reference_parameter_is_exposed_from_entry() {
         ("function", "function f(mixed &$v): void { $v = 5; chg(); ts($v); }"),
         ("offsetSet", "function f(mixed &$v, $a): void { $v = 5; $a['k'] = 1; ts($v); }"),
         ("object", "function f(&$s): void { $s = new IntBox; chg(); ts($s->value); }"),
-        // The #1296 review's row. A case's `value` is no premise before #1294 lands, so
-        // the object row above is the one that witnesses the drop here.
         ("enum case", "function f(&$s): void { $s = S::A; chg(); ti($s->value); }"),
     ]);
 }
@@ -317,7 +325,8 @@ fn an_exposed_name_keeps_its_fact_until_foreign_code_runs() {
         ("a quiet builtin", "function f(mixed &$v): void { $v = 5; $n = strlen('a'); ts($v); }"),
         (
             "unset ends it",
-            "function f(H $o): void { $v = 1; $o->hold($v); unset($v); $v = 5; $o->set(); ts($v); }",
+            "function f(H $o): void { $v = 1; $o->hold($v); unset($v); $v = 5; $o->set(); \
+             ts($v); }",
         ),
         (
             "the callee keeps nothing",
@@ -332,6 +341,7 @@ fn an_exposed_name_keeps_its_fact_until_foreign_code_runs() {
             "function f(H $o): void { $w = 1; $v = 5; $o->hold($w); $o->set(); ts($v); }",
         ),
         ("object", "function f(&$s): void { $s = new IntBox; ts($s->value); }"),
+        ("enum case", "function f(&$s): void { $s = S::A; ti($s->value); }"),
         (
             "an offset write on an array",
             "function f(mixed &$v): void { $v = 5; $a = []; $a['k'] = 1; ts($v); }",
@@ -342,6 +352,246 @@ fn an_exposed_name_keeps_its_fact_until_foreign_code_runs() {
             "function f(H $o): void { $v = 1; $o->hold($v); $o->set(); $v = 5; ts($v); }",
         ),
     ]);
+}
+
+// ADR-0110 §4: every way a callee keeps its parameter.
+
+#[test]
+fn a_callee_keeps_a_reference_its_signature_or_body_lets_out() {
+    let after = |hold: &str, run: &str| {
+        findings(&format!("function f(H $o): void {{ $v = 1; {hold} $v = 5; {run} ts($v); }}"))
+    };
+    for (name, hold, run) in [
+        ("promoted parameter", "$h = new Prom($v);", "$h->set();"),
+        ("inherited promoted parameter", "$h = new PromChild($v);", "$h->set();"),
+        ("returned by reference", "$o->hold(same($v));", "$o->set();"),
+        ("returned by reference to a function", "fhold(same($v));", "chg();"),
+        (
+            "closure value by reference",
+            "$k = function (mixed &$p) { H::$q = &$p; }; $k($v);",
+            "chg();",
+        ),
+    ] {
+        assert_eq!(after(hold, run), Vec::<String>::new(), "PHP accepts {name}");
+    }
+    for (name, hold, run) in [
+        ("closure value", "$k = fn(int $q) => $q; $k($v);", "chg();"),
+        ("closure value that only writes", "$k = function (&$q) { $q = 2; }; $k($v);", "chg();"),
+        ("callable value", "$k = byval(...); $k($v);", "chg();"),
+    ] {
+        assert_eq!(after(hold, run).len(), 1, "PHP rejects {name}");
+    }
+}
+
+/// `array_walk` hands its callback the elements by reference, so the held cell is one.
+#[test]
+fn a_walked_array_shares_its_elements() {
+    assert_silent(&[(
+        "element",
+        "function f(): void { $v = ['x']; array_walk($v, keep(...)); $v[0] = 5; chg(); ts($v[0]); }",
+    )]);
+    assert_kept(&[(
+        "no run after",
+        "function f(): void { $v = ['x']; array_walk($v, keep(...)); $v = 5; ts($v); }",
+    )]);
+}
+
+#[test]
+fn an_engine_method_takes_its_arguments_by_value() {
+    assert_kept(&[
+        (
+            "DateTimeInterface::format",
+            "function f(DateTimeInterface $d): void { $v = '5'; $d->format($v); $v = 5; chg(); \
+             ts($v); }",
+        ),
+        (
+            "a later argument of a try body",
+            "function f(PharData $d, Iterator $i): void { $v = 5; \
+             try { chg(); ts($v); $d->buildFromIterator($i, $v); } finally {} }",
+        ),
+    ]);
+    assert_silent(&[(
+        "a method the engine class lacks",
+        "function f(PharData $d): void { $v = 1; $d->hold($v); $v = 5; chg(); ts($v); }",
+    )]);
+}
+
+// ADR-0110 §2.1: which `unset` ends exposure.
+
+#[test]
+fn only_an_unset_on_every_path_ends_exposure() {
+    let row = |unset: &str| {
+        findings(&format!(
+            "function f(H $o, int $k): void {{ $v = 1; $o->hold($v); {unset} $v = 5; $o->set(); \
+             ts($v); }}"
+        ))
+    };
+    for unset in [
+        "if ($k) { unset($v); }",
+        "if ($k) { goto e; } unset($v); e:",
+        "switch ($k) { case 0: unset($v); break; }",
+        "switch ($k) { case 0: unset($v); break; default: break; }",
+        "switch ($k) { case 0: unset($v); case 7: break; }",
+        "declare(ticks=1) { if (!$k) { unset($v); } }",
+        "while ($k--) { unset($v); }",
+        "foreach ([1] as $i) { if ($k) { continue; } unset($v); }",
+        "try { if ($k) { throw new Exception; } unset($v); } catch (Exception) {}",
+        "$w = $v; unset($w);",
+        "$v = [1]; unset($v[0]);",
+        "$v = null;",
+    ] {
+        assert_eq!(row(unset), Vec::<String>::new(), "PHP accepts {unset}");
+    }
+    for unset in [
+        "unset($v);",
+        "unset($k, $v);",
+        "if ($k) { unset($v); } else { unset($v); }",
+        "{ unset($v); }",
+    ] {
+        assert_eq!(row(unset).len(), 1, "PHP rejects {unset}");
+    }
+}
+
+// ADR-0110 §2.2: a write of the frame's own, through the holder.
+
+#[test]
+fn a_write_through_the_holder_forgets_what_it_holds() {
+    let row = |write: &str| {
+        findings(&format!(
+            "function f(PubHold $h, array $a, mixed $m, ArrayAccess $s): void {{ $v = 1; $h->hold($v); \
+             $h->hold($v); $v = 5; \
+             {write} ts($v); }}"
+        ))
+    };
+    for write in [
+        "$h->q = 'x';",
+        "$h->q .= 'x';",
+        "$v = null; $h->q ??= 'x';",
+        "$h?->q; $h->{'q'} = 'x';",
+        "settype($h->q, 'string');",
+        "[$h->q] = ['x'];",
+        "foreach (['x'] as $h->q) {}",
+        "foreach (['x' => 1] as $h->q => $i) {}",
+        "echo $h->q = 'x';",
+        "if ($h->q = 'x') {}",
+        "$k = clone $h; $k->q = 'x';",
+        "$b = Rows::all($h); $b['q'] = 'x';",
+        "$a['k'] = 'x';",
+        "$m['k'] = 'x';",
+        "$s['k'] = 'x';",
+        "unset($s['k']);",
+        "H::$q = 'x';",
+        "$GLOBALS['q'] = 'x';",
+        "while (rand(0, 1)) { $h->q = 'x'; }",
+        "switch (rand(0, 1)) { case 0: $h->q = 'x'; break; default: break; }",
+        "try { $h->q = 'x'; } finally {}",
+    ] {
+        assert_eq!(row(write), Vec::<String>::new(), "PHP accepts {write}");
+    }
+    for write in [
+        "$n = $h->q;",
+        "$n = 'x';",
+        "$b = Rows::all($h); $v = 5; $b[] = 'x';",
+        "$n = []; $n['k'] = 'x';",
+        "$n = [1]; $n['k']['j'] = 'x';",
+        "$n = strlen($h->q);",
+    ] {
+        assert_eq!(row(write).len(), 1, "PHP rejects {write}");
+    }
+}
+
+/// `f($x, $x)` binds both parameters to one variable.
+#[test]
+fn a_write_to_one_reference_parameter_may_write_another() {
+    assert_silent(&[
+        ("assignment", "function f(mixed &$a, mixed &$b): void { $a = 5; $b = 'x'; ts($a); }"),
+        ("embedded", "function f(mixed &$a, mixed &$b): void { $a = 5; pair($b = 'x', $a); }"),
+        ("builtin", "function f(mixed &$a, mixed &$b): void { $a = 5; settype($b, 'string'); \
+         ts($a); }"),
+        (
+            "loop",
+            "function f(mixed &$a, mixed &$b): void { $a = 5; \
+             foreach ([1, 2] as $i) { if ($i === 2) { ts($a); } $b = 'x'; } }",
+        ),
+        (
+            "foreach target",
+            "function f(mixed &$a, mixed &$b): void { $a = 5; foreach (['x'] as $b) {} ts($a); }",
+        ),
+    ]);
+    assert_kept(&[
+        ("read", "function f(mixed &$a, mixed &$b): void { $a = 5; $c = $b; ts($a); }"),
+        ("the written one", "function f(mixed &$a, mixed &$b): void { $b = 'x'; $a = 5; ts($a); }"),
+        ("one of them", "function f(mixed &$a, mixed $b): void { $a = 5; $b = 'x'; ts($a); }"),
+        (
+            "after unset",
+            "function f(mixed &$a, mixed &$b): void { unset($b); $a = 5; $b = 'x'; ts($a); }",
+        ),
+    ]);
+}
+
+#[test]
+fn a_builtin_that_iterates_runs_a_generator() {
+    for run in ["iterator_to_array($g);", "$n = iterator_count($g);"] {
+        let src = format!("function f(): void {{ $v = 1; $g = gen($v); $v = 5; {run} ts($v); }}");
+        assert_eq!(findings(&src), Vec::<String>::new(), "PHP accepts {run}");
+    }
+}
+
+// ADR-0110 §2.3: the gate never adds a finding.
+
+/// Every finding of any family, by place and id.
+fn places(fixture: &str) -> Vec<(u32, u32, &'static str)> {
+    let src = format!("{PRELUDE}{fixture}\n");
+    let db = SteinsDatabase::default();
+    let input = SourceFile::new(&db, "main.php".to_owned(), src.into());
+    let project =
+        Project::new(&db, vec![input], ProjectLayout::fallback(), steins_db::PluginFacts::none());
+    check_project(&db, project, &mut Boot).iter().map(|d| (d.line, d.column, d.id)).collect()
+}
+
+/// A forget drops a stored guard as well as a fact, and a guard silences. Each row is
+/// accepted by PHP, and each was a finding of the gate's own before the ungated walk had
+/// to agree.
+#[test]
+fn a_forgotten_guard_reports_nothing_the_ungated_walk_does_not() {
+    let rows = [
+        "function f(H $l): void { $has = class_exists('NopeD'); $l->a($has); chg(); \
+         if ($has) { new NopeD(); } }",
+        "function f(bool &$has): void { $has = class_exists('NopeD'); chg(); \
+         if ($has) { new NopeD(); } }",
+        "function f(bool &$has): void { $has = class_exists('NopeD'); chg(); \
+         if (!$has) { return; } new NopeD(); }",
+        "function f(H $l): void { $m = method_exists('H', 'nope'); fhold($m); \
+         $m = method_exists('H', 'nope'); \
+         chg(); if ($m) { H::nope(); } }",
+        "function f(H $l): void { $m = method_exists('H', 'nope'); \
+         if ($m && fhold($m) === null) { H::nope(); } }",
+        "function f(?string $s, bool &$ok): void { $ok = $s !== null; chg(); \
+         if ($ok) { strlen($s); } }",
+        "function f(?string $s, bool &$ok): void { $ok = is_string($s); chg(); \
+         if (!$ok) { return; } strlen($s); }",
+        "function f(?H $s, bool &$ok): void { $ok = $s !== null; chg(); if ($ok) { $s->set(); } }",
+        "function f(bool &$has): void { $has = false; if ($has) { new NopeD(); } chg(); }",
+        "function f(bool &$has): void { $has = false; chg(); if ($has) { new NopeD(); } }",
+        // The closure is seeded with the guards its creator held.
+        "function f(bool &$has): void { $has = class_exists('NopeD'); chg(); \
+         $g = function () use ($has) { if ($has) { new NopeD(); } }; }",
+        "/** @param array{k?: string} $a */ \
+         function f(array $a, bool &$ok): void { $ok = isset($a['k']); chg(); \
+          if ($ok) { strlen($a['k']); } }",
+        "/** @param array{k?: string} $a */ \
+         function f(array &$a): void { if (isset($a['k'])) { chg(); strlen($a['k']); } }",
+        "function f(S &$s): int { $s = S::A; chg(); return match ($s) { S::A => 1 }; }",
+    ];
+    // The switch works: this one is a finding only without the gate.
+    let stale = "function f(mixed &$v): void { $v = 5; chg(); ts($v); }";
+    let ungated = without_fact_liveness(|| places(stale));
+    assert_eq!(ungated.len(), places(stale).len() + 1, "{ungated:?}");
+    for row in rows {
+        let ungated = without_fact_liveness(|| places(row));
+        let added: Vec<_> = places(row).into_iter().filter(|p| !ungated.contains(p)).collect();
+        assert_eq!(added, Vec::new(), "the gate adds findings to {row}");
+    }
 }
 
 /// Known behaviour, ADR-0110's open list: `(string) $o` runs a `__toString` that may write
