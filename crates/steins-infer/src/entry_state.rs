@@ -40,6 +40,14 @@ pub(crate) fn seed_entry_state(
     // `int $x` param IS an int post-coercion. A descent already binds params the
     // caller supplied; only params still absent from the env get seeded here.
     let scope_params = cx.scope_params(scope);
+    // The caller holds the variable behind a by-reference parameter (ADR-0110). Whatever
+    // the caller's own frame exposed is not this frame's.
+    store.exposed = scope_params
+        .unwrap_or_default()
+        .iter()
+        .filter(|p| p.by_ref)
+        .map(|p| p.name.clone())
+        .collect();
     if let Some(params) = scope_params {
         for p in params {
             if env.contains_key(&p.name) || store.is_bound(&p.name) {

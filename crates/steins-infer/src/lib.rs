@@ -83,6 +83,7 @@ mod heap_alias;
 mod ids;
 mod inaccessible;
 mod literal_memo;
+mod liveness;
 mod mechanics;
 mod method_call;
 mod narrow;

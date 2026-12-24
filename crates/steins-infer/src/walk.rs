@@ -47,6 +47,7 @@ use crate::heap::apply_prop_assign;
 use crate::heap_alias::{
     apply_hidden_heap_effects, escape_stored_objects, escape_unspelled_reads,
 };
+use crate::liveness;
 use crate::loops::walk_loop;
 use crate::operands::check_operand_sites;
 use crate::out_params::{
@@ -189,6 +190,7 @@ pub(crate) fn analyze_scope(
         remember: RememberCache::default(),
     };
     let _frame = FrameGuard::enter(scope);
+    liveness::enter_scope(&w, &mut store);
     // A nested walk's escapes name its own allocations (issue #1048).
     let _escapes = EscapeLogFrame::enter();
     let flow =
@@ -707,6 +709,11 @@ fn walk_run(
         // only (see `apply_inline_var_casts`).
         if descent.is_none() {
             apply_inline_var_casts(w, stmt, env, store);
+        }
+        // 0-bis. The fact-liveness gate (ADR-0110): what this statement may rewrite while
+        // it is evaluated is forgotten here, before anything below reads the env.
+        let run = liveness::enter(w, folder, stmt, env, store);
+        if descent.is_none() {
             // 0a. The ADR-0076 loop-subject probe, read from the entry env (after
             // the inline cast). Gated on an installed probe, so a normal check pays
             // one `is_some()` and sees no behaviour change.
@@ -1039,6 +1046,12 @@ fn walk_run(
         // A write to a place a remembered call result names that no `unbind` saw: the
         // assignment's own target, an offset write's base (ADR-0102 §2.4, rule 1).
         remembered::forget_statement_writes(&stmt.kind, store);
+
+        // 2-bis. What the statement ran may have written every exposed name (ADR-0110); an
+        // assertion or an out-parameter below states what the name holds after that run.
+        if !stmt.kind.is_structured() {
+            run.leave(stmt, env, store);
+        }
 
         // 3 to 5. The asserts, the by-ref invalidation, then what `pre_call` read.
         settle_stmt(w, stmt, pre_call, env, store);

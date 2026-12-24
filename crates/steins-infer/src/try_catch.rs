@@ -16,6 +16,7 @@ use crate::contract::IsA;
 use crate::env::{Descent, Known, Store, join_envs};
 use crate::fold::Folder;
 use crate::heap::seed_declared_param_object;
+use crate::liveness;
 use crate::loops::loop_entry_forget;
 use crate::project::Diagnostic;
 use crate::refine::seed_contract_arms;
@@ -113,11 +114,13 @@ pub(crate) fn walk_try(
     else {
         unreachable!("walk_trace hands walk_try the `try` kind only");
     };
+    let foreign = liveness::enter_construct(w, folder, stmt, env, store);
+    let parts = [(body_writes, body_reads)];
     let catch_entry = (*catches_live && !catches.is_empty())
-        .then(|| handler_entry(env, store, rebinds, *poisons, &[(body_writes, body_reads)]));
+        .then(|| handler_entry(env, store, rebinds, foreign, *poisons, &parts));
     let finally_entry = finally.as_ref().map(|_| {
         let parts = [(body_writes, body_reads), (catch_writes, catch_reads)];
-        handler_entry(env, store, rebinds, *poisons, &parts)
+        handler_entry(env, store, rebinds, foreign, *poisons, &parts)
     });
 
     // The normal exits: every part that falls through, with the env it ends in.
@@ -166,6 +169,9 @@ pub(crate) fn walk_try(
             store.clear();
         }
         forget_construct_sets(w, writes, reads, *poisons, *may_return, env, store);
+        if foreign {
+            liveness::forget_exposed(None, env, store);
+        }
         return Flow::FellThrough;
     }
     push_hidden_exit_floor(w, *may_return);
@@ -244,11 +250,13 @@ fn walk_for_env(
 /// The env a handler (a `catch` or the `finally`) starts in: the construct's entry
 /// with every part it can be entered from forgotten, each by
 /// [`loop_entry_forget`]'s rule — its `writes` dropped, the objects its `reads`
-/// name swept. Applying the parts one after the other forgets their union.
+/// name swept. Applying the parts one after the other forgets their union. Where a part
+/// runs foreign code (`foreign`), no exposed name keeps its entry fact (ADR-0110).
 fn handler_entry(
     env: &HashMap<String, Known>,
     store: &Store,
     rebinds: bool,
+    foreign: bool,
     poisons: bool,
     parts: &[(&Vec<String>, &Vec<String>)],
 ) -> (HashMap<String, Known>, Store) {
@@ -260,6 +268,9 @@ fn handler_entry(
     }
     for (writes, reads) in parts {
         loop_entry_forget(writes, reads, &[], poisons, &mut henv, &mut hstore);
+    }
+    if foreign {
+        liveness::forget_exposed(None, &mut henv, &mut hstore);
     }
     (henv, hstore)
 }

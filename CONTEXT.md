@@ -395,6 +395,19 @@ invoker's callback) places no parameter.
 _Avoid_: call-site binding (the walker's value bindings of a descent), argument
 mapping
 
+**Exposed name** (ADR-0110):
+A local to whose variable a reference may be held outside the frame's own code:
+a by-reference parameter from entry, and a name handed to a callee that may keep
+the reference, from that call on. Assigning it does not end it, since the
+assignment writes through the reference; `unset($v)` does.
+_Avoid_: escaped (an object escapes; a name is exposed), captured
+
+**Foreign run** (ADR-0110):
+An evaluation that runs code able to write through a reference the frame no
+longer controls: userland code, a suspension, an engine call that fills a bound
+variable. No fact of an exposed name outlives one.
+_Avoid_: impure call (a pure project function counts), side effect
+
 **Coercion site** (ADR-0099 §4.3's Coerce row):
 A place a type declaration converts an object to a string with no cast written
 — an argument handed to a project function's, method's or constructor's

@@ -40,6 +40,7 @@ use crate::narrow::narrow_paths;
 use crate::rebind::top_level_rebind_risk;
 use crate::side_writes::{SideWrites, cond_writes, trace_writes};
 use crate::header_reads::{check_header, push_unseen};
+use crate::liveness;
 use crate::walk::{Flow, WalkCx, mark_dead, mark_dead_span, walk_trace};
 
 /// Walk a structured `if`/`elseif`/`else` (ADR-0031 stage 1). Evaluates the guard
@@ -85,6 +86,8 @@ pub(crate) fn walk_if(
     out: &mut Vec<Diagnostic>,
 ) -> Flow {
     let poisoned = w.scope.poisoned;
+    // 0. The condition is a statement's evaluation, and passes the same gate (ADR-0110).
+    let run = liveness::enter_header(w, folder, heads.first(), Some(cond), env, store);
     // 1. Evaluate the guard in the pre-branch env (short-circuit env refinement is
     // stage 2 — each condition sees the same entry env), with the suspect values a
     // one-sided join left: a verdict only marks code dead ([`Store::suspect`]).
@@ -200,6 +203,10 @@ pub(crate) fn walk_if(
         restore.clear();
         w.note_heap_sweep();
     }
+    run.leave_header(env, store);
+    restore.retain(|(name, _, _)| !run.may_rewrite(name, store));
+    let mut untested_lanes = untested_lanes;
+    untested_lanes.retain(|(name, _, _)| !run.may_rewrite(name, store));
 
     // 3. Walk the live branches on cloned envs, collecting those that fall through.
     let mut fell: Vec<(HashMap<String, Known>, Store)> = Vec::new();
@@ -215,6 +222,7 @@ pub(crate) fn walk_if(
         keep_suspect(&untested_lanes, &benv, &mut bclasses);
         narrow_side(&guards, true, &mut benv);
         apply_cond_side(w, folder, cond, true, &mut benv, &mut bclasses);
+        run.forget_narrowed(&mut benv, &mut bclasses);
         if walk_trace(w, folder, then_trace, &mut benv, &mut bclasses, descent, facts, true, out)
             == Flow::FellThrough
         {
@@ -230,6 +238,7 @@ pub(crate) fn walk_if(
         keep_suspect(&untested_lanes, &benv, &mut bclasses);
         narrow_side(&guards, false, &mut benv);
         apply_cond_side(w, folder, cond, false, &mut benv, &mut bclasses);
+        run.forget_narrowed(&mut benv, &mut bclasses);
         let rest = heads.get(1..).unwrap_or(&[]);
         let (b, bc) = (&mut benv, &mut bclasses);
         if walk_else(w, folder, elseifs, rest, else_trace, chain, b, bc, descent, facts, out)
@@ -908,7 +917,10 @@ pub(crate) fn walk_match(
                 true,
             );
         }
-        let landed = arm.lands.as_ref().and_then(|l| landing_env(w, folder, l, &benv, &bclasses));
+        let landed = arm
+            .lands
+            .as_ref()
+            .and_then(|l| landing_env(w, folder, l, &arm.trace, &benv, &bclasses));
         goto_lands |= arm.lands.as_ref().is_some_and(|l| !l.by_level);
         if walk_trace(w, folder, &arm.trace, &mut benv, &mut bclasses, descent, facts, true, out)
             == Flow::FellThrough
@@ -927,7 +939,7 @@ pub(crate) fn walk_match(
                 let mut benv = env.clone();
                 let mut bclasses = entry.clone();
                 let _ = subtract_no_match_path(w, subject, arms, loose, &mut benv, &mut bclasses);
-                let landed = dlands.and_then(|l| landing_env(w, folder, l, &benv, &bclasses));
+                let landed = dlands.and_then(|l| landing_env(w, folder, l, dtrace, &benv, &bclasses));
                 goto_lands |= dlands.is_some_and(|l| !l.by_level);
                 if walk_trace(w, folder, dtrace, &mut benv, &mut bclasses, descent, facts, true, out)
                     == Flow::FellThrough
@@ -1027,6 +1039,7 @@ fn landing_env(
     w: &WalkCx,
     folder: &mut dyn Folder,
     landing: &ArmLanding,
+    arm: &[Stmt],
     env: &HashMap<String, Known>,
     store: &Store,
 ) -> Option<(HashMap<String, Known>, Store)> {
@@ -1041,6 +1054,7 @@ fn landing_env(
     }
     let ArmLanding { writes, reads, clears, .. } = landing;
     loop_entry_forget(writes, reads, &[], *clears, &mut lenv, &mut lstore);
+    liveness::enter_landing(w, folder, landing, arm, &mut lenv, &mut lstore);
     Some((lenv, lstore))
 }
 

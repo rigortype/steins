@@ -91,6 +91,7 @@ mod enum_case_domain;
 mod exhaustiveness;
 mod existence_guard;
 mod method_exists_builtin;
+mod fact_liveness;
 mod false_arm_strip;
 mod float_boundary_coercion;
 mod fold_allowlist_growth;

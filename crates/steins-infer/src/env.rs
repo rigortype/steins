@@ -748,6 +748,13 @@ pub(crate) struct Store {
     /// throws, and neither reads the slot the fact describes. A constant of the walk:
     /// a join keeps the first side's.
     pub(crate) reader: Option<String>,
+    /// **Exposed names** (ADR-0110): the locals a reference to whose cell may be held
+    /// outside the frame's code, a by-reference parameter from entry and a name a callee
+    /// may have kept from the call on. Any foreign run may rewrite one, so
+    /// [`crate::liveness`] forgets their facts after each. An assignment writes through the
+    /// reference, so neither [`Self::release`] nor [`Self::clear`] ends it; `unset($v)`
+    /// does. A join takes the union.
+    pub(crate) exposed: HashSet<String>,
 }
 
 /// A condition a variable holds the result of (see [`Store::guard_vars`]).
@@ -2303,6 +2310,10 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
         reader: std::iter::once(first)
             .chain(rest.iter().copied())
             .find_map(|s| s.reader.clone()),
+        exposed: rest.iter().fold(first.exposed.clone(), |mut all, s| {
+            all.extend(s.exposed.iter().cloned());
+            all
+        }),
     }
 }
 
