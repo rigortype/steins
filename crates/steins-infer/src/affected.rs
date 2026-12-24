@@ -12,13 +12,14 @@
 //!          ∪ ( every file, if a whole-universe verdict moved )
 //! ```
 //!
-//! The fourth leg is not here: it is the [`crate::walk_plan::UniverseVerdict`]
-//! digest, compared against the one the artifact carries, and a mismatch means
-//! the orchestrator never asks this module anything. What is here is the first
-//! three, plus two refinements the pinned list does not spell and soundness
-//! needs: the inheritance closure (see *Inheritance* and *What moves a question
-//! over descendants*) and the removal seed (see *The delta leg and the
-//! descent*).
+//! The third leg has the bound for an edit that moved no declaration, and none
+//! for one that did (*How far the closure goes*, below). The fourth leg is not
+//! here: it is the [`crate::walk_plan::UniverseVerdict`] digest, compared
+//! against the one the artifact carries, and a mismatch means the orchestrator
+//! never asks this module anything. What is here is the first three, plus two
+//! refinements the pinned list does not spell and soundness needs: the
+//! inheritance closure (see *Inheritance* and *What moves a question over
+//! descendants*) and the removal seed (see *The delta leg and the descent*).
 //!
 //! ## What a walk of F reads, and which leg answers for it
 //!
@@ -106,33 +107,58 @@
 //! F* can move what G's walk concludes. F is a delta hit; G is not, and G's own
 //! footprint never mentions the name.
 //!
-//! Almost always the ordinary closure already answers for that, and the reason
-//! is worth stating because it is what keeps this leg cheap. A resolution moves
-//! because some file changed, and that file is the one *declaring* the name — so
-//! F, which names it, has an edge straight to it, and G reaches it through F at
-//! one hop more. An added declaration, a promotion, an ambiguity demotion: all
-//! of them leave the moved declaration standing in a changed file, and all of
-//! them are covered without a seed.
+//! The ordinary closure answers for that, as long as it does not stop at F. A
+//! resolution moves because some file changed, and that file is the one
+//! *declaring* the name — so F, which names it, has an edge straight to it, and
+//! G reaches it through F at one hop more. An added declaration, a promotion,
+//! an ambiguity demotion: all of them leave the moved declaration standing in a
+//! changed file, and all of them are covered without a seed.
 //!
-//! The exception is **removal**. A deleted file has no slot in this run's
-//! universe at all, so it can never be in `changed`, and a name nothing declares
-//! any more is an edge to nowhere: F's own hit is the only trace of it, and G is
-//! invisible. So a delta hit seeds the descent closure when the key it hit on
-//! resolves to **no** declaring file at all — which is a deleted file, a deleted
-//! or renamed declaration, a removed package, and nothing else. It is empty for
-//! every edit that only adds or modifies, so the leg costs nothing until it is
-//! needed.
+//! **F is a hit and an edge at once, and the edge has to be followed** (issue
+//! #1316). Every file naming an edited declaration is a delta hit, so a closure
+//! that takes an affected file for a finished one ends at the first hop of
+//! every real edit: `$o = mk(); $o->doc();` replays when `doc()` leaves the
+//! class `mk()` returns, because `mk`'s file names the class and this one does
+//! not. So the closure runs on from the edit's seeds whatever the delta already
+//! hit. What G reads of the class is a declaration it comes to through F's, and
+//! *The file asking never names the class* below has the ways.
 //!
-//! **What it does not cover, stated rather than assumed**: a name declared
-//! *twice* that loses one copy still resolves, so its namer keeps an edge, but
-//! that edge may reach the surviving declaration rather than the departed one,
-//! and a caller one descent above is then missed. Seeding every delta hit closes
-//! that too and costs the whole leg: on `nikic/PHP-Parser` one permanently
-//! ambiguous class (`Internal\TokenPolyfill`, declared twice under a version
-//! guard) rides every edit's delta through the wholesale ambiguity concession,
-//! and seeding on it walked 313 of 341 files where this leg walks 14. The
-//! residue is the delta leg's own granularity, not this closure's, and belongs
-//! with issue #510's line of work rather than here.
+//! **Only for a declaration that moved.** The names a changed file declares are
+//! in the delta whatever the edit was, so following every hit would walk most
+//! of a project for a comment in some files. A file whose class-likes, functions and
+//! constants say what they said ([`moved_declarations`],
+//! [the surfaces](crate::class_surface)) keeps its hits as ends. What a file
+//! writes once and every body in it is read under counts as said: its
+//! `strict_types`, its namespace, its imports of classes, functions and
+//! constants, and the condition a declaration stands under. A file-level
+//! `return`, `declare(ticks)` and an encoding change nothing another file reads.
+//!
+//! The one shape with no edge at all is **removal**. A deleted file has no slot
+//! in this run's universe, so it can never be in `changed`, and a name nothing
+//! declares any more is an edge to nowhere: F's own hit is the only trace of
+//! it, and G is invisible. So a delta hit seeds the descent closure when the
+//! key it hit on resolves to **no** declaring file at all — which is a deleted
+//! file, a deleted or renamed declaration, a removed package, and nothing else.
+//! It is empty for every edit that only adds or modifies, so the leg costs
+//! nothing until it is needed.
+//!
+//! A name declared *twice* that loses one copy, or gains one, still resolves to
+//! a file, and it may be the one that did not move. That file is then a seed
+//! beside the edited one: the names a moved file declares on one side of the
+//! edit only are looked up for their other declarations. Seeding every delta
+//! hit would close that too and cost the whole leg: on `nikic/PHP-Parser` one
+//! permanently ambiguous class (`Internal\TokenPolyfill`, declared twice under a
+//! version guard) rides every edit's delta through the wholesale ambiguity
+//! concession, and seeding on it walked 313 of 341 files where this leg walks 14.
+//!
+//! **What it does not cover, stated rather than assumed**: a *body* that moved,
+//! two descents down. G descends through F into the edited body and reports
+//! there, with its line, and G is not walked when the edit moved no
+//! declaration, by its text or by its position. The call-graph rule at the top
+//! promises it, and the closure does not keep it where F names what it calls.
+//! Keeping it costs every edit, a comment's included, what an edited
+//! declaration costs: `Helper\Table` of `symfony/console` would go from 3 of 359
+//! files to 173 for a touch.
 //!
 //! ## The footprint
 //!
@@ -144,6 +170,9 @@
 //! today: an unqualified call in a namespace tries `Ns\f` and then global `f`,
 //! and both candidates go in, because a definition appearing at either is a
 //! resolution that moved.
+//!
+//! **Not emitted**: a function named as a value, `f(...)`, `f(1, ?)` or a string
+//! that is called. A file whose only mention of `f` is one of these has no edge to it.
 //!
 //! **No `m:` key at all** (issue #513). A method name is not a delta key — a
 //! shard carries no method table, by `PackageShard`'s own documented design —
@@ -197,7 +226,7 @@
 //! ancestors too; backwards, the origins of an affected file X are the files
 //! naming any class that descends from one of X's. The expansion costs no hop —
 //! a chain walk is not a descent — so it runs inside each of the
-//! [`MAX_BINDING_DEPTH`] hops rather than consuming them, and a call chain of
+//! closure's hops rather than consuming them, and a call chain of
 //! length k is still covered at k hops however deep the class hierarchies under
 //! it are.
 //!
@@ -210,6 +239,27 @@
 //! passes through), so the closure reaches Widget's file one hop later than a
 //! name edge would have. `an_untyped_receiver_still_reaches_the_class_its_walk_resolves`
 //! pins it.
+//!
+//! **How far the closure goes** depends on what moved. A *declaration* that
+//! moved is followed until no file is left to add. Calls nest at most
+//! [`MAX_BINDING_DEPTH`] deep, and that bounds how many bodies are open at once,
+//! not how many files stand between the asker and what it reads: calls that
+//! follow one another in one body each start from the same depth. With final
+//! classes `F1` to `Fn`, where `Fi::mk()` returns `new F(i+1)` and the last
+//! returns `new K`, a body that writes `$a = new F1; $b = $a->mk(); ...` holds
+//! a `K` after `n` such calls, one inside no other, and names only `F1`. What
+//! `K` declares is then `n + 1` edges away, on top of the calls that led to the
+//! body, for any `n` a file has room for. So no constant is sound here.
+//!
+//! The closure ends all the same: a file is expanded once, however many ways
+//! lead back to it, so two files that call each other or a class that returns
+//! itself add nothing the second time.
+//!
+//! An edit that moved *no* declaration keeps the descent's bound, which is how
+//! deep in nested calls a body can stand and still be walked. It is not a claim
+//! that every reader of a body is within it: that leg ends at the delta's hits,
+//! and what it misses by either is the residue stated under *The delta leg and
+//! the descent*.
 //!
 //! ## Inheritance
 //!
@@ -310,12 +360,35 @@
 //! | class moved to another file | delta | `had`, then, and supertype, now | `names` | the same |
 //! | class declared twice, or no longer | delta | `names` by its other declaration, then up, now | `names` by a class inheriting it | the same |
 //! | an unresolvable ancestor appears or goes away | delta | downward then up, now | the same | the same |
-//! | a line, a comment, a method's body | caller | supertype, now (over-approximation) | not walked: no declaration moved (the clone window's residue, #1315, is above) | not walked |
+//! | a line, a comment, a method's body | caller, one hop | supertype, now (over-approximation) | not walked: no declaration moved (the clone window's residue, #1315, is above) | not walked |
 //!
 //! The kind of fact asked (a method, a property, a constant, a `@method` or `@property`
 //! tag, `__call` or `__get`, the set of descendants) makes no difference to a row: each is
 //! read off the same declarations, and the leg is about files. `tests/it/warm_generation.rs`
 //! runs the rows, each forwards and back.
+//!
+//! *The file asking never names the class.* It comes to a value of the class through a
+//! declaration in a third file, `mk`, and what moved is the class: any row above, or the
+//! class itself being the type asked about. The leg is one for every way: `mk`'s file
+//! names the class and is a hit, and the closure goes on to its callers.
+//!
+//! | the asker comes to the class through | a finding moves with it today | edges from the asker |
+//! |---|---|---|
+//! | a function's native return type, nullable or not; its `@return` | yes | asker, `mk`, class |
+//! | a method's return type, static or not | yes | asker, `mk`'s class, class |
+//! | a function that returns what another returns | yes | asker, `mk`, class |
+//! | `static` returned by a parent's method | yes | asker, class, parent: by the chain, never a hit |
+//! | any of these with the member on a parent, a trait or an alias of the class, or a class below it | yes | asker, `mk`, class; the class is a seed by the table above |
+//! | a function `mk` calls, whose signature moved | yes, reported in `mk`'s file by the asker | asker, `mk`, function |
+//! | what `mk`'s body returns, undeclared | no | asker, `mk`, class |
+//! | a property's type, native, promoted or `@var` | no | asker, the property's class, class |
+//! | a parameter of a callee, a callable's parameter, a value handed on | no | asker, callee, class |
+//! | a closure's return type | no | asker, `mk`, class |
+//! | an enum case in a class constant or a global one | no | asker, the constant's file, enum |
+//! | a template's bound or argument | no | asker, the generic class, class |
+//!
+//! The rows that move no finding are followed all the same, so a reading that is added
+//! needs no leg.
 //!
 //! *A class with no edge to any of it.* A class-like whose hierarchy leaves the project at
 //! a name nothing declares, or that is declared twice, may be below anything, and while one
@@ -448,22 +521,52 @@ pub(crate) fn affected_files(inputs: &AffectedInputs<'_>) -> HashSet<usize> {
     //   one leg an edit takes to a class it shares no name with;
     // * the delta hits on a name this universe no longer declares — the
     //   removal case, argued under *The delta leg and the descent*.
-    let below = moved_descendants(inputs, &decls, &subtypes);
-    let mut seeds = closure(&inherits, &below, usize::MAX);
+    //
+    // The seeds of a declaration that moved are kept apart from those of a file that only
+    // moved: the first carry their callers past a delta hit (*The delta leg and the
+    // descent*).
+    let declared = moved_declarations(inputs, &decls);
+    let mut below = moved_descendants(inputs, &decls, &subtypes);
+    below.extend(declared.iter().flatten());
+    let mut told = closure(&inherits, &below, usize::MAX);
+    if let Some(declared) = &declared {
+        told.extend(closure(&subtypes, declared, usize::MAX));
+        told.extend(undeclared_hits.iter().copied());
+    }
+    told.extend(obstruction_moved(inputs.facts, inputs.moved, inputs.catalog));
+
+    let mut seeds = closure(&inherits, &inputs.changed, usize::MAX);
     seeds.extend(closure(&subtypes, &inputs.changed, usize::MAX));
-    seeds.extend(obstruction_moved(inputs.facts, inputs.moved, inputs.catalog));
     seeds.extend(undeclared_hits);
+    seeds.extend(told.iter().copied());
     affected.extend(seeds.iter().copied());
 
-    // Then the descent closure, backwards, bounded by the depth the binding
-    // descent itself stops at. Each hop first closes its frontier **downwards**
-    // through the inheritance graph, because a file naming class `A` reads
-    // `A`'s whole ancestor chain: backwards from an affected file, the origins
-    // are the files naming any of its subtypes. That expansion costs no hop —
-    // a chain walk is not a descent — so it runs inside each one.
+    let hits = affected.clone();
+    affected.extend(callers_of(seeds, &callers, &subtypes, &hits, Some(MAX_BINDING_DEPTH)));
+    affected.extend(callers_of(told, &callers, &subtypes, &HashSet::new(), None));
+    affected
+}
+
+/// The callers closure, backwards from `seeds` over at most `bound` name edges, or over all
+/// there are with `None` (*How far the closure goes* in the module docs); a file in `ends` is
+/// reached and its own callers are not. Each hop first closes its frontier **downwards**
+/// through the inheritance graph, because a file naming class `A` reads `A`'s whole ancestor
+/// chain: backwards from an affected file, the origins are the files naming any of its
+/// subtypes. That expansion costs no hop — a chain walk is not a descent — so it runs inside
+/// each one. A file is expanded once, so a cycle of either edge ends.
+fn callers_of(
+    seeds: HashSet<usize>,
+    callers: &[Vec<usize>],
+    subtypes: &[Vec<usize>],
+    ends: &HashSet<usize>,
+    bound: Option<usize>,
+) -> HashSet<usize> {
+    let mut reached: HashSet<usize> = seeds.clone();
     let mut targets: HashSet<usize> = HashSet::new();
     let mut frontier: Vec<usize> = seeds.into_iter().collect();
-    for _ in 0..MAX_BINDING_DEPTH {
+    let mut hops = 0;
+    while !frontier.is_empty() && bound.is_none_or(|bound| hops < bound) {
+        hops += 1;
         let mut fresh: Vec<usize> = Vec::new();
         let mut stack = frontier;
         while let Some(node) = stack.pop() {
@@ -475,17 +578,44 @@ pub(crate) fn affected_files(inputs: &AffectedInputs<'_>) -> HashSet<usize> {
         let mut next: Vec<usize> = Vec::new();
         for node in fresh {
             for &caller in &callers[node] {
-                if affected.insert(caller) {
+                if reached.insert(caller) && !ends.contains(&caller) {
                     next.push(caller);
                 }
             }
         }
-        if next.is_empty() {
-            break;
-        }
         frontier = next;
     }
-    affected
+    reached
+}
+
+/// The files that declare another thing than they did, or `None` when the edit moved no
+/// declaration anywhere: every moved file but those whose class-likes, functions and
+/// constants say what they said, and with them the other declarations of a name one of them
+/// started or stopped declaring, which is another resolution of that name.
+fn moved_declarations(inputs: &AffectedInputs<'_>, decls: &DeclTable) -> Option<HashSet<usize>> {
+    let mut still: HashSet<usize> = HashSet::new();
+    let mut names: HashSet<u64> = HashSet::new();
+    for moved in inputs.moved {
+        let new = moved.now.map(|slot| &inputs.facts[slot]);
+        if let (Some(old), Some(new)) = (&moved.old, new)
+            && same_classes(old, new)
+            && old.signatures == new.signatures
+            && old.declares == new.declares
+        {
+            still.extend(moved.now);
+            continue;
+        }
+        let side = |facts: Option<&FileFacts>| -> HashSet<u64> {
+            facts.iter().flat_map(|facts| facts.declares.iter().copied()).collect()
+        };
+        names.extend(side(moved.old.as_ref()).symmetric_difference(&side(new)));
+    }
+    let mut out: HashSet<usize> = inputs.changed.difference(&still).copied().collect();
+    if out.is_empty() && inputs.moved.len() == still.len() {
+        return None;
+    }
+    out.extend(names.iter().filter_map(|name| decls.files_of(*name)).flatten());
+    Some(out)
 }
 
 /// The files whose supertypes are seeds: every file holding a class whose chain the edit
@@ -535,7 +665,6 @@ fn moved_descendants(
         from.extend((0..inputs.facts.len()).filter(|&file| inherits_moved(&inputs.facts[file])));
     }
     let mut below = closure(subtypes, &from, usize::MAX);
-    below.extend(inputs.changed.iter().copied());
     below.extend(had.iter().filter_map(|key| decls.files_of(*key)).flatten());
     below
 }
@@ -1081,6 +1210,76 @@ mod tests {
         out
     }
 
+    /// The ways a file comes to a class it never names, each through a declaration in a
+    /// third file (`mk`), over an edit of what the class declares. `ask` reaches it whether
+    /// or not a walk reads a type there today; an edit of a body leaves the reach as it was.
+    #[test]
+    fn a_class_reached_through_another_file_is_followed_to_the_asker() {
+        let doc = "public function doc(): void { f(1); }";
+        for (way, mk, ask) in [
+            ("function return", "function mk(): K { }", "mk()"),
+            ("docblock return", "/** @return K */ function mk() { }", "mk()"),
+            ("body", "function mk() { return new K; }", "mk()"),
+            ("method return", "class F { function mk(): K { } }", "(new F)->mk()"),
+            ("property type", "class F { public K $k; }", "(new F)->k"),
+            ("property docblock", "class F { /** @var K */ public $k; }", "(new F)->k"),
+            ("promoted property", "class F { function __construct(public K $k) {} }", "F::f()->k"),
+            ("parameter of a callee", "function mk(K $k): void { }", "mk($x)"),
+            ("callable parameter", "/** @param callable(K): void $f */ function mk($f) { }", "mk(fn ($k) => $k)"),
+            ("closure return", "/** @return \\Closure(): K */ function mk() { }", "mk()()"),
+            ("closure in the body", "function mk() { return fn (): K => k(); }", "mk()()"),
+            ("static in a parent", "class F extends K { }", "F::make()"),
+            ("enum case in a constant", "class F { const A = K::A; }", "F::A"),
+            ("global constant", "const F = K::A;", "F"),
+            ("template bound", "/** @template T of K */ class F { /** @return T */ function mk() { } }", "(new F)->mk()"),
+            ("template argument", "/** @extends Box<K> */ class F { }", "(new F)->get()"),
+        ] {
+            let mk = format!("<?php {mk}\n");
+            let ask = format!("<?php function ask() {{ $o = {ask}; $o->doc(); }}\n");
+            let top = Some("<?php function top() { ask(); }\n");
+            let alone = Some("<?php function alone(): int { return 7; }\n");
+            let k = |body: &str| format!("<?php class K {{ {body} }}\n");
+            let walked = |old: &str, new: &str| {
+                walked_after(&[
+                    ("k", Some(old), Some(new)),
+                    ("mk", Some(&mk), Some(&mk)),
+                    ("ask", Some(&ask), Some(&ask)),
+                    ("top", top, top),
+                    ("alone", alone, alone),
+                ])
+            };
+            assert_eq!(walked(&k(doc), &k("")), ["ask", "k", "mk", "top"], "{way}");
+            assert_eq!(walked(&k(""), &k(doc)), ["ask", "k", "mk", "top"], "{way}, back");
+            let body = walked(&k(doc), &k(&doc.replace("f(1)", "f(2)")));
+            // `F` below `K` puts `ask` a hop from the edit rather than behind a hit.
+            let through_a_hit = way != "static in a parent";
+            assert_eq!(!body.contains(&"top"), through_a_hit, "{way}: {body:?}");
+            assert!(!body.contains(&"alone"), "{way}: {body:?}");
+        }
+    }
+
+    /// A name that gains or loses one of two declarations is another resolution: the callers
+    /// of whoever names it are walked, whichever file holds the declaration that stands.
+    #[test]
+    fn a_second_declaration_is_followed_to_the_asker() {
+        let two = Some("<?php class K { } function h() { }\n");
+        for (one, mid) in [
+            ("<?php class K { function doc() { } }\n", "<?php function mk(): K { }\n"),
+            ("<?php function h(int $x) { }\n", "<?php function mk() { h(1); }\n"),
+        ] {
+            let ask = Some("<?php function ask() { mk(); }\n");
+            for (old, new) in [(two, None), (None, two)] {
+                let out = walked_after(&[
+                    ("one", Some(one), Some(one)),
+                    ("two", old, new),
+                    ("mk", Some(mid), Some(mid)),
+                    ("ask", ask, ask),
+                ]);
+                assert!(out.contains(&"ask"), "{mid}: {out:?}");
+            }
+        }
+    }
+
     /// A changed file that stops extending a class is still an edit to that class's
     /// descendants, for whoever names the class or one above it.
     #[test]
@@ -1133,21 +1332,52 @@ mod tests {
         assert_eq!(body, ["below", "p"]);
     }
 
-    /// The depth bound is the descent's: a chain longer than
-    /// `MAX_BINDING_DEPTH` stops being pulled in, which is exactly where the
-    /// descent stops looking.
+    /// An edit of a body is followed as deep as calls nest, and one of a declaration as far
+    /// as files name each other.
     #[test]
-    fn the_call_graph_closure_stops_at_the_binding_depth() {
+    fn only_a_declaration_is_followed_past_the_binding_depth() {
         let mut sources: Vec<String> =
             vec!["<?php function f0(): int { return 1; }\n".to_owned()];
-        for i in 1..=MAX_BINDING_DEPTH + 2 {
+        for i in 1..=3 * MAX_BINDING_DEPTH {
             sources.push(format!("<?php function f{i}(): int {{ return f{}(); }}\n", i - 1));
         }
         let refs: Vec<&str> = sources.iter().map(String::as_str).collect();
         let t = trees(&refs);
-        let out = affected(&t, &[0], &[]);
-        assert_eq!(out.len(), MAX_BINDING_DEPTH + 1, "{out:?}");
-        assert!(!out.contains(&(MAX_BINDING_DEPTH + 1)));
+        let f0 = "<?php function f0(): int { return 2; }\n";
+        let walked = |old| {
+            let facts: Vec<FileFacts> =
+                t.iter().map(|tree| FileFacts::from_tree("t.php", tree)).collect();
+            let old = Some(FileFacts::from_tree("t.php", &SourceTree::parse(old)));
+            let inputs = AffectedInputs {
+                facts: &facts,
+                changed: HashSet::from([0]),
+                delta: HashSet::new(),
+                moved: &[MovedFile { now: Some(0), old }],
+                catalog: CATALOG,
+            };
+            affected_files(&inputs).len()
+        };
+        assert_eq!(walked(f0), MAX_BINDING_DEPTH + 1, "a body");
+        assert_eq!(walked("<?php function f0(): string { return 2; }\n"), t.len());
+    }
+
+    /// Files that name each other, by a call, a return type or a class of their own, are
+    /// followed once, and whoever stands past the cycle is reached.
+    #[test]
+    fn a_cycle_ends_the_closure_and_hides_nobody() {
+        let k = "<?php class K { function me(): K { return ping(); } }\n";
+        let ping = Some("<?php function ping(): K { return pong(); }\n");
+        let pong = Some("<?php class L extends K { } function pong(): L { return ping(); }\n");
+        let out = Some("<?php function out() { pong(); }\n");
+        let alone = Some("<?php function alone(): int { return 7; }\n");
+        let walked = walked_after(&[
+            ("k", Some(k), Some("<?php class K { function me(): ?K { return ping(); } }\n")),
+            ("ping", ping, ping),
+            ("pong", pong, pong),
+            ("out", out, out),
+            ("alone", alone, alone),
+        ]);
+        assert_eq!(walked, ["k", "out", "ping", "pong"]);
     }
 
     /// The delta leg: an untouched file whose footprint names a delta key is

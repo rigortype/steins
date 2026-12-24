@@ -114,7 +114,7 @@ use steins_syntax::{DynamismKind, IncludePath, RetHintKind, ScopeOwner, SourceTr
 #[cfg(not(target_arch = "wasm32"))]
 use crate::affected::{alias_key_edges, declared_keys, footprint_keys, inherit_keys};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::class_surface::class_surface;
+use crate::class_surface::{class_surface, signatures};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::hierarchy::Hierarchy;
 use crate::purity::EffectOwnRow;
@@ -193,6 +193,8 @@ pub(crate) struct FileFacts {
     /// (`class_surface.rs`): equal on both sides of an edit that moves no member, edge or
     /// modifier.
     pub(crate) surface: u64,
+    /// The same for the functions and constants it declares (`class_surface.rs`).
+    pub(crate) signatures: u64,
     /// What the file says of the class hierarchy, by name (`hierarchy.rs`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) hierarchy: Hierarchy,
@@ -319,6 +321,7 @@ impl FileFacts {
             declares: declared_keys(tree),
             inherits: inherit_keys(tree),
             surface: class_surface(tree),
+            signatures: signatures(tree),
             hierarchy: Hierarchy::from_tree(tree),
             alias_edges: alias_key_edges(tree),
             shard,
@@ -557,6 +560,7 @@ struct StoredFacts {
     #[serde(with = "packed_keys")]
     inherits: Vec<u64>,
     surface: u64,
+    signatures: u64,
     hierarchy: Hierarchy,
     #[serde(with = "packed_keys")]
     alias_edges: Vec<u64>,
@@ -694,6 +698,7 @@ pub(crate) fn facts_payload(facts: &FileFacts) -> Vec<u8> {
         declares: facts.declares.clone(),
         inherits: facts.inherits.clone(),
         surface: facts.surface,
+        signatures: facts.signatures,
         hierarchy: facts.hierarchy.clone(),
         alias_edges: alias,
         shard: facts.shard.clone(),
@@ -781,6 +786,7 @@ pub(crate) fn read_facts(bytes: &[u8]) -> Result<FileFacts, Miss> {
         declares: stored.declares,
         inherits: stored.inherits,
         surface: stored.surface,
+        signatures: stored.signatures,
         hierarchy: stored.hierarchy,
         alias_edges: alias.chunks(2).map(|p| (p[0], p[1])).collect(),
         shard: stored.shard,

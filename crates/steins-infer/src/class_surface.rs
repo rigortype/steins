@@ -62,11 +62,47 @@ pub(crate) fn class_surface(tree: &SourceTree) -> u64 {
     key_hash(&out)
 }
 
-/// The class imports in force at `offset`, in a stable order.
+/// What the file declares outside its class-likes and a file that only comes to it through
+/// another can read, hashed (issue #1316): every function's docblock, parameters, return
+/// type and flags, and every global constant with its value where it is a literal, which is
+/// where one is read. A function's body is not in it.
+///
+/// What a file writes once for all its bodies is: `strict_types`, which decides how each
+/// of them passes an argument and returns a value, and with every declaration the
+/// namespace and the imports it stands under.
+pub(crate) fn signatures(tree: &SourceTree) -> u64 {
+    let mut out = format!("{}\0", tree.has_strict_types());
+    for f in tree.functions() {
+        let envelope = f.effect_envelope.as_ref().map(|envelope| &envelope.labels);
+        let _ = write!(
+            out,
+            "\0function {} {} {} {envelope:?}\0{}\0",
+            f.fqn,
+            f.conditional,
+            f.no_discard,
+            f.docblock.as_deref().unwrap_or_default(),
+        );
+        imports(tree, f.span.start, &mut out);
+        text(tree, Span { start: f.span.start, end: f.body_span.start }, &mut out);
+    }
+    for constant in tree.global_const_decls() {
+        let (fqn, value) = (&constant.fqn, &constant.value);
+        let _ = write!(out, "\0const {fqn} {} {value:?}\0", constant.conditional);
+        imports(tree, constant.span.start, &mut out);
+        text(tree, constant.span, &mut out);
+    }
+    key_hash(&out)
+}
+
+/// The class, function and constant imports in force at `offset`, in a stable order.
 fn imports(tree: &SourceTree, offset: u32, out: &mut String) {
-    let imports: BTreeMap<&String, &String> = tree.ctx_at(offset).class_imports.iter().collect();
-    for (alias, target) in imports {
-        let _ = write!(out, "{alias}={target}\0");
+    let ctx = tree.ctx_at(offset);
+    for imports in [&ctx.class_imports, &ctx.fn_imports, &ctx.const_imports] {
+        let imports: BTreeMap<&String, &String> = imports.iter().collect();
+        for (alias, target) in imports {
+            let _ = write!(out, "{alias}={target}\0");
+        }
+        out.push('\0');
     }
 }
 
@@ -133,6 +169,42 @@ mod tests {
             assert_eq!(surface(&edited), surface(base), "{from} -> {to}");
         }
         assert_eq!(surface("<?php function f() {}"), surface("<?php echo 1;"));
+    }
+
+    /// A function's declaration and a constant's value move the signatures; a body, a
+    /// comment and a class do not.
+    #[test]
+    fn a_function_moves_the_signatures_and_its_body_does_not() {
+        let of = |src: &str| signatures(&SourceTree::parse(src));
+        let base = "<?php\nnamespace A;\nuse B\\C;\n/** @return C */\nfunction f(C $c): int { return 1; }\nconst K = 1;\ndefine('L', 1);\nclass P {}\n";
+        for (from, to) in [
+            ("namespace A;", "namespace Z;"),
+            ("use B\\C;", "use D\\C;"),
+            ("use B\\C;", "use B\\C; use function B\\g;"),
+            ("use B\\C;", "use B\\C; use const B\\V;"),
+            ("<?php", "<?php declare(strict_types=1);"),
+            ("@return C", "@return ?C"),
+            ("function f", "function g"),
+            ("C $c", "?C $c"),
+            ("C $c", "C $c = null"),
+            ("): int", "): ?int"),
+            ("): int", ")"),
+            ("const K = 1", "const K = 2"),
+            ("'L', 1", "'L', 2"),
+            ("/** @return C */", "/** @return C */ #[\\NoDiscard]"),
+        ] {
+            let edited = base.replacen(from, to, 1);
+            assert_ne!(edited, base, "{from} is in the fixture");
+            assert_ne!(of(&edited), of(base), "{from} -> {to}");
+        }
+        for (from, to) in [
+            ("return 1;", "\n// note\n return 2;"),
+            ("class P {}\n", "class P { public $p; }\n// x\n"),
+        ] {
+            let edited = base.replacen(from, to, 1);
+            assert_ne!(edited, base, "{from} is in the fixture");
+            assert_eq!(of(&edited), of(base), "{from} -> {to}");
+        }
     }
 
     /// An anonymous class counts whole, wherever it is written, and so does a class-like
