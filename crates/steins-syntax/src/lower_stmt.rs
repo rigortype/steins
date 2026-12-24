@@ -1098,7 +1098,8 @@ pub(crate) fn header_of(exprs: &[&Expression<'_>]) -> Header {
     let nodes: Vec<Node<'_, '_>> = exprs.iter().map(|e| Node::Expression(e)).collect();
     let uses = uses_of(&nodes);
     let read_positions = read_positions_of_exprs(exprs, &kind);
-    if read_positions.is_none() && uses.is_none() {
+    let has_terminator = nodes.iter().any(subtree_has_function_exit);
+    if read_positions.is_none() && uses.is_none() && !has_terminator {
         return Header::none(span);
     }
     let mut invalidated = Vec::new();
@@ -1126,6 +1127,7 @@ pub(crate) fn header_of(exprs: &[&Expression<'_>]) -> Header {
         guards,
         read_positions,
         uses,
+        has_terminator,
         ..Stmt::lowered(kind, invalidated)
     };
     Header { span, eval: Some(Box::new(stmt)) }

@@ -4376,8 +4376,8 @@ pub struct ReadPosition {
 /// such a statement does to the env: a no-op kind ([`StmtKind::Echo`] with no calls)
 /// carrying the header's read positions, its guard regions, the names it may rebind and
 /// the calls it runs, which are exactly what the read-position consumers read off a
-/// statement, and [`Stmt::uses`]. `None` when the header records neither a read position
-/// nor a use of a local.
+/// statement, [`Stmt::uses`] and [`Stmt::has_terminator`]. `None` when the header records
+/// neither a read position nor a use of a local, and holds no exit.
 /// `span` is the header's own extent (from its first expression to its last), always set:
 /// a header after a condition decided true is marked dead by it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -4393,6 +4393,12 @@ impl Header {
     #[must_use]
     pub fn none(span: Span) -> Header {
         Header { span, eval: None }
+    }
+
+    /// Whether evaluating the header may leave the function: `if ($ok ?? throw $e)`.
+    #[must_use]
+    pub fn may_exit(&self) -> bool {
+        self.eval.as_deref().is_some_and(|s| s.has_terminator)
     }
 }
 
