@@ -38,7 +38,7 @@ use steins_contract::ContractTy;
 use steins_domain::{Fact, Tail, Val};
 use steins_syntax::{
     ArmLanding, Callee, CondExpr, Handed, HandedSlot, HandedTo, Header, LocalUse, NameRef, Param,
-    Receiver, Scope, SlotTo, Span, Stmt, StmtKind,
+    Receiver, Scope, SlotTo, SourceTree, Span, Stmt, StmtKind,
 };
 
 use crate::by_value::{is_assert_read_site, is_dump_read_site};
@@ -838,19 +838,8 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(edge) = tree.anonymous_class_edges().iter().find(|e| e.span == span) else {
             return Passing::Kept;
         };
-        let takes = |params: &[Param]| match filled(params, slot) {
-            Some(_) => Passing::Kept,
-            None => Passing::ByValue,
-        };
-        for r in &edge.used_traits {
-            let Some((file, cd)) = cx.find_class(&tree.resolve_class_fqn(r)) else {
-                return Passing::Kept;
-            };
-            match cx.held_method(file, cd, "__construct") {
-                Err(_) => return Passing::Kept,
-                Ok(Some(m)) => return takes(&m.decl.params),
-                Ok(None) => {}
-            }
+        if let Some(passing) = self.trait_constructor(tree, &edge.used_traits, slot) {
+            return passing;
         }
         let mut next = edge.parent.as_ref().map(|r| tree.resolve_class_fqn(r));
         let mut seen = HashSet::new();
@@ -865,12 +854,44 @@ impl<'r, 'a> Reader<'r, 'a> {
             };
             match cx.held_method(file, cd, "__construct") {
                 Err(_) => return Passing::Kept,
-                Ok(Some(m)) => return takes(&m.decl.params),
+                Ok(Some(m)) => return kept_or_by_value(&m.decl.params, slot),
                 Ok(None) => {}
             }
             next = cd.parent.as_ref().map(|r| cx.units[file].tree.resolve_class_fqn(r));
         }
         Passing::ByValue
+    }
+
+    /// How the constructor the traits `used` in `tree` bring takes the argument, `None` where
+    /// they bring none. [`Cx::held_method`] answers for a trait's own methods only, since a
+    /// trait is composed in its importers, so the traits a trait uses are read here.
+    fn trait_constructor(
+        &self,
+        tree: &'a SourceTree,
+        used: &'a [NameRef],
+        slot: &HandedSlot,
+    ) -> Option<Passing> {
+        let cx = self.cx;
+        let mut seen = HashSet::new();
+        let mut open: Vec<(&SourceTree, &NameRef)> = used.iter().map(|r| (tree, r)).collect();
+        while let Some((tree, r)) = open.pop() {
+            let fqn = tree.resolve_class_fqn(r);
+            if !seen.insert(fqn.to_ascii_lowercase()) {
+                continue;
+            }
+            let Some((file, cd)) = cx.find_class(&fqn) else { return Some(Passing::Kept) };
+            let own = cd.methods.iter().find(|m| m.name.eq_ignore_ascii_case("__construct"));
+            match own {
+                // An abstract one asks for a constructor and brings none.
+                Some(m) if !m.is_abstract => return Some(kept_or_by_value(&m.params, slot)),
+                _ if cd.trait_adapted || cx.member_incomplete(file) => return Some(Passing::Kept),
+                _ => {
+                    let tree: &SourceTree = cx.units[file].tree;
+                    open.extend(cd.used_traits.iter().map(|r| (tree, r)));
+                }
+            }
+        }
+        None
     }
 
     fn function(&self, r: &NameRef, slot: &HandedSlot) -> Passing {
@@ -949,6 +970,14 @@ fn filled<'p>(params: &'p [Param], slot: &HandedSlot) -> Option<&'p Param> {
         HandedSlot::Unknown => params.iter().find(|p| p.by_ref),
     };
     p.filter(|p| p.by_ref)
+}
+
+/// How a constructor whose body is not read takes the argument in `slot`.
+fn kept_or_by_value(params: &[Param], slot: &HandedSlot) -> Passing {
+    match filled(params, slot) {
+        Some(_) => Passing::Kept,
+        None => Passing::ByValue,
+    }
 }
 
 /// What a project callee does with the reference its parameter `p` binds. A variadic one
