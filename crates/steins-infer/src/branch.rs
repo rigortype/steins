@@ -22,9 +22,10 @@ use crate::cond::{eval_cmp, eval_cond, operand_values};
 use crate::conjunct_writes::mask_stale_conjuncts;
 use crate::contract::ProjectIsa;
 use crate::descent::escape_and_sweep_calls;
-use crate::env::{ContractArm, Descent, Known, Store, Stratum, join_envs, val_of};
+use crate::enum_case_guard::{case_arm_verdict, unmodelled_match_cases};
+use crate::env::{CaseProps, ContractArm, Descent, Known, Store, Stratum, join_envs, val_of};
 use crate::existence::{existence_vouch, with_stored_conditions};
-use crate::oneof_guard::{mark_thinned, narrow_side, oneof_guards};
+use crate::oneof_guard::{collect_reads, mark_thinned, narrow_side, oneof_guards};
 use crate::out_params::{check_preg_pattern, seed_out_params, seed_produced_places};
 use crate::predicates::{apply_type_narrowing, pred_holds_on_fact, type_predicate};
 use crate::project::Diagnostic;
@@ -165,7 +166,7 @@ pub(crate) fn walk_if(
     let branch_scoped = cond_branch_scoped_invalidations(w.cx, cond, &invalidated);
     let mut restore: Vec<BranchScopedLanes> = branch_scoped
         .iter()
-        .map(|v| (v.clone(), env.get(v).cloned(), store.contract.get(v).cloned()))
+        .map(|v| (v.clone(), env.get(v).cloned(), store.contract.get(v).cloned(), None))
         .collect();
     for v in invalidated {
         env.remove(&v);
@@ -185,7 +186,10 @@ pub(crate) fn walk_if(
     untested.retain(|v| !guards.iter().any(|g| g.sides.is_some() && &g.var == v));
     let untested_lanes: Vec<BranchScopedLanes> = untested
         .iter()
-        .map(|v| (v.clone(), env.get(v).cloned(), store.contract.get(v).cloned()))
+        .map(|v| {
+            let (arms, case) = (store.contract.get(v).cloned(), store.cases.get(v).cloned());
+            (v.clone(), env.get(v).cloned(), arms, case)
+        })
         .collect();
     // The top-level rebind rule (issue #762): the condition's userland call may
     // have rebound any name of the frame, the presence guard's key included, so
@@ -293,7 +297,7 @@ fn eval_with_suspects(
 /// inside the side passes [`Store::release`] or [`Store::clear`] and drops it, so what
 /// reaches the join is the pre-test value only where the side left the name alone.
 fn keep_suspect(lanes: &[BranchScopedLanes], env: &HashMap<String, Known>, store: &mut Store) {
-    for (name, known, _) in lanes {
+    for (name, known, _, _) in lanes {
         if let Some(k) = known
             && !env.contains_key(name)
         {
@@ -527,6 +531,17 @@ fn collect_unmodelled_tests(
         }
         CondExpr::Not(c) => collect_unmodelled_tests(w, folder, c, env, store, out),
         atom => {
+            // A variable holding an enum case that an undecided atom reads in any way
+            // at all, a property of it or a call taking it included (issue #631).
+            if !store.cases.is_empty() {
+                let mut held = Vec::new();
+                collect_reads(atom, &mut held);
+                held.retain(|v| store.cases.contains_key(v));
+                if !held.is_empty() && atom_verdict(w, folder, atom, env, store) == Certainty::Maybe
+                {
+                    out.extend(held);
+                }
+            }
             let mut reads = Vec::new();
             collect_cond_vars(atom, &mut reads);
             collect_other_operand_reads(atom, &mut reads);
@@ -619,9 +634,9 @@ fn collect_other_operand_reads(atom: &CondExpr, out: &mut Vec<String>) {
     }
 }
 
-/// One name's pre-branch value and declared-arm lanes, held across the branches
-/// a guard decides so [`restore_branch_scoped`] can hand them back.
-type BranchScopedLanes = (String, Option<Known>, Option<Vec<ContractArm>>);
+/// One name's pre-branch value, declared-arm and enum-case lanes, held across the
+/// branches a guard decides so [`restore_branch_scoped`] can hand them back.
+type BranchScopedLanes = (String, Option<Known>, Option<Vec<ContractArm>>, Option<CaseProps>);
 
 /// The sides of an `if` as the join sees them.
 struct Sides<'a> {
@@ -655,11 +670,11 @@ fn hand_back_untested(
         trace_writes(w.cx, sides.else_trace.unwrap_or(&[]), &mut writes);
     }
     let back: Vec<BranchScopedLanes> =
-        untested_lanes.iter().filter(|(name, _, _)| !writes.contains(name)).cloned().collect();
+        untested_lanes.iter().filter(|(name, ..)| !writes.contains(name)).cloned().collect();
     for (benv, bstore) in fell {
         restore_branch_scoped(&back, benv, bstore);
         // Handed back as the base walk does, so no longer suspect.
-        for (name, _, _) in &back {
+        for (name, ..) in &back {
             bstore.suspect.remove(name);
         }
     }
@@ -683,9 +698,15 @@ fn restore_branch_scoped(
     benv: &mut HashMap<String, Known>,
     bstore: &mut Store,
 ) {
-    for (var, known, arms) in restore {
-        if benv.contains_key(var) || bstore.contract.contains_key(var) {
+    for (var, known, arms, case) in restore {
+        if benv.contains_key(var)
+            || bstore.contract.contains_key(var)
+            || bstore.cases.contains_key(var)
+        {
             continue;
+        }
+        if let Some(c) = case {
+            bstore.cases.insert(var.clone(), c.clone());
         }
         if let Some(k) = known {
             benv.insert(var.clone(), k.clone());
@@ -853,64 +874,23 @@ pub(crate) fn walk_match(
     facts: &mut Option<&mut Vec<LineFact>>,
     out: &mut Vec<Diagnostic>,
 ) -> Flow {
-    let poisoned = w.scope.poisoned;
-    let op = if loose { CmpOp::Loose } else { CmpOp::Identical };
-    let subj_vals = operand_values(subject, env, poisoned);
-
-    // 1. Per-arm first-match "taken" certainty (left to right). `earlier_all_no`
-    // tracks whether every earlier arm provably does NOT match; `decided_done`
-    // records a decided match — every later arm and the default become unreachable.
-    let mut takens: Vec<Certainty> = Vec::with_capacity(arms.len());
-    let mut earlier_all_no = true;
-    let mut decided_done = false;
-    for arm in arms {
-        if decided_done {
-            takens.push(Certainty::No); // a prior sure match makes this unreachable
-            // Its conditions are never evaluated either.
-            mark_dead_span(w, arm.head.span);
-            continue;
-        }
-        let cond_k =
-            eval_arm_cond(op, subj_vals.as_deref(), &arm.conditions, env, poisoned);
-        // The arm's conditions are evaluated, in the env the construct is entered with,
-        // unless one decided taken stops the ones after it (ADR-0104's S4 amendment).
-        if cond_k != Certainty::Yes || arm.conditions.len() == 1 {
-            check_header(w, folder, &arm.head, env, store, descent, out.len(), out);
-        }
-        let taken = match cond_k {
-            Certainty::No => Certainty::No,
-            Certainty::Yes if earlier_all_no => {
-                decided_done = true;
-                Certainty::Yes
-            }
-            _ => Certainty::Maybe,
-        };
-        if cond_k != Certainty::No {
-            earlier_all_no = false;
-        }
-        takens.push(taken);
-    }
-    // The default / no-match path: `No` once a decided arm consumed the value;
-    // `Yes` when every arm provably fails to match; else `Maybe`.
-    let no_match_taken = if decided_done {
-        Certainty::No
-    } else if earlier_all_no {
-        Certainty::Yes
-    } else {
-        Certainty::Maybe
-    };
+    let (takens, no_match_taken) =
+        match_takens(w, folder, subject, arms, loose, env, store, descent, out);
 
     // 2. Walk each live arm on a cloned env; record `No` arms dead. `goto_lands`
     // records a live `goto` landing, which carries no env (see `landing_env`).
     let mut fell: Vec<(HashMap<String, Known>, Store)> = Vec::new();
     let mut goto_lands = false;
+    let forgotten = unmodelled_match_cases(w, subject, arms, loose, store);
+    let mut entry = store.clone();
+    entry.cases.retain(|v, _| !forgotten.contains(v));
     for (arm, taken) in arms.iter().zip(&takens) {
         if *taken == Certainty::No {
             mark_dead(w, &[arm.trace.as_slice()]);
             continue;
         }
         let mut benv = env.clone();
-        let mut bclasses = store.clone();
+        let mut bclasses = entry.clone();
         refine_match_arm(subject, &arm.conditions, loose, &mut benv);
         refine_match_arm_enum_case(w, subject, &arm.conditions, loose, &mut bclasses);
         // Tag-based discrimination (ADR-0062 A-G4): a `match`/`switch` on a
@@ -945,7 +925,7 @@ pub(crate) fn walk_match(
                 mark_dead(w, &[dtrace]);
             } else {
                 let mut benv = env.clone();
-                let mut bclasses = store.clone();
+                let mut bclasses = entry.clone();
                 let _ = subtract_no_match_path(w, subject, arms, loose, &mut benv, &mut bclasses);
                 let landed = dlands.and_then(|l| landing_env(w, folder, l, &benv, &bclasses));
                 goto_lands |= dlands.is_some_and(|l| !l.by_level);
@@ -965,7 +945,7 @@ pub(crate) fn walk_match(
             // the identical subtraction, so it runs once regardless of `loose`.
             if no_match_taken != Certainty::No {
                 let mut benv = env.clone();
-                let mut bclasses = store.clone();
+                let mut bclasses = entry.clone();
                 let landed =
                     subtract_no_match_path(w, subject, arms, loose, &mut benv, &mut bclasses);
                 if loose {
@@ -1062,6 +1042,71 @@ fn landing_env(
     let ArmLanding { writes, reads, clears, .. } = landing;
     loop_entry_forget(writes, reads, &[], *clears, &mut lenv, &mut lstore);
     Some((lenv, lstore))
+}
+
+/// Each arm's first-match "taken" certainty, and the default / no-match path's.
+#[allow(clippy::too_many_arguments)]
+fn match_takens(
+    w: &WalkCx,
+    folder: &mut dyn Folder,
+    subject: &CondOperand,
+    arms: &[MatchArmT],
+    loose: bool,
+    env: &HashMap<String, Known>,
+    store: &Store,
+    descent: &Option<Descent<'_>>,
+    out: &mut Vec<Diagnostic>,
+) -> (Vec<Certainty>, Certainty) {
+    let poisoned = w.scope.poisoned;
+    let op = if loose { CmpOp::Loose } else { CmpOp::Identical };
+    let subj_vals = operand_values(subject, env, poisoned);
+
+    // 1. Per-arm first-match "taken" certainty (left to right). `earlier_all_no`
+    // tracks whether every earlier arm provably does NOT match; `decided_done`
+    // records a decided match — every later arm and the default become unreachable.
+    let mut takens: Vec<Certainty> = Vec::with_capacity(arms.len());
+    let mut earlier_all_no = true;
+    let mut decided_done = false;
+    for arm in arms {
+        if decided_done {
+            takens.push(Certainty::No); // a prior sure match makes this unreachable
+            // Its conditions are never evaluated either.
+            mark_dead_span(w, arm.head.span);
+            continue;
+        }
+        let cond_k = case_arm_verdict(w, subject, &arm.conditions, loose, store)
+            .filter(|_| !poisoned)
+            .unwrap_or_else(|| {
+                eval_arm_cond(op, subj_vals.as_deref(), &arm.conditions, env, poisoned)
+            });
+        // The arm's conditions are evaluated, in the env the construct is entered with,
+        // unless one decided taken stops the ones after it (ADR-0104's S4 amendment).
+        if cond_k != Certainty::Yes || arm.conditions.len() == 1 {
+            check_header(w, folder, &arm.head, env, store, descent, out.len(), out);
+        }
+        let taken = match cond_k {
+            Certainty::No => Certainty::No,
+            Certainty::Yes if earlier_all_no => {
+                decided_done = true;
+                Certainty::Yes
+            }
+            _ => Certainty::Maybe,
+        };
+        if cond_k != Certainty::No {
+            earlier_all_no = false;
+        }
+        takens.push(taken);
+    }
+    // The default / no-match path: `No` once a decided arm consumed the value;
+    // `Yes` when every arm provably fails to match; else `Maybe`.
+    let no_match_taken = if decided_done {
+        Certainty::No
+    } else if earlier_all_no {
+        Certainty::Yes
+    } else {
+        Certainty::Maybe
+    };
+    (takens, no_match_taken)
 }
 
 /// The certainty that a `match`/`switch` arm is the one taken *by value* — i.e.
@@ -1224,21 +1269,10 @@ fn refine_match_arm_enum_case(
     loose: bool,
     store: &mut Store,
 ) {
-    let CondOperand::Var(name) = subject else { return };
-    let cases: Vec<(String, &str)> = conditions
-        .iter()
-        .filter_map(|c| {
-            let CondOperand::ClassConst(sc, case) = c else { return None };
-            Some((w.cx.resolve_enum_case(sc, case, w.enclosing_class)?, case.as_str()))
-        })
-        .collect();
-    // An arm none of whose cases is the held one is an arm PHP does not enter.
-    if cases.len() == conditions.len() {
-        store.contradict_case(name, &cases, true);
-    }
     if loose {
         return;
     }
+    let CondOperand::Var(name) = subject else { return };
     let [CondOperand::ClassConst(sc, case)] = conditions else { return };
     let Some(enum_fqn) = w.cx.resolve_enum_case(sc, case, w.enclosing_class) else { return };
     let oracle = ProjectIsa { cx: w.cx };
@@ -1360,19 +1394,16 @@ fn subtract_no_match_path(
             // claim an exhaustion over a case set the declaration never proved.
             CondOperand::ClassConst(sc, case) => {
                 match w.cx.resolve_enum_case(sc, case, w.enclosing_class) {
-                    Some(enum_fqn) => {
-                        store.contradict_case(name, &[(enum_fqn.clone(), case)], false);
-                        subtract_contract_lane(
-                            store,
-                            name,
-                            &normalize::Subtrahend::EnumCase {
-                                enum_fqn,
-                                case: case.clone(),
-                                polarity: false,
-                            },
-                            &oracle,
-                        )
-                    }
+                    Some(enum_fqn) => subtract_contract_lane(
+                        store,
+                        name,
+                        &normalize::Subtrahend::EnumCase {
+                            enum_fqn,
+                            case: case.clone(),
+                            polarity: false,
+                        },
+                        &oracle,
+                    ),
                     None => false,
                 }
             }

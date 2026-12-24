@@ -52,6 +52,7 @@ mod docblock_hygiene;
 mod dump;
 mod early_binding;
 pub mod effects;
+mod enum_case_guard;
 mod env;
 pub mod escapes;
 mod existence;

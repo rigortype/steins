@@ -15,6 +15,7 @@ use steins_syntax::{
     Scope, ScopeOwner, Span, Stmt, StmtKind,
 };
 
+use crate::enum_case_guard::forget_asserted_cases;
 use crate::fold::Folder;
 use crate::annotate::LineFact;
 use crate::assert_harness::record_subject_probe;
@@ -914,6 +915,9 @@ fn walk_run(
                     env.remove(&v);
                     store.unbind(&v);
                 }
+                // A failed `assert` throws, so a test the walk cannot decide is one
+                // behind which an enum case is forgotten (issue #631).
+                forget_asserted_cases(w, folder, cond, env, store);
                 let masked = mask_stale_conjuncts(w.cx, cond);
                 // Through the path driver (ADR-0106 §2.2): `assert(is_int($n) ||
                 // is_float($n))` leaves `$n` the join of its two paths.

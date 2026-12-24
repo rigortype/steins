@@ -8,6 +8,7 @@ mod arity;
 mod asserted_all_fail;
 mod dynamic_callee_arity;
 mod early_binding;
+mod enum_case_guard;
 mod enum_case_projection;
 mod array_duplicate_key;
 mod array_literal_seeding;
