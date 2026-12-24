@@ -207,7 +207,7 @@ the *same* statement could be judged against the entry fact. Every row was run o
 | Callee | Passing |
 | --- | --- |
 | a project function; a method or constructor whose body the site fixes, inherited or not | by value where the parameter is, or beyond the parameter list; else once, or *kept* where the body may keep it |
-| the constructor of `new class(…) {}`: the class's own, else a trait's, else the nearest up the `extends` chain | by value where the parameter is, or where there is none; else kept, as is one a `use` adaptation may rename and one a name does not resolve to |
+| the constructor of `new class(…) {}`: the class's own, else a trait's (at any depth of `use`), else the nearest up the `extends` chain | by value where the parameter is, or where there is none; else kept, as is one a `use` adaptation may rename and one a name does not resolve to |
 | a closure value the walk proved (`$f = fn(int $q) => …; $f($v)`) | as the function it is |
 | a method whose declaration alone is known | by value where the declaration says so (PHP refuses an override that changes it, a constructor's aside); else kept |
 | a builtin function | by value or once, from the mined arginfo; kept for the hand-kept `mysqli_stmt_bind_*`, `oci_bind_*` and `oci_define_by_name`, and for `array_walk`, whose callback is handed the elements by reference |
@@ -263,7 +263,9 @@ the value after the run and are applied after it; vouches that name a symbol rat
   facts of it last until the next foreign run only. What a loop or a `try` exposes is read ahead of
   the walk, so a receiver bound inside is known only where a `$p = new C;` comes first with nothing
   in between that may write `$p` (`try { $p = new PharData($t); $p->buildFromIterator($i, $v); }`);
-  one bound by a call is not.
+  one bound by a call is not. Outside a construct a receiver that was itself passed to another
+  method (`$n->m($o); $o->m($v);`) has lost its class, so `$v` is exposed even where that class is
+  `final`.
 - **`return ts($v)` and `yield ts($v)` with `$v` exposed** are given up, since a statement that
   reads more after its call is not one call. In a generator that yields by reference every local is
   forgotten at a statement that suspends, for the same reason.

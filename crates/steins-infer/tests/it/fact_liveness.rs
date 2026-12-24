@@ -66,6 +66,11 @@ class NoCtor {}
 class Exc extends Exception {}
 trait TV { public function __construct(mixed $m) {} }
 trait TR { public function __construct(mixed &$m) { $m = 'x'; } }
+trait TRR { use TR; }
+trait TRRR { use TRR; }
+trait TVV { use TV; }
+trait TAd { use TN { other as __construct; } }
+trait TAb { abstract public function __construct(mixed $m = null, mixed $n = null); }
 trait TN { public function other(mixed &$m): void { $m = 'x'; } }
 class PTV { use TV; }
 final class M { public function m(mixed $p): void {} }
@@ -232,6 +237,28 @@ fn an_anonymous_class_constructor_may_write_its_argument() {
             "function f(): void { $v = 5; $o = new class($v) extends PV { use TR; }; ts($v); }",
         ),
         (
+            "a trait's trait's",
+            "function f(): void { $v = 5; $o = new class($v) { use TRR; }; ts($v); }",
+        ),
+        (
+            "a trait's trait's trait's",
+            "function f(): void { $v = 5; $o = new class($v) { use TRRR; }; ts($v); }",
+        ),
+        (
+            "a trait's trait's before the parent's",
+            "function f(): void { $v = 5; $o = new class($v) extends PV { use TRR; }; ts($v); }",
+        ),
+        (
+            "a trait's trait's, held",
+            "trait TH { public function __construct(mixed &$m) { H::$q = &$m; } } \
+             trait TH2 { use TH; } function f(): void { $v = 1; \
+             $o = new class($v) { use TH2; }; $v = 5; chg(); ts($v); }",
+        ),
+        (
+            "renamed in a trait",
+            "function f(): void { $v = 5; $o = new class($v) { use TAd; }; ts($v); }",
+        ),
+        (
             "a trait's method renamed",
             "function f(): void { $v = 5; \
              $o = new class($v) { use TN { other as __construct; } }; ts($v); }",
@@ -281,6 +308,18 @@ fn an_anonymous_class_constructor_may_write_its_argument() {
             "function f(): void { $v = 5; $o = new class($v) extends PVChild {}; ts($v); }",
         ),
         ("a trait's", "function f(): void { $v = 5; $o = new class($v) { use TV; }; ts($v); }"),
+        (
+            "a trait's trait's",
+            "function f(): void { $v = 5; $o = new class($v) { use TVV; }; ts($v); }",
+        ),
+        (
+            "a trait's trait's, past a foreign run",
+            "function f(): void { $v = 5; $o = new class($v) { use TVV; }; chg(); ts($v); }",
+        ),
+        (
+            "the parent's beside an abstract one",
+            "function f(): void { $v = 5; $o = new class($v) extends PV { use TAb; }; ts($v); }",
+        ),
         (
             "a trait's in the parent",
             "function f(): void { $v = 5; $o = new class($v) extends PTV {}; ts($v); }",
@@ -834,7 +873,8 @@ fn the_ungated_walk_forgets_nothing_on_the_gate_s_account() {
     // Nor does either walk lose a proof to them.
     let kept = "function f(): void { $v = 5; $o = new class($v) extends PV {}; ts($v); }";
     assert_eq!(without_fact_liveness(|| findings(kept)).len(), 1);
-    assert_eq!(findings("$it = new ArrayIterator([1]); $v = 5; $n = iterator_count($it); ts($v);").len(), 1);
+    let kept = "$it = new ArrayIterator([1]); $v = 5; $n = iterator_count($it); ts($v);";
+    assert_eq!(findings(kept).len(), 1);
 }
 
 /// Known behaviour, ADR-0110's open list: `(string) $o` runs a `__toString` that may write
