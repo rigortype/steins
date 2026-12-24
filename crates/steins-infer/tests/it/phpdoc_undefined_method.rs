@@ -375,15 +375,16 @@ fn silent_when_the_method_is_present_on_the_arm() {
 }
 
 #[test]
-fn silent_when_an_arm_is_a_scalar() {
-    // `int|Guest` still carries a scalar arm — receiver may be a non-object. Silence.
-    let d = family("<?php\nfinal class Guest {}\nfunction f(int|Guest $v): void { $v->name(); }\n");
-    assert!(d.is_empty(), "{d:?}");
+fn fires_when_the_other_arm_is_a_scalar() {
+    // `int|Guest`: the scalar arm fails the call as the class arm does (issue #1289,
+    // `receiver_non_class_arms.rs`).
+    let d = promoted("<?php\nfinal class Guest {}\nfunction f(int|Guest $v): void { $v->name(); }\n");
+    assert_eq!(d.len(), 1, "{d:?}");
 }
 
 #[test]
 fn silent_on_a_nullsafe_call() {
-    // Leg (l): `?->` is excluded in v1. Silence.
+    // Leg (l): `?->` is excluded for a lane of classes alone. Silence.
     let d = family("<?php\nfinal class Guest { public function guestId(): int { return 1; } }\nfunction f(Guest $g): void { $g?->name(); }\n");
     assert!(d.is_empty(), "{d:?}");
 }

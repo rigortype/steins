@@ -188,12 +188,14 @@ function f(\\Some\\Absent\\Thing $t): void { $t->m(); }
 }
 
 #[test]
-fn nullable_scalar_receiver_is_silent() {
-    // `?int` is a non-object under BOTH arms, so PHP fatals either way — but the
-    // fact is `General { base: Int, nullable: true }`, with no single type to name
-    // (nor a settled owner between the two ids): silence, not a wrong sentence.
+fn nullable_scalar_receiver_is_reported_by_the_declared_lane() {
+    // `?int` is a non-object under BOTH arms, so PHP fatals either way. The value fact
+    // names no single type and stays out; the declared-receiver lane names both arms
+    // (issue #1289), once.
     let src = "<?php\nfunction f(?int $n): void { $n->m(); }\n";
-    assert!(on_non_object(src).is_empty(), "a nullable scalar receiver is this slice's boundary");
+    let d = on_non_object(src);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].message.contains("$n is proven int|null"), "{d:?}");
     assert!(on_null(src).is_empty(), "…and it is not proven null either");
 }
 

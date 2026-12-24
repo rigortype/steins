@@ -694,6 +694,27 @@ the id follows the weakest premise the claim rests on. The evidence wording is
 the same either way, so `declared receiver $x` in a `call.undefined-method`
 message is how you tell this lane's findings from the exact-receiver ones.
 
+A receiver type may also hold arms that are not classes. `null`, a scalar or an
+array has no methods, so calling one on it throws the same `Error`, and the
+finding is reported when every arm fails. The end of the message names those
+arms (here with the docblock gone):
+
+```php
+function stamp(?Clock $clock): int
+{
+    return $clock->currentTime();
+}
+```
+
+```
+$ steins check src/Receiver.php
+src/Receiver.php:15:12: error[call.undefined-method]: call to undefined method Clock::currentTime() — declared receiver $clock narrowed to {Clock|null}, hierarchy and descendants fully enumerated, no __call, no @method/@property/@mixin; every other arm is an Error (Call to a member function on null)
+```
+
+`$clock?->currentTime()` is silent, because a `null` receiver is fine there. `?->`
+does not excuse a scalar, so `Clock|int $clock` is reported either way. When the
+type has no class in it at all (`?int $count`), the finding is `call.on-non-object`.
+
 **`phpdoc.maybe-undefined`** is the fifth, and the one that is about a
 *binding* rather than a value. In a top-level script, `/** @var \DateTime|unset
 $x */` says `$x` is either a `\DateTime` or **not defined at all** — the

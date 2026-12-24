@@ -3,9 +3,11 @@
 //! docblock claim never manufactures a proof-layer finding.
 
 use steins_contract::{ContractTy, normalize};
+use steins_domain::Base;
 use steins_syntax::{CallExpr, Callee, ClassDecl, Receiver};
 
 use std::cell::Cell;
+use std::collections::HashSet;
 
 use crate::contract::{IsA, ProjectIsa};
 use crate::cx::Cx;
@@ -13,7 +15,9 @@ use crate::early_binding::redammed;
 use crate::env::{ArmGuard, ContractArm, Store, Stratum};
 use crate::project::{Diagnostic, Res};
 use crate::fold::Folder;
-use crate::{CALL_UNDEFINED_METHOD_ID, PHPDOC_UNDEFINED_METHOD_ID};
+use crate::{
+    CALL_ON_NON_OBJECT_ID, CALL_ON_NULL_ID, CALL_UNDEFINED_METHOD_ID, PHPDOC_UNDEFINED_METHOD_ID,
+};
 use crate::absence::{ChainWalk, magic_obstacles_in_reach, walk_method_chain};
 
 // ---------------------------------------------------------------------------
@@ -32,6 +36,10 @@ use crate::absence::{ChainWalk, magic_obstacles_in_reach, walk_method_chain};
 // → [`CALL_UNDEFINED_METHOD_ID`] (same id/claim as S2, ADR-0022), any
 // `Asserted` → [`PHPDOC_UNDEFINED_METHOD_ID`]. No id renamed or added.
 //
+// An arm that is never an object fails the call as well (issue #1289): `null` unless the
+// call is `?->`, a scalar or an array always. The lane reports when every arm fails, and
+// a lane with no class arm at all reports [`CALL_ON_NON_OBJECT_ID`].
+//
 // Disjointness from S2 is over sites (S2 owns `class_exact`, S6 requires
 // NOT-exact), so the two never double-report. The Asserted half accepts
 // Asserted premises (ADR-0052 §5, e.g. a `@param` refinement); both halves
@@ -39,18 +47,19 @@ use crate::absence::{ChainWalk, magic_obstacles_in_reach, walk_method_chain};
 // is-a verdicts they delete on ([`GuardReader`]).
 // ---------------------------------------------------------------------------
 
-/// The `(receiver-var, method)` an S6 claim can rest on, or `None` when out
-/// of scope (silence). Only a plain `$var->method(...)` qualifies — `?->`,
-/// static/`$this`/`new`/dynamic forms, and the first-class-callable shape
-/// are excluded exactly as S2 excludes them.
-fn phpdoc_undefined_method_receiver(call: &CallExpr) -> Option<(String, String)> {
+/// The `(receiver-var, method, nullsafe)` an S6 claim can rest on, or `None` when out
+/// of scope (silence). Only a plain `$var->method(...)` qualifies — static/`$this`/
+/// `new`/dynamic forms, and the first-class-callable shape are excluded exactly as S2
+/// excludes them. `?->` is admitted for a lane with a scalar or array arm alone
+/// ([`split_lane`]).
+fn phpdoc_undefined_method_receiver(call: &CallExpr) -> Option<(&str, &str, bool)> {
     // Leg (l): the first-class-callable form builds a Closure, never a call.
     if !call.positional_only && call.args.is_empty() {
         return None;
     }
     match &call.receiver {
-        Callee::Method { receiver: Receiver::Var(v), method, nullsafe: false } => {
-            Some((v.clone(), method.clone()))
+        Callee::Method { receiver: Receiver::Var(v), method, nullsafe } => {
+            Some((v, method, *nullsafe))
         }
         _ => None,
     }
@@ -330,7 +339,8 @@ pub(crate) struct LaneArm<'s> {
 /// Three arm shapes, and only three (issue #238's intersection consumption):
 /// `Class(f)` (one conjunct, pre-#238 behaviour); `Inter([Class, …])` (the
 /// conjuncts of a declared `Foo&Bar` receiver); anything else — silence (a
-/// scalar/array/null arm means the receiver may not be an object; an
+/// scalar/array/null arm means the receiver may not be an object, which the method
+/// finding alone reads as a failing arm, [`split_lane`]; an
 /// intersection with a non-class member, `Foo&callable` or a template arm,
 /// names a constraint this lane cannot close over).
 ///
@@ -898,11 +908,79 @@ fn instances_count(cd: &ClassDecl, magic: Option<&str>) -> bool {
     magic.is_some() || !(cd.is_abstract || cd.is_interface)
 }
 
-/// Run the ADR-0049 §8 ladder for one `$var->method()` and emit the
-/// declared-receiver finding iff every arm of the receiver's narrowed contract-arm
-/// lane the guards leave alive **provably lacks** the method under descendant
-/// closure. Any leg failure on any live arm is silence; the id itself is
-/// [`declared_receiver_id`]'s call (A13 routing, see above).
+/// The runtime type name of an arm no inhabitant of which is an object (issue #1289), as
+/// the engine spells it in `Call to a member function m() on <type>`, or `None` for an arm
+/// that may hold one. A `resource` arm is `None`: PHP 8 turned most handles into objects
+/// while docblocks kept the word ([`ContractTy::Resource`]).
+fn non_object_word(ty: &ContractTy) -> Option<&'static str> {
+    match ty {
+        ContractTy::Null => Some("null"),
+        ContractTy::Base(Base::Int) | ContractTy::IntIn(_) | ContractTy::LitInt(_) => Some("int"),
+        ContractTy::Base(Base::Float) | ContractTy::FloatIn(_) | ContractTy::LitFloat(_) => {
+            Some("float")
+        }
+        ContractTy::Base(Base::String)
+        | ContractTy::StrWith(_)
+        | ContractTy::StrOpaque
+        | ContractTy::LitStr(_) => Some("string"),
+        ContractTy::Base(Base::Bool) => Some("bool"),
+        ContractTy::LitBool(true) => Some("true"),
+        ContractTy::LitBool(false) => Some("false"),
+        ContractTy::ArrayAny { .. }
+        | ContractTy::ListOf { .. }
+        | ContractTy::MapOf { .. }
+        | ContractTy::Shape { .. } => Some("array"),
+        _ => None,
+    }
+}
+
+/// A receiver lane split for the "every arm fails" fold (issue #1289).
+struct SplitLane<'s> {
+    /// The arms the class ladder judges.
+    classes: Vec<LaneArm<'s>>,
+    /// The runtime type names of the arms that are never an object, once each, in lane
+    /// order. A method call on any of them raises an `Error`.
+    non_objects: Vec<&'static str>,
+}
+
+/// Split `arms` into class arms and non-object arms, or `None` when some arm passes or
+/// cannot be read (silence).
+///
+/// Under `?->` a `null` arm passes, so it refuses the lane, and so does a null the lane
+/// does not spell ([`off_lane_types`]); a scalar or array arm fails all the same.
+/// A lane of class arms alone keeps the `?->` exclusion of ADR-0049's leg (l), as before.
+fn split_lane<'s>(cx: &Cx, arms: &'s [ContractArm], nullsafe: bool) -> Option<SplitLane<'s>> {
+    if nullsafe && off_lane_types(arms).any(|ty| *ty == ContractTy::Null) {
+        return None;
+    }
+    let oracle = ProjectIsa { cx };
+    let mut split = SplitLane { classes: Vec::new(), non_objects: Vec::new() };
+    for a in arms {
+        match non_object_word(&a.ty) {
+            Some("null") if nullsafe => return None,
+            Some(word) if split.non_objects.contains(&word) => {}
+            Some(word) => split.non_objects.push(word),
+            None => split.classes.push(lane_arm(cx, &oracle, a)?),
+        }
+    }
+    (!nullsafe || !split.non_objects.is_empty()).then_some(split)
+}
+
+/// The types a value of the receiver may have beside the lane's own arms, on a docblock's
+/// word alone: an arm an `Asserted` subtraction deleted, and a native arm the lane does
+/// not spell ([`ContractArm::unspelled`]).
+fn off_lane_types(arms: &[ContractArm]) -> impl Iterator<Item = &ContractTy> {
+    arms.iter().flat_map(|a| a.asserted_deleted.iter().chain(&a.unspelled))
+}
+
+/// Judge one `$var->method()` against the receiver's narrowed contract-arm lane and emit
+/// a finding iff **every** arm the guards leave alive fails: a class arm that provably
+/// lacks the method under the ADR-0049 §8 ladder, or an arm that is never an object
+/// (issue #1289). Any other verdict on any live arm is silence.
+///
+/// With a class arm in the lane the claim is an undefined method, and the id is
+/// [`declared_receiver_id`]'s call (A13 routing, see above). With none it is
+/// [`check_non_object_lane`]'s.
 pub(crate) fn check_phpdoc_undefined_method(
     cx: &Cx,
     folder: &mut dyn Folder,
@@ -914,52 +992,108 @@ pub(crate) fn check_phpdoc_undefined_method(
     if poisoned {
         return;
     }
-    let Some((var, method)) = phpdoc_undefined_method_receiver(call) else {
+    let Some((var, method, nullsafe)) = phpdoc_undefined_method_receiver(call) else {
         return;
     };
     // Disjointness with S2: an exact receiver is S2's, never S6's.
-    if store.is_exact(&var) {
+    if store.is_exact(var) {
         return;
     }
     // The narrowed declared-type arm lane (N4's accessor). No lane ⇒ nothing
     // declared to close over.
-    let Some(arms) = store.contract_arms(&var) else {
+    let Some(arms) = store.contract_arms(var) else {
         return;
     };
-    if arms.is_empty() {
+    let Some(lane) = split_lane(cx, arms, nullsafe) else {
+        return;
+    };
+    if lane.classes.is_empty() {
+        check_non_object_lane(cx, call, arms, &lane.non_objects, nullsafe, out);
         return;
     }
-    // Every surviving arm must be a class/interface arm, or an intersection
-    // of them (issue #238); a scalar/array/null arm means the runtime
-    // receiver may be a non-object, so absence doesn't hold here — silence.
-    let Some(lane) = declared_receiver_conjuncts(cx, arms) else {
-        return;
-    };
     // A9 (monkey-patch) + A2ii: without a live sidecar, or with a
     // runtime-redefinition extension loaded, the id is silent.
     if !folder.absence_family_available() {
         return;
     }
-    let mut ladder = MethodLadder { folder, method: &method, magic: CALL_FALLBACK };
-    let Some(absence) = lane_lacks_member(cx, &lane, &mut ladder, true) else {
+    let mut ladder = MethodLadder { folder, method, magic: CALL_FALLBACK };
+    let Some(absence) = lane_lacks_member(cx, &lane.classes, &mut ladder, true) else {
         return;
     };
+    // A non-object arm makes the claim "every arm fails", so a type a docblock alone
+    // keeps off the lane and that may hold the method makes it rest on that docblock.
+    let off_lane_holds = !lane.non_objects.is_empty()
+        && off_lane_types(arms).any(|ty| deleted_may_hold(cx, ty, &mut ladder));
     // A13: minimum over the participating (post-narrowing) arms, computed
     // here so it can never drift from the arms the claim rests on; a dead arm or a
     // candidate only a positive `@phpstan-assert` excluded leaves the claim resting
     // on that docblock.
-    let id = if absence.rests_on_assert {
+    let id = if absence.rests_on_assert || off_lane_holds {
         PHPDOC_UNDEFINED_METHOD_ID
     } else {
         declared_receiver_id(arms)
     };
 
-    let pos = cx.tree().position(call.span.start);
-    let arms_disp = absence.arms.join("|");
+    let classes = absence.arms.join("|");
+    let (narrowed, tail) = if lane.non_objects.is_empty() {
+        (classes.clone(), String::new())
+    } else {
+        let others = lane.non_objects.join("|");
+        let tail = format!("; {OTHER_ARMS_FAIL} (Call to a member function on {others})");
+        (format!("{classes}|{others}"), tail)
+    };
     let message = format!(
-        "call to undefined method {arms_disp}::{method}() — declared receiver ${var} narrowed to {{{arms_disp}}}, \
-         hierarchy and descendants fully enumerated, no __call, no @method/@property/@mixin"
+        "call to undefined method {classes}::{method}() — declared receiver ${var} narrowed to {{{narrowed}}}, \
+         hierarchy and descendants fully enumerated, no __call, no @method/@property/@mixin{tail}"
     );
+    push_receiver_finding(cx, call, id, message, out);
+}
+
+/// The clause that opens the tail of a finding whose lane mixes class arms with others.
+const OTHER_ARMS_FAIL: &str = "every other arm is an Error";
+
+/// The clause a [`check_non_object_lane`] finding carries.
+const NO_OBJECT_ARM: &str = "no object arm left in its declared type";
+
+/// The finding for a lane with no class arm at all (`?int $v; $v->m()`, issue #1289):
+/// `call.on-non-object`, whose premise is `Verified` alone (ADR-0052 §5), so any
+/// `Asserted` arm, and any type a docblock keeps off the lane that may be an object, is
+/// silence. A lane of `null` alone is
+/// [`CALL_ON_NULL_ID`]'s, which reads the value lane.
+fn check_non_object_lane(
+    cx: &Cx,
+    call: &CallExpr,
+    arms: &[ContractArm],
+    non_objects: &[&str],
+    nullsafe: bool,
+    out: &mut Vec<Diagnostic>,
+) {
+    let Some((var, method, _)) = phpdoc_undefined_method_receiver(call) else { return };
+    if non_objects.is_empty()
+        || non_objects == ["null"]
+        || arms.iter().any(|a| a.stratum != Stratum::Verified)
+        || off_lane_types(arms).any(|ty| non_object_word(ty).is_none())
+    {
+        return;
+    }
+    let op = if nullsafe { "?->" } else { "->" };
+    let ty = non_objects.join("|");
+    let message = format!(
+        "method call ${var}{op}{method}() — ${var} is proven {ty} on this path, {NO_OBJECT_ARM} — \
+         proven Error (Call to a member function on {ty})"
+    );
+    push_receiver_finding(cx, call, CALL_ON_NON_OBJECT_ID, message, out);
+}
+
+/// Emit one declared-receiver finding at the call's position.
+fn push_receiver_finding(
+    cx: &Cx,
+    call: &CallExpr,
+    id: &'static str,
+    message: String,
+    out: &mut Vec<Diagnostic>,
+) {
+    let pos = cx.tree().position(call.span.start);
     out.push(Diagnostic {
         id,
         path: cx.path().to_owned(),
@@ -969,6 +1103,33 @@ pub(crate) fn check_phpdoc_undefined_method(
         facet: None,
         fix: None,
     });
+}
+
+/// Drop a non-class-arm finding of this lane where the value lane already reported the
+/// same call (issue #1289): `call.on-null` or `call.on-non-object`, from the scope's own
+/// walk or from a binding descent out of any file, names the receiver's value and says
+/// the same `Error`. One site gets one finding, and the more specific one stays.
+///
+/// Read off the finished findings because a descent's finding lands in its caller's
+/// block; the clause in the message is the lane's mark, since a persisted finding carries
+/// nothing else to tell the two emitters apart.
+pub(crate) fn drop_doubled_receiver_findings(out: &mut Vec<Diagnostic>) {
+    let folded = |d: &Diagnostic| match d.id {
+        CALL_ON_NON_OBJECT_ID => d.message.contains(NO_OBJECT_ARM),
+        CALL_UNDEFINED_METHOD_ID | PHPDOC_UNDEFINED_METHOD_ID => {
+            d.message.contains(OTHER_ARMS_FAIL)
+        }
+        _ => false,
+    };
+    if !out.iter().any(&folded) {
+        return;
+    }
+    let by_value: HashSet<(String, u32, u32)> = out
+        .iter()
+        .filter(|d| matches!(d.id, CALL_ON_NULL_ID | CALL_ON_NON_OBJECT_ID) && !folded(d))
+        .map(|d| (d.path.clone(), d.line, d.column))
+        .collect();
+    out.retain(|d| !folded(d) || !by_value.contains(&(d.path.clone(), d.line, d.column)));
 }
 
 /// What [`lane_lacks_member`] proved: the display names of the live arms, and
@@ -1025,6 +1186,10 @@ pub(crate) fn lane_lacks_member(
 /// the predicate honours: `None` for `method_exists`, which a `__call` never makes true,
 /// so a chain holding only `__call` lacks the method for it; [`CALL_FALLBACK`] for
 /// `is_callable`, which a `__call` does make true.
+///
+/// A non-object arm answers neither predicate with true (issue #1289): `is_callable`
+/// returns false on it and `method_exists` throws a `TypeError`, so the body is dead for
+/// it too. A `string` arm is the exception, since it may name a class that has the method.
 pub(crate) fn declared_receiver_lacks_method(
     cx: &Cx,
     folder: &mut dyn Folder,
@@ -1041,12 +1206,24 @@ pub(crate) fn declared_receiver_lacks_method(
     if arms.iter().any(|a| a.stratum != Stratum::Verified) {
         return false;
     }
-    let Some(lane) = declared_receiver_conjuncts(cx, arms) else { return false };
+    let Some(lane) = split_lane(cx, arms, false) else { return false };
+    if lane.non_objects.contains(&"string") {
+        return false;
+    }
+    let fails = |ty: &ContractTy| non_object_word(ty).is_some_and(|w| w != "string");
+    if lane.classes.is_empty() {
+        return !lane.non_objects.is_empty() && off_lane_types(arms).all(fails);
+    }
     if !folder.absence_family_available() {
         return false;
     }
     let mut ladder = MethodLadder { folder, method, magic };
-    lane_lacks_member(cx, &lane, &mut ladder, false).is_some_and(|a| !a.rests_on_assert)
+    lane_lacks_member(cx, &lane.classes, &mut ladder, false).is_some_and(|a| !a.rests_on_assert)
+        && (lane.non_objects.is_empty()
+            || off_lane_types(arms).all(|ty| {
+                fails(ty)
+                    || (non_object_word(ty).is_none() && !deleted_may_hold(cx, ty, &mut ladder))
+            }))
 }
 
 /// Which arms of `arms` a `method_exists($var, 'm')` test proves no value of `$var`
