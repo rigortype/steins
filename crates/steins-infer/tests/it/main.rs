@@ -181,6 +181,7 @@ mod printf_call_site;
 mod prop_fetch_subjects;
 mod prop_guard_descent;
 mod prop_slot_reads;
+mod property_declarer_table;
 mod property_defaults;
 mod property_hook_bodies;
 mod property_maybe_undefined;

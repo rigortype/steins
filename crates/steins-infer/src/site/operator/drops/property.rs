@@ -52,6 +52,9 @@ use super::reaches_destructor;
 use crate::cx::Cx;
 use crate::project::{PropertyDeclarer, PropertyDeclarers};
 
+/// Where each class name declared more than once is declared, as (file, declaration) pairs.
+type Duplicates = HashMap<String, Vec<(usize, usize)>>;
+
 /// What a walk of one property's chain is asked.
 struct Ask<'c, 'a> {
     cx: &'c Cx<'a>,
@@ -98,14 +101,25 @@ fn holder(cx: &Cx<'_>, frame: &Frame<'_>, receiver: Option<&EffectRecv>) -> Opti
 /// Every declaration a class name may stand for: the one of a unique class, each of a class
 /// declared more than once, none for a name no file declares.
 fn declarations<'a>(cx: &Cx<'a>, name: &str) -> Vec<(usize, &'a ClassDecl)> {
+    declarations_in(cx, name, || &cx.index.property_declarers(|| declarers(cx)).duplicates)
+}
+
+/// [`declarations`] with the map of the names declared more than once given, asked only for
+/// a name that is neither unique nor absent. [`declarers`] passes the map it has collected:
+/// it initializes the table [`declarations`] reads, so reading it there would wait on itself
+/// (issue #1307).
+fn declarations_in<'a, 'd>(
+    cx: &Cx<'a>,
+    name: &str,
+    duplicates: impl FnOnce() -> &'d Duplicates,
+) -> Vec<(usize, &'a ClassDecl)> {
     if let Some(one) = cx.find_class(name) {
         return vec![one];
     }
     if cx.class_absent(name) {
         return Vec::new();
     }
-    let table = cx.index.property_declarers(|| declarers(cx));
-    let sites = table.duplicates.get(&name.to_ascii_lowercase()).map_or(&[][..], Vec::as_slice);
+    let sites = duplicates().get(&name.to_ascii_lowercase()).map_or(&[][..], Vec::as_slice);
     sites.iter().map(|&(file, index)| (file, &cx.units[file].tree.classes()[index])).collect()
 }
 
@@ -369,9 +383,15 @@ impl Ask<'_, '_> {
 
 /// The universe's property declarers (ADR-0100 §7, issue #1003): every class-like that declares
 /// a property or imports a trait, and every anonymous class's properties, own and imported.
+///
+/// This is the initializer of [`Index::property_declarers`], so nothing it calls may ask for
+/// that table. The first pass collects the declarations of every name, and the second reads
+/// the anonymous classes' traits off them.
+///
+/// [`Index::property_declarers`]: crate::project::Index::property_declarers
 pub(crate) fn declarers(cx: &Cx<'_>) -> PropertyDeclarers {
     let mut out = PropertyDeclarers::default();
-    let mut named: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+    let mut named = Duplicates::new();
     for (file, unit) in cx.units.iter().enumerate() {
         let tree = unit.tree;
         for (index, cd) in tree.classes().iter().enumerate() {
@@ -389,6 +409,11 @@ pub(crate) fn declarers(cx: &Cx<'_>) -> PropertyDeclarers {
                 out.importers.entry(used).or_default().push(id.clone());
             }
         }
+    }
+    named.retain(|_, sites| sites.len() > 1);
+    out.duplicates = named;
+    for unit in cx.units {
+        let tree = unit.tree;
         for edge in tree.anonymous_class_edges() {
             let parent = edge.parent.as_ref().map(|p| cx.class_identity(&tree.resolve_class_fqn(p)));
             let mut add = |prop: &TraitProp, tree: &SourceTree| {
@@ -413,7 +438,7 @@ pub(crate) fn declarers(cx: &Cx<'_>) -> PropertyDeclarers {
                     if !seen.insert(name.clone()) {
                         continue;
                     }
-                    for (file, td) in declarations(cx, &name) {
+                    for (file, td) in declarations_in(cx, &name, || &out.duplicates) {
                         let t = cx.units[file].tree;
                         td.trait_props.iter().for_each(|p| add(p, t));
                         from.push((t, td.used_traits.clone()));
@@ -430,6 +455,5 @@ pub(crate) fn declarers(cx: &Cx<'_>) -> PropertyDeclarers {
         list.sort();
         list.dedup();
     }
-    out.duplicates = named.into_iter().filter(|(_, sites)| sites.len() > 1).collect();
     out
 }
