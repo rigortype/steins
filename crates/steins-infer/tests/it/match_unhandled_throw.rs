@@ -180,6 +180,27 @@ fn a_docblock_refinement_narrower_than_native_does_not_suppress_the_throw() {
     assert_eq!(ds[0].facet, Some(Facet::Origin(Origin::Direct)));
 }
 
+#[test]
+fn a_native_arm_the_docblock_omits_keeps_the_throw_after_every_case_is_covered() {
+    // PHP: `f(new Guest())` throws `\UnhandledMatchError` from both bodies. The enum arm
+    // is `Verified` and expands to its cases, which keep the record of the omitted
+    // `Guest` (issue #1289), so covering them all exhausts the docblock alone.
+    for body in [
+        "match ($s) { Suit::Hearts => 1, Suit::Spades => 2, Suit::Clubs => 3 }",
+        "match (true) { $s instanceof Suit => 1 }",
+    ] {
+        let f = |doc: &str, native: &str| {
+            undeclared(&format!(
+                "<?php\n{SUIT}\nfinal class Guest {{}}\n\
+                 /**\n{doc} * @throws \\RuntimeException\n */\n\
+                 function f({native} $s): int {{ return {body}; }}\n"
+            ))
+        };
+        assert_eq!(f(" * @param Suit $s\n", "Suit|Guest").len(), 1, "{body}");
+        assert_eq!(f("", "Suit"), Vec::new(), "{body}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // A lane that never narrowed is ignorance, not evidence (ADR-0088 §4's rule,
 // read here for the opposite verdict)

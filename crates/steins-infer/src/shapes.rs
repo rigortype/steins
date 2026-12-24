@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use steins_contract::ContractTy;
+use steins_contract::normalize::ArmFate;
 use steins_domain::{
     Base, Certainty, CoverFlavor, Fact, IntRange, Refinement, ShapeFact, Key as VKey, Val,
 };
@@ -15,7 +16,9 @@ use crate::fold::Folder;
 use crate::cond::eval_cmp;
 use crate::cx::Cx;
 use crate::dump::SHAPE_REFINED;
-use crate::env::{ContractArm, Known, Store, Stratum, arg_of_val, singleton_fact, val_of};
+use crate::env::{
+    ContractArm, Known, Store, Stratum, arg_of_val, cut_arms, singleton_fact, val_of,
+};
 use crate::existence::global_function_callee;
 use crate::offsets::{OffsetGrade, offset_key_of};
 use crate::project::Diagnostic;
@@ -555,8 +558,11 @@ fn subtract_shape_arms(g: &ShapeGuard, store: &mut Store) {
     if arms.len() < 2 {
         return;
     }
-    let kept: Vec<ContractArm> =
-        arms.iter().filter(|a| shape_arm_survives(g, &a.ty)).cloned().collect();
+    let mut kept: Vec<ContractArm> = arms.clone();
+    let left = |ty: &ContractTy| {
+        if shape_arm_survives(g, ty) { ArmFate::Survives } else { ArmFate::Dies }
+    };
+    cut_arms(&mut kept, false, &left, |a| shape_arm_survives(g, &a.ty));
     if kept.len() == arms.len() {
         return;
     }

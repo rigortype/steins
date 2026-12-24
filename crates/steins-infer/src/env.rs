@@ -818,6 +818,10 @@ pub(crate) enum Vouch {
     Function(String),
     /// `class_exists`/`interface_exists`/`trait_exists`/`enum_exists('N')` vouched `N`.
     Class(String),
+    /// `is_callable([$var, 'm'])` vouched `$var->m()` **for this binding** (issue #1289),
+    /// the method name lowercased. It names no class, for the reason
+    /// [`Self::VarProperty`] gives, and is dropped with the binding as that one is.
+    VarMethod { var: String, method: String },
     /// `property_exists($var, 'p')` vouched `$var->p` **for this binding** (issue #930) —
     /// `property` is kept as written: property names are case-sensitive. Keyed by the
     /// variable, not by a class: `property_exists` answers true for a dynamic property
@@ -870,8 +874,9 @@ pub(crate) struct ContractArm {
     /// Rides on the arm like `guards`: every lane copy carries it; a rebind drops it
     /// with the lane; a join keeps an entry any side's copy of the arm holds
     /// ([`dedup_contract_arms`], the union: a record only weakens a finding); a later
-    /// `Verified` subtraction that would also delete an entry clears it
-    /// ([`ContractArm::clear_deleted_by`]). Provenance, not part of what the arm
+    /// `Verified` subtraction that would also delete an entry clears it, and a deleted
+    /// arm hands its entries to the arms that stay ([`cut_arms`]).
+    /// Provenance, not part of what the arm
     /// denotes, so equality ignores it.
     pub(crate) asserted_deleted: Vec<steins_contract::ContractTy>,
     /// The types the **native declaration admits and this lane does not spell** (issue
@@ -977,19 +982,75 @@ impl ContractArm {
         }
     }
 
-    /// Drop the recorded types that `sub` also deletes: a `Verified` subtraction holds
-    /// that arm out whatever the docblock said, so nothing rests on the claim.
-    pub(crate) fn clear_deleted_by(
-        &mut self,
-        sub: &normalize::Subtrahend,
-        oracle: &dyn normalize::IsaOracle,
-    ) {
-        let survives = |d: &steins_contract::ContractTy| {
-            normalize::subtract_arm(sub, d, oracle) != normalize::ArmFate::Dies
-        };
-        self.asserted_deleted.retain(survives);
-        self.unspelled.retain(survives);
+    /// Whether a type stays off this arm's lane on a docblock's word alone.
+    pub(crate) fn has_record(&self) -> bool {
+        !self.asserted_deleted.is_empty() || !self.unspelled.is_empty()
     }
+
+    /// Take the recorded types through a runtime test: `left` is what the test leaves of
+    /// one, `None` when it deletes it. A `Verified` test holds that type out whatever the
+    /// docblock said, so nothing rests on the claim any more.
+    fn test_records(&mut self, left: &dyn Fn(&steins_contract::ContractTy) -> normalize::ArmFate) {
+        for records in [&mut self.asserted_deleted, &mut self.unspelled] {
+            records.retain_mut(|d| match left(d) {
+                normalize::ArmFate::Survives => true,
+                normalize::ArmFate::Narrows(narrowed) => {
+                    *d = narrowed;
+                    true
+                }
+                normalize::ArmFate::Dies => false,
+            });
+        }
+    }
+}
+
+/// What [`cut_arms`] did to a lane.
+pub(crate) struct Cut {
+    /// Every arm was `Verified` before the cut.
+    pub(crate) all_verified: bool,
+    /// No arm is left, but a value a docblock alone kept off the lane may be here.
+    pub(crate) reached_off_lane: bool,
+}
+
+/// Delete the arms of a lane that `keep` refuses (it may narrow one it keeps), and carry
+/// the record of what a docblock keeps off the lane ([`ContractArm::asserted_deleted`],
+/// [`ContractArm::unspelled`]) through the cut (issue #1289).
+///
+/// The one body every arm deletion goes through, because the record belongs to the lane
+/// and only rides on its arms: whatever deletes an arm must not delete the record too.
+///
+/// - A runtime test (`claimed` false) is asked of each recorded type as well (`left`).
+/// - A docblock's assertion (`claimed` true) clears nothing, and the arms it deletes
+///   join the record.
+/// - A dying arm hands its record to the arms that stay.
+/// - With no arm left to carry a remaining record, [`Cut::reached_off_lane`] says so: the
+///   lane is out of arms, not out of values.
+pub(crate) fn cut_arms(
+    arms: &mut Vec<ContractArm>,
+    claimed: bool,
+    left: &dyn Fn(&steins_contract::ContractTy) -> normalize::ArmFate,
+    mut keep: impl FnMut(&mut ContractArm) -> bool,
+) -> Cut {
+    let all_verified = arms.iter().all(|a| a.stratum == Stratum::Verified);
+    let mut dead: Vec<ContractArm> = Vec::new();
+    arms.retain_mut(|a| {
+        if !claimed {
+            a.test_records(left);
+        }
+        let stays = keep(a);
+        if !stays && (claimed || a.has_record()) {
+            let mut gone = a.clone();
+            if claimed {
+                gone.record_asserted_deleted(&a.ty);
+            }
+            dead.push(gone);
+        }
+        stays
+    });
+    for a in arms.iter_mut() {
+        dead.iter().for_each(|d| a.join_records(d));
+    }
+    Cut { all_verified, reached_off_lane: arms.is_empty() && !dead.is_empty() }
 }
 
 impl PartialEq for ContractArm {
@@ -1188,8 +1249,11 @@ impl Store {
         self.narrowed.remove(var);
         self.paths_capped.remove(var);
         self.suspect.remove(var);
-        // A property vouch is about the binding too (issue #930).
-        self.vouched.retain(|v| !matches!(v, Vouch::VarProperty { var: x, .. } if x == var));
+        // A property or method vouch of a variable is about the binding too (issue #930).
+        self.vouched.retain(|v| match v {
+            Vouch::VarProperty { var: x, .. } | Vouch::VarMethod { var: x, .. } => x != var,
+            _ => true,
+        });
         // A condition stored in this name, or one that reads it, is about the old value.
         self.guard_vars.remove(var);
         self.forget_conditions_reading(var);
@@ -1252,7 +1316,8 @@ impl Store {
         self.members.clear();
         self.contract.clear();
         self.narrowed.clear();
-        self.vouched.retain(|v| !matches!(v, Vouch::VarProperty { .. }));
+        self.vouched
+            .retain(|v| !matches!(v, Vouch::VarProperty { .. } | Vouch::VarMethod { .. }));
         self.may_hold_places = false;
         // Nothing is reachable after a Barrier, a remembered call result included.
         self.remembered.clear();
@@ -1344,6 +1409,15 @@ impl Store {
     /// on this path vouched the class-like `N` (case-insensitively).
     pub(crate) fn vouches_class(&self, fqn: &str) -> bool {
         self.vouched.contains(&Vouch::Class(fqn.trim_start_matches('\\').to_ascii_lowercase()))
+    }
+
+    /// Whether a positive `is_callable([$var, 'm'])` guard on this path vouched `$var->m()`
+    /// for the binding `var` holds now (issue #1289), case-insensitively.
+    pub(crate) fn vouches_var_method(&self, var: &str, method: &str) -> bool {
+        self.vouched.contains(&Vouch::VarMethod {
+            var: var.to_owned(),
+            method: method.to_ascii_lowercase(),
+        })
     }
 
     /// Whether a positive `property_exists($var, 'p')` guard on this path vouched
@@ -1853,7 +1927,9 @@ fn lane_claim(store: &Store, name: &str) -> Option<(Fact, Stratum)> {
     let fact = steins_contract::to_fact(&ContractTy::Union(
         arms.iter().map(|a| a.ty.clone()).collect(),
     ))?;
-    let stratum = if arms.iter().any(|a| a.stratum == Stratum::Asserted) {
+    // A type a docblock alone keeps off the lane makes the arms' union a claim too
+    // (issue #1289).
+    let stratum = if arms.iter().any(|a| a.stratum == Stratum::Asserted || a.has_record()) {
         Stratum::Asserted
     } else {
         Stratum::Verified

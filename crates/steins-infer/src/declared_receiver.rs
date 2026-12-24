@@ -999,6 +999,11 @@ pub(crate) fn check_phpdoc_undefined_method(
     if store.is_exact(var) {
         return;
     }
+    // Guard-respect leg (issue #1289): a held `is_callable([$var, 'm'])` vouched the call
+    // for this binding, whatever the lane says of it.
+    if store.vouches_var_method(var, method) {
+        return;
+    }
     // The narrowed declared-type arm lane (N4's accessor). No lane ⇒ nothing
     // declared to close over.
     let Some(arms) = store.contract_arms(var) else {
@@ -1020,10 +1025,9 @@ pub(crate) fn check_phpdoc_undefined_method(
     let Some(absence) = lane_lacks_member(cx, &lane.classes, &mut ladder, true) else {
         return;
     };
-    // A non-object arm makes the claim "every arm fails", so a type a docblock alone
-    // keeps off the lane and that may hold the method makes it rest on that docblock.
-    let off_lane_holds = !lane.non_objects.is_empty()
-        && off_lane_types(arms).any(|ty| deleted_may_hold(cx, ty, &mut ladder));
+    // The claim is "every arm fails", so a type a docblock alone keeps off the lane and
+    // that may hold the method makes it rest on that docblock.
+    let off_lane_holds = off_lane_types(arms).any(|ty| deleted_may_hold(cx, ty, &mut ladder));
     // A13: minimum over the participating (post-narrowing) arms, computed
     // here so it can never drift from the arms the claim rests on; a dead arm or a
     // candidate only a positive `@phpstan-assert` excluded leaves the claim resting
@@ -1219,11 +1223,9 @@ pub(crate) fn declared_receiver_lacks_method(
     }
     let mut ladder = MethodLadder { folder, method, magic };
     lane_lacks_member(cx, &lane.classes, &mut ladder, false).is_some_and(|a| !a.rests_on_assert)
-        && (lane.non_objects.is_empty()
-            || off_lane_types(arms).all(|ty| {
-                fails(ty)
-                    || (non_object_word(ty).is_none() && !deleted_may_hold(cx, ty, &mut ladder))
-            }))
+        && off_lane_types(arms).all(|ty| {
+            fails(ty) || (non_object_word(ty).is_none() && !deleted_may_hold(cx, ty, &mut ladder))
+        })
 }
 
 /// Which arms of `arms` a `method_exists($var, 'm')` test proves no value of `$var`

@@ -115,9 +115,12 @@ or an array always, since `?->` short-circuits on `null` alone. The claim is tha
 arm fails, so one arm that may pass — a `null` under `?->`, a class with `__call`,
 `object`, `callable`, `resource` — is silence. With a class arm in the lane the id is the
 undefined-method pair; a type only a docblock keeps out of the lane that may hold the
-method puts the finding on the contract id, or silences a lane with no class arm. Where
-the value lane already reports the same call, its finding is the one that stays. A lane
-of class arms alone is still not read under `?->`.
+method puts the finding on the contract id, or silences a lane with no class arm. That
+type is remembered through every guard, join and copy until a runtime test deletes it,
+and a guard that lets it through leaves no lane at all. A held `is_callable([$v, 'm'])`
+vouches `$v->m()` for the binding it tested. Where the value lane already reports the
+same call, its finding is the one that stays. A lane of class arms alone is still not
+read under `?->`.
 
 The arity table is **asymmetric on purpose**, and every row was `php -r`-verified
 on PHP 8.5: too few arguments to a userland target is always a fatal

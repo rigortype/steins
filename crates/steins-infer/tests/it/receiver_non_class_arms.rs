@@ -45,7 +45,7 @@ final class User { public function name(): string { return 'u'; } }
 final class Guest { public function missing(): int { return 1; } }
 final class NotStr {}
 final class Magic { public function __call(string $m, array $a): mixed { return null; } }
-class Open {}
+class Open { public function nm(): string { return ''; } }
 class Sub extends Open { public function missing(): int { return 1; } }
 /** @phpstan-assert !Guest $x */ function notGuest(mixed $x): void {}
 function set(mixed &$x): void { $x = new Guest(); }
@@ -312,4 +312,188 @@ fn only_a_class_arm_needs_the_absence_family() {
     };
     assert_eq!(run("function f(?User $v): void { $v->missing(); }"), SILENT);
     assert_eq!(run("function f(?int $v): void { $v->m(); }"), NON_OBJECT);
+}
+
+/// The record of what a docblock keeps off a lane belongs to the lane, so every operation
+/// on the lane keeps it: a deletion, a deletion of the last arm, a join, a copy. Each row
+/// lets a `Guest`, which has the method, through to the call.
+///
+/// PHP, every row unless noted: `Guest` clean, every other value an Error.
+#[test]
+fn a_type_only_a_docblock_keeps_off_the_lane_is_never_forgotten() {
+    const DOC: &str = "/** @param int|null $v */ function f(Guest|int|null $v): void ";
+    const MIXED: &str = "/** @param User|null $v */ function f(User|Guest|null $v): void ";
+    let scalars = |body: &str| ids(&format!("{DOC}{{ {body} }}"));
+    let mixed = |body: &str| ids(&format!("{MIXED}{{ {body} }}"));
+
+    // A guard empties the lane on one side and the join meets the other side's arms.
+    for body in [
+        "if ($v instanceof Guest) { echo ''; } $v->missing();",
+        "if (!$v instanceof Guest) { echo ''; } $v->missing();",
+        "if (is_object($v)) { echo ''; } $v->missing();",
+        "if (is_int($v)) { echo 1; } elseif (is_null($v)) { echo 2; } else { echo 3; } $v->missing();",
+        "if ($v instanceof Guest) { try { echo ''; } finally {} } $v->missing();",
+        "$v instanceof Guest && print(''); $v->missing();",
+        "$b = $v instanceof Guest; if ($b) { echo ''; } $v->missing();",
+        "$c = $v; if ($c instanceof Guest) { echo ''; } $c->missing();",
+        "switch (true) { case $v instanceof Guest: echo ''; break; default: } $v->missing();",
+        "$r = match (true) { $v instanceof Guest => 1, default => 2 }; $v->missing();",
+        "$r = match (true) { is_int($v) => 1, $v === null => 2, default => 3 }; $v->missing();",
+        "foreach ([1, 2] as $_) { if ($v instanceof Guest) { continue; } } $v->missing();",
+        "if (method_exists($v, 'missing')) { echo ''; } $v->missing();",
+        "if ($v === 5) { echo ''; } $v->missing();",
+        "$f = function () use ($v) { $v->missing(); }; $f();",
+    ] {
+        assert_eq!(scalars(body), SILENT, "{body}");
+    }
+    for body in [
+        "if ($v instanceof Guest) { $n = 'g'; } else { $n = 'o'; } $v->missing();",
+        "if (!$v instanceof Guest) { echo ''; } $v->missing();",
+        "switch (true) { case $v instanceof Guest: echo ''; break; default: } $v->missing();",
+        "if ($v === null) { $k = 0; } elseif (method_exists($v, 'missing')) { $k = 1; } else { $k = 2; } $v->missing();",
+    ] {
+        assert_eq!(mixed(body), SILENT, "{body}");
+    }
+    // The lane survives whole or in part: the finding rests on the docblock.
+    for body in [
+        "$b = $v instanceof Guest ? 1 : 2; $v->missing();",
+        "while ($v instanceof Guest) { break; } $v->missing();",
+        // PHP: only a `Guest` arrives, clean; the docblock says none does.
+        "if ($v instanceof Guest || rand() < 0) { $v->missing(); }",
+        // The arm that carried the record dies after the join and hands it on.
+        "if ($v instanceof User) { $k = 1; } else { $k = 2; } if ($v !== null) { $v->missing(); }",
+    ] {
+        assert_eq!(mixed(body), ASSERTED, "{body}");
+    }
+
+    rows(&[
+        (
+            "a declared return",
+            "/** @return User|null */ function mk(): User|Guest|null { return new Guest(); }\nfunction f(): void { $x = mk(); if ($x instanceof Guest) { $k = 1; } $x->missing(); }",
+            SILENT,
+        ),
+        // An assertion helper checks nothing, so what it deletes is a docblock's word too.
+        (
+            "an assertion, then a test",
+            "function f(Guest|User|int $v): void { notGuest($v); if ($v instanceof Guest) { echo ''; } $v->missing(); }",
+            SILENT,
+        ),
+        (
+            "an assertion, then a test, scalars left",
+            "function f(Guest|int|null $v): void { notGuest($v); if ($v instanceof Guest) { echo ''; } $v->missing(); }",
+            SILENT,
+        ),
+        // The assertion deletes the last arm the test left.
+        (
+            "a test, then an assertion",
+            "function f(User|Guest|null $v): void { if ($v instanceof Guest) { notGuest($v); } $v->missing(); }",
+            SILENT,
+        ),
+        (
+            "a test, then an assertion, scalars left",
+            "function f(Guest|int|null $v): void { if ($v instanceof Guest) { notGuest($v); } $v->missing(); }",
+            SILENT,
+        ),
+        // A lane of classes alone reads the record as the mixed one does.
+        (
+            "classes alone",
+            "/** @param User $v */ function f(User|Guest $v): void { $v->missing(); }",
+            ASSERTED,
+        ),
+        (
+            "classes alone, joined",
+            "/** @param User $v */ function f(User|Guest $v): void { if ($v instanceof Guest) { echo ''; } $v->missing(); }",
+            SILENT,
+        ),
+        // A shape guard deletes the array arm. PHP: a `Bag` answers `isset` with false.
+        (
+            "a shape guard",
+            "final class Bag extends ArrayObject { public function missing(): void {} }\n/** @param User|array{k: int} $v */ function f(User|Bag|array $v): void { if (!isset($v['k'])) { $v->missing(); } }",
+            ASSERTED,
+        ),
+        // The value fact a join mints from the lane is no stronger than the lane.
+        (
+            "a value joined with the lane",
+            "/** @param int $v */ function f(Guest|int $v): void { if (rand() < 0) { $v = 4; } $v->missing(); }",
+            SILENT,
+        ),
+    ]);
+}
+
+/// PHP: `Guest` clean in the first branch, an Error for every value in the second, which a
+/// runtime test keeps `Guest` out of.
+#[test]
+fn a_runtime_test_that_deletes_the_recorded_type_restores_the_proof() {
+    rows(&[
+        (
+            "both branches of the test",
+            "/** @param User|null $v */ function f(User|Guest|null $v): void { if ($v instanceof Guest) { $v->missing(); } else { $v->missing(); } }",
+            UNDEFINED,
+        ),
+        (
+            "an early return",
+            "/** @param int|null $v */ function f(Guest|int|null $v): void { if ($v instanceof Guest) { return; } $v->missing(); }",
+            NON_OBJECT,
+        ),
+        (
+            "a type predicate",
+            "/** @param int|null $v */ function f(Guest|int|null $v): void { if (is_object($v)) { return; } $v->missing(); }",
+            NON_OBJECT,
+        ),
+    ]);
+}
+
+/// A held `is_callable([$v, 'm'])` vouches the call for the binding it tested.
+#[test]
+fn a_held_is_callable_vouches_the_call_it_guards() {
+    rows(&[
+        // PHP: `Guest` clean, everything else skips the body.
+        (
+            "nullable docblock",
+            "/** @param ?User $v */ function f($v): void { if (is_callable([$v, 'missing'])) { $v->missing(); } }",
+            SILENT,
+        ),
+        // PHP: `Guest` clean, everything else skips the body.
+        (
+            "a native arm the docblock omits",
+            "/** @param User|null $v */ function f(User|Guest|null $v): void { if (is_callable([$v, 'missing'])) { $v->missing(); } }",
+            SILENT,
+        ),
+        // PHP: `Guest` clean, everything else skips the body.
+        (
+            "class alone",
+            "/** @param User $v */ function f($v): void { if (is_callable([$v, 'MISSING'])) { $v->missing(); } }",
+            SILENT,
+        ),
+        // PHP: another method; `User` an Error.
+        (
+            "another method",
+            "/** @param User $v */ function f($v): void { if (is_callable([$v, 'name'])) { $v->missing(); } }",
+            ASSERTED,
+        ),
+        // PHP: the vouched value is gone; Error.
+        (
+            "rebound",
+            "/** @param User $w */ function f($v, $w): void { if (is_callable([$v, 'missing'])) { $v = $w; $v->missing(); } }",
+            ASSERTED,
+        ),
+        // PHP: Error for `User` after the guard.
+        (
+            "after the guard",
+            "/** @param User $v */ function f($v): void { if (is_callable([$v, 'missing'])) { echo ''; } $v->missing(); }",
+            ASSERTED,
+        ),
+        // PHP: a `Guest` runs the body, and `$z->zap()` is an Error on null.
+        (
+            "the body is live where a docblock alone omits a type",
+            "/** @param User|null $v */ function f(User|Guest|null $v): void { if ($v instanceof Guest) { echo ''; } if (is_callable([$v, 'missing'])) { $z = null; $z->zap(); } }",
+            &[CALL_ON_NULL_ID],
+        ),
+        // PHP: an ancestor-qualified name is callable on `Sub`, so the body runs.
+        (
+            "an ancestor-qualified name",
+            "function f(?Sub $v): void { if (is_callable([$v, 'Open::nm'])) { $z = null; $z->zap(); } }",
+            &[CALL_ON_NULL_ID],
+        ),
+    ]);
 }

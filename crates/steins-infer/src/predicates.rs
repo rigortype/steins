@@ -5,15 +5,16 @@
 use std::collections::HashMap;
 
 use steins_contract::ContractTy;
+use steins_contract::normalize::ArmFate;
 use steins_domain::{Base, Certainty, Fact, Refinement, StrPreds, UnionArm, Val, php_is_numeric};
 use steins_syntax::{ArgValue, CallExpr, CondExpr};
 
 use crate::cx::Cx;
-use crate::env::{HandleState, Known, Store, Stratum, val_of};
+use crate::env::{HandleState, Known, Store, Stratum, cut_arms, val_of};
 use crate::existence::global_function_callee;
 use crate::refine::{
     add_str_preds, arms_refute, clear_null, exclude_member, leave_empty_domain, refine_fact,
-    subtract_element_lane,
+    settle_lane, subtract_element_lane,
 };
 use crate::shapes::mint_collapsed_shape;
 
@@ -924,19 +925,14 @@ pub(crate) fn apply_type_narrowing(
 fn subtract_pred_arms(store: &mut Store, var: &str, pred: TypePred, positive: bool) {
     let Some(arms) = store.contract.get_mut(var) else { return };
     let before = arms.len();
-    // Asked before the retain, which is what erases the evidence.
-    let all_verified = arms.iter().all(|a| a.stratum == Stratum::Verified);
-    arms.retain(|a| {
-        let holds = pred_holds_on_arm(pred, &a.ty);
+    let passes = |ty: &ContractTy| {
+        let holds = pred_holds_on_arm(pred, ty);
         if positive { holds != Certainty::No } else { !holds.is_yes() }
-    });
+    };
+    let left = |ty: &ContractTy| if passes(ty) { ArmFate::Survives } else { ArmFate::Dies };
+    let cut = cut_arms(arms, false, &left, |a| passes(&a.ty));
     let narrowed = arms.len() != before;
-    if arms.is_empty() && !all_verified {
-        store.contract.remove(var);
-    }
-    if narrowed {
-        store.narrowed.insert(var.to_owned());
-    }
+    settle_lane(store, var, &cut, narrowed);
 }
 
 /// **Does the arm lane already refute this predicate?** (issue #445) — the

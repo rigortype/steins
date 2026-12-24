@@ -213,6 +213,10 @@ fn member_guard_verdict(
     let ArgValue::Var(var) = shape.receiver else { return None };
     let ArgValue::Str(method) = shape.member else { return None };
     let method = method.as_str()?;
+    // `is_callable([$v, 'Base::m'])` asks about an ancestor's method, not one of this name.
+    if method.contains("::") {
+        return Some(Certainty::Maybe);
+    }
     let lacks =
         declared_receiver_lacks_method(w.cx, folder, store, w.scope.poisoned, var, method, magic);
     Some(if lacks { Certainty::No } else { Certainty::Maybe })
@@ -502,7 +506,8 @@ fn classlike_kind_matches(pred: &str, cd: &ClassDecl) -> bool {
 /// `method_exists($o, 'm')` and `is_callable([$o, 'm'])` vouch `C::m` for the one class
 /// an allocation-proven `$o` holds (the N3 exact-class vouch; a declared receiver is
 /// *folded* instead, [`member_guard_verdict`]), and `property_exists($v, 'p')` vouches
-/// `$v->p` for the binding `$v` holds ([`Vouch::VarProperty`]).
+/// `$v->p` for the binding `$v` holds ([`Vouch::VarProperty`]), as `is_callable([$v, 'm'])`
+/// also vouches `$v->m()` ([`Vouch::VarMethod`]).
 pub(crate) fn existence_vouch(cx: &Cx, store: &Store, call: &CallExpr) -> Vec<Vouch> {
     if let Some(vouches) = member_guard_vouch(cx, store, call) {
         return vouches;
@@ -939,13 +944,23 @@ fn member_guard_vouch(cx: &Cx, store: &Store, call: &CallExpr) -> Option<Vec<Vou
     let ArgValue::Str(member) = shape.member else { return Some(Vec::new()) };
     let Some(member) = member.as_str() else { return Some(Vec::new()) };
     Some(match shape.kind {
-        MemberGuard::Method | MemberGuard::Callable => receiver_classes(cx, store, shape.receiver)
-            .into_iter()
-            .map(|class| Vouch::Method {
-                class: class.trim_start_matches('\\').to_ascii_lowercase(),
-                method: member.to_ascii_lowercase(),
-            })
-            .collect(),
+        MemberGuard::Method | MemberGuard::Callable => {
+            let method = member.to_ascii_lowercase();
+            let classes = receiver_classes(cx, store, shape.receiver).into_iter();
+            let mut vouches: Vec<Vouch> = classes
+                .map(|class| Vouch::Method {
+                    class: class.trim_start_matches('\\').to_ascii_lowercase(),
+                    method: method.clone(),
+                })
+                .collect();
+            // Whatever a docblock says `$v` is, `$v->m()` answers here (issue #1289).
+            // `method_exists` narrows the declared arms instead
+            // ([`apply_member_guard_narrowing`]): it holds for a class name too.
+            if let (MemberGuard::Callable, ArgValue::Var(var)) = (shape.kind, shape.receiver) {
+                vouches.push(Vouch::VarMethod { var: var.clone(), method });
+            }
+            vouches
+        }
         // Only a variable receiver names a binding the vouch can be about.
         MemberGuard::Property => match shape.receiver {
             ArgValue::Var(var) => {
