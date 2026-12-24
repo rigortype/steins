@@ -1221,6 +1221,51 @@ pub fn engine_constructor_by_value(class: &str) -> bool {
     is_builtin_throwable(class) || crate::method_arg_reach(class, "__construct").is_some()
 }
 
+/// Whether the engine method `class::method` is known to take every argument by value: it
+/// has a mined argument row, or the pinned engine declares it (it has a row in
+/// [`crate::declared_method_return`]'s table) and no parameter of it is a reference. An
+/// override below the class cannot change that, so the answer holds for a subclass too.
+///
+/// The exceptions are reflection's answer over every key of that table on PHP 8.6. A
+/// method the table lacks answers `false`: the engine may not have it at all, and a
+/// subclass that adds it may take a reference.
+#[must_use]
+pub fn engine_method_by_value(class: &str, method: &str) -> bool {
+    const BY_REFERENCE: &[&str] = &[
+        "collator::asort",
+        "collator::sort",
+        "collator::sortwithsortkeys",
+        "ffi::addr",
+        "ffi::alignof",
+        "ffi::cast",
+        "ffi::memcmp",
+        "ffi::sizeof",
+        "ffi::string",
+        "ffi::typeof",
+        "intldateformatter::localtime",
+        "intldateformatter::parse",
+        "mysqli::poll",
+        "mysqli_stmt::bind_param",
+        "mysqli_stmt::bind_result",
+        "numberformatter::parse",
+        "numberformatter::parsecurrency",
+        "pdostatement::bindcolumn",
+        "pdostatement::bindparam",
+        "php_user_filter::filter",
+        "splfileobject::flock",
+        "spoofchecker::areconfusable",
+        "spoofchecker::issuspicious",
+        "sqlite3stmt::bindparam",
+        "ziparchive::getexternalattributesindex",
+        "ziparchive::getexternalattributesname",
+    ];
+    let class = class.trim_start_matches('\\');
+    let key = format!("{class}::{method}").to_ascii_lowercase();
+    crate::method_arg_reach(class, method).is_some()
+        || crate::declared_method_return(class, method).is_some()
+            && !BY_REFERENCE.contains(&key.as_str())
+}
+
 /// The position of an `array` parameter whose **values are callables**, or
 /// `None` (issue #382).
 ///
@@ -1512,6 +1557,8 @@ impl CallbackCarriers {
 #[must_use]
 pub fn retains_reference(name: &str) -> bool {
     const RETAINS: &[&str] = &[
+        "array_walk",
+        "array_walk_recursive",
         "mysqli_stmt_bind_param",
         "mysqli_stmt_bind_result",
         "oci_bind_array_by_name",
@@ -1519,6 +1566,15 @@ pub fn retains_reference(name: &str) -> bool {
         "oci_define_by_name",
     ];
     RETAINS.contains(&name.trim_start_matches('\\').to_ascii_lowercase().as_str())
+}
+
+/// Whether the builtin function `name` iterates a `Traversable` it is handed, and so runs
+/// the body of a generator or a project `Iterator` no argument position names as a callee.
+/// Transcribed from `ext/spl/spl_iterators.c`: `iterator_apply` takes a callback besides.
+#[must_use]
+pub fn iterates_its_argument(name: &str) -> bool {
+    const ITERATES: &[&str] = &["iterator_apply", "iterator_count", "iterator_to_array"];
+    ITERATES.contains(&name.trim_start_matches('\\').to_ascii_lowercase().as_str())
 }
 
 /// Whether the builtin function `name` writes through a reference one of
@@ -2097,8 +2153,9 @@ fn mined_all_by_value(name: &str) -> bool {
 mod tests {
     use crate::fold::{PORTABLE, REFUSED, UNVERIFIED};
     use crate::{
-        FailureArms, FailureCause, failure_arms, foldable, invocation_shape, param_facts,
-        param_facts_generated, param_facts_mined,
+        FailureArms, FailureCause, engine_method_by_value, failure_arms, foldable,
+        invocation_shape, iterates_its_argument, param_facts, param_facts_generated,
+        param_facts_mined, retains_reference,
     };
     use super::{
         WrittenWhen, by_value_arg, callables_in_array_param, effect_labels,
@@ -2108,6 +2165,28 @@ mod tests {
     /// `printf` and `vprintf`: the output label beside the two setting reads of the family.
     const PRINTF_OUTPUT: [&str; 3] =
         ["io.output.buffer", "reads-global.locale", "reads-global.precision"];
+
+    #[test]
+    fn an_engine_method_takes_references_only_where_reflection_says_so() {
+        for (class, method) in
+            [("PharData", "buildFromIterator"), ("\\DateTimeInterface", "format"), ("PDO", "exec")]
+        {
+            assert!(engine_method_by_value(class, method), "{class}::{method}");
+        }
+        for (class, method) in [
+            ("PDOStatement", "bindParam"),
+            ("mysqli_stmt", "bind_result"),
+            ("NumberFormatter", "parse"),
+            // Not a method of the class: a subclass may add it.
+            ("PDO", "hold"),
+            ("NoSuchClass", "m"),
+        ] {
+            assert!(!engine_method_by_value(class, method), "{class}::{method}");
+        }
+        // The functions whose callback or bind keeps the reference (ADR-0110).
+        assert!(retains_reference("\\array_walk") && !retains_reference("sort"));
+        assert!(iterates_its_argument("iterator_count") && !iterates_its_argument("count"));
+    }
 
     #[test]
     fn colored_builtins_carry_their_label() {
