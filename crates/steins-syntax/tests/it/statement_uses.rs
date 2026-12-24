@@ -24,6 +24,7 @@ fn uses(stmt: &Stmt) -> String {
                 HandedTo::Method(_) => "method".to_owned(),
                 HandedTo::Value(name) => format!("${name}"),
                 HandedTo::Yield => "yield".to_owned(),
+                HandedTo::Anonymous(_) => "anon".to_owned(),
                 HandedTo::Unknown => "?".to_owned(),
             };
             let slot = match &h.slot {
@@ -133,7 +134,12 @@ fn an_argument_names_its_callee_and_slot() {
         ("C::m($v);", "v:1 method@0 #1"),
         ("new C($v);", "v:1 new C@0 #1"),
         ("($o->f)($v);", "v:1 ?@0 #1"),
-        ("new class($v) { function __construct(&$p) {} };", "v:1 ?@? #1"),
+        ("new class($v) { function __construct(&$p) {} };", "v:1 ?@0 #1"),
+        ("new class($v) { function __construct($p) {} };", "#1"),
+        ("new class(b: $v) { function __construct(&$a, $b) {} };", "#1"),
+        ("new class($v) extends P {};", "v:1 anon@0 #1"),
+        ("new class(1, ...$v) { use T; };", "v:1 anon@? #1"),
+        ("new class($v) { use T { m as __construct; } };", "v:1 ?@0 #1"),
         ("g(h($v), $v);", "v:2 g@1 h@0 #2"),
     ] {
         assert_eq!(uses(&last(src)), want, "{src}");
