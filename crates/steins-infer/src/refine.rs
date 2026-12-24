@@ -88,7 +88,12 @@ pub(crate) fn seed_contract_arms(
         return None;
     }
     let native: Vec<ContractTy> = p.ty.as_ref().map(native_arms).unwrap_or_default();
-    refine_contract_arms(&native, phpdoc, resolve_class)
+    let mut arms = refine_contract_arms(&native, phpdoc, resolve_class)?;
+    // `T $v = null` admits a null the hint does not spell, and no arm says so.
+    if p.has_null_default && !arms.iter().any(|a| a.ty == ContractTy::Null) {
+        arms.iter_mut().for_each(|a| a.record_unspelled(&ContractTy::Null));
+    }
+    Some(arms)
 }
 
 /// Replace every enum-typed class arm with the enum's declared cases, one arm
@@ -375,6 +380,12 @@ pub(crate) fn refine_declared_arms(
     // every later reader should see the denotation once (issue #90).
     let mut out = out;
     absorb_contract_arms(&mut out);
+    // A native arm the docblock leaves out still arrives at runtime (issue #1289).
+    for n in native {
+        if !out.iter().any(|a| normalize::subsumes(&a.ty, n).is_yes()) {
+            out.iter_mut().for_each(|a| a.record_unspelled(n));
+        }
+    }
     (!out.is_empty()).then_some(out)
 }
 

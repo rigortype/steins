@@ -874,6 +874,14 @@ pub(crate) struct ContractArm {
     /// ([`ContractArm::clear_deleted_by`]). Provenance, not part of what the arm
     /// denotes, so equality ignores it.
     pub(crate) asserted_deleted: Vec<steins_contract::ContractTy>,
+    /// The types the **native declaration admits and this lane does not spell** (issue
+    /// #1289): a native arm the docblock leaves out (`@param int $v` over `User|int $v`),
+    /// and the `null` an implicitly nullable default adds. The surviving arms may still
+    /// be `Verified`, but "every arm fails" is then a claim about the docblock's truth.
+    ///
+    /// Read only by the declared-receiver method lane's reading of a non-class arm.
+    /// Carried, joined and cleared exactly as [`Self::asserted_deleted`] is.
+    pub(crate) unspelled: Vec<steins_contract::ContractTy>,
 }
 
 /// One class guard on a [`ContractArm`] ([`ContractArm::guards`] or
@@ -894,6 +902,7 @@ impl ContractArm {
             guards: Vec::new(),
             excluded: Vec::new(),
             asserted_deleted: Vec::new(),
+            unspelled: Vec::new(),
         }
     }
 
@@ -948,23 +957,38 @@ impl ContractArm {
         }
     }
 
-    /// Keep the recorded deletions of either copy: the record of the arm two copies merge
-    /// into. A record only weakens a finding, so a path that may have lied keeps it.
-    fn join_deleted(&mut self, other: &[steins_contract::ContractTy]) {
-        for d in other {
-            self.record_asserted_deleted(d);
+    /// Record a type the native declaration admits beside this arm ([`Self::unspelled`]),
+    /// once per type.
+    pub(crate) fn record_unspelled(&mut self, ty: &steins_contract::ContractTy) {
+        if !self.unspelled.contains(ty) {
+            self.unspelled.push(ty.clone());
         }
     }
 
-    /// Drop the recorded deletions that `sub` also deletes: a `Verified` subtraction
-    /// holds that arm out whatever the docblock said, so nothing rests on the claim.
+    /// Keep the recorded types of either copy ([`Self::asserted_deleted`],
+    /// [`Self::unspelled`]): the record of the arm two copies merge into. A record only
+    /// weakens a finding, so a path that may have lied keeps it.
+    fn join_records(&mut self, other: &ContractArm) {
+        for d in &other.asserted_deleted {
+            self.record_asserted_deleted(d);
+        }
+        for d in &other.unspelled {
+            self.record_unspelled(d);
+        }
+    }
+
+    /// Drop the recorded types that `sub` also deletes: a `Verified` subtraction holds
+    /// that arm out whatever the docblock said, so nothing rests on the claim.
     pub(crate) fn clear_deleted_by(
         &mut self,
         sub: &normalize::Subtrahend,
         oracle: &dyn normalize::IsaOracle,
     ) {
-        self.asserted_deleted
-            .retain(|d| normalize::subtract_arm(sub, d, oracle) != normalize::ArmFate::Dies);
+        let survives = |d: &steins_contract::ContractTy| {
+            normalize::subtract_arm(sub, d, oracle) != normalize::ArmFate::Dies
+        };
+        self.asserted_deleted.retain(survives);
+        self.unspelled.retain(survives);
     }
 }
 
@@ -2182,7 +2206,7 @@ pub(crate) fn dedup_contract_arms(arms: &mut Vec<ContractArm>) {
             k.stratum = k.stratum.min(arm.stratum);
             // A guard holds after the merge only where every copy held it.
             k.meet_guards(&arm);
-            k.join_deleted(&arm.asserted_deleted);
+            k.join_records(&arm);
             continue;
         }
         // Drop an arm strictly subsumed by a kept one; if it subsumes kept arms,
@@ -2190,7 +2214,7 @@ pub(crate) fn dedup_contract_arms(arms: &mut Vec<ContractArm>) {
         // and only the guards all of them hold.
         if let Some(k) = kept.iter_mut().find(|k| normalize::subsumes(&k.ty, &arm.ty).is_yes()) {
             k.meet_guards(&arm);
-            k.join_deleted(&arm.asserted_deleted);
+            k.join_records(&arm);
             continue;
         }
         let mut wide = arm;
@@ -2198,7 +2222,7 @@ pub(crate) fn dedup_contract_arms(arms: &mut Vec<ContractArm>) {
             if normalize::subsumes(&wide.ty, &k.ty).is_yes() {
                 wide.stratum = wide.stratum.min(k.stratum);
                 wide.meet_guards(k);
-                wide.join_deleted(&k.asserted_deleted);
+                wide.join_records(k);
                 false
             } else {
                 true
@@ -2230,8 +2254,8 @@ pub(crate) fn absorb_contract_arms(arms: &mut Vec<ContractArm>) {
                     m.guards = arms[i].guards.clone();
                     m.excluded = arms[i].excluded.clone();
                     m.meet_guards(&arms[j]);
-                    m.asserted_deleted = arms[i].asserted_deleted.clone();
-                    m.join_deleted(&arms[j].asserted_deleted);
+                    m.join_records(&arms[i]);
+                    m.join_records(&arms[j]);
                     merged_at = Some((i, j, m));
                     break 'outer;
                 }

@@ -201,6 +201,10 @@ layer. The minimum stratum over the surviving arms picks between the two, which
 means one unverified arm in a union is enough to keep the whole finding
 contract-grade.
 
+An arm that is never an object does not take the lane out of scope: `null` (unless the
+call is `?->`), a scalar and an array fail the call too, so `?User $u` lacking the method
+on `User` is reported (issue #1289; see [dynamism.md](dynamism.md)).
+
 The two emitters share the proof-layer id but never a **site**: an exact receiver
 has no declared-arm lane consulted, and a lane-carrying variable is never
 exact-class. The evidence string says which ladder proved it — the

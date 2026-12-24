@@ -104,9 +104,20 @@ present, no absence claim holds.
 | `call.unknown-named-argument` | proof | a named argument binding no parameter of a resolved non-variadic target | **emits** |
 | `phpdoc.undefined-method` | contract | narrowed declared-receiver arms, each under descendant closure, **any arm `Asserted`** (a `@param`/`@var` premise) | **emits** |
 | `call.undefined-method` (declared-receiver half) | proof | the same ladder with **every arm `Verified`** — a native declaration PHP enforces at the call boundary (ADR-0049 A13) | **emits** |
+| `call.on-non-object` (declared-receiver half) | proof | a narrowed declared receiver with **no class arm** left (`?int $v`), every arm `Verified`; no `null` arm under `?->` | **emits** |
 | `call.undefined-function` | proof | the dam clear, no candidate FQN, sidecar not-found | **emitting** (ADR-0049 S4, landed) |
 | `class.undefined` | proof | the same, at a position that breaks (`new`, static call, class-const fetch, `extends`/`implements`/`use <Trait>`, `catch`, a native type declaration) | **emitting** (S4 + ADR-0049 A15, landed) |
 | `call.too-many-arguments` | proof | an **internal** non-variadic target | **emitting** (ADR-0049 2026-10-14 amendment, from the analysing PHP's reflection) |
+
+In both declared-receiver halves an arm that is never an object **fails** the call, so
+it does not silence the lane (issue #1289): `null` when the call is not `?->`, a scalar
+or an array always, since `?->` short-circuits on `null` alone. The claim is that every
+arm fails, so one arm that may pass — a `null` under `?->`, a class with `__call`,
+`object`, `callable`, `resource` — is silence. With a class arm in the lane the id is the
+undefined-method pair; a type only a docblock keeps out of the lane that may hold the
+method puts the finding on the contract id, or silences a lane with no class arm. Where
+the value lane already reports the same call, its finding is the one that stays. A lane
+of class arms alone is still not read under `?->`.
 
 The arity table is **asymmetric on purpose**, and every row was `php -r`-verified
 on PHP 8.5: too few arguments to a userland target is always a fatal
