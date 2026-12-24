@@ -98,6 +98,8 @@ pub(crate) fn val_of(arg: &ArgValue) -> Option<Val> {
         // Object-world values (ADR-0043): not domain `Val`s — unproven, == Other.
         | ArgValue::ClassConst(..)
         | ArgValue::EnumCase(..)
+        // `Case->value` (issue #631): a `Val` only by way of `resolve_literal`.
+        | ArgValue::EnumCaseProp { .. }
         // A global-constant fetch (issue #168): unproven here, == Other.
         | ArgValue::GlobalConst(..)
         | ArgValue::Other => None,
@@ -605,6 +607,9 @@ pub(crate) struct HeapRes {
 #[derive(Clone, Default)]
 pub(crate) struct Store {
     pub(crate) refs: HashMap<String, AllocId>,
+    /// The variables holding a proven enum case, by the case's two properties
+    /// (issue #631). An enum case is immutable, so only rebinding the name drops one.
+    pub(crate) cases: HashMap<String, CaseProps>,
     pub(crate) heap: HashMap<AllocId, HeapObj>,
     pub(crate) resources: HashMap<AllocId, HeapRes>,
     /// Whether an element **place** (ADR-0098 §2.2) may be bound anywhere in this
@@ -1256,6 +1261,9 @@ impl Store {
     /// still the slot's, and [`Self::slot_fact`] still hands it to the code that
     /// writes or copies the object.
     pub(crate) fn prop_fact(&self, cx: &Cx, var: &str, prop: &str) -> Option<&Fact> {
+        if let Some(case) = self.cases.get(var) {
+            return case.get(prop);
+        }
         let obj = self.obj_of(var)?;
         let fact = obj.props.get(prop).map(|p| &p.fact)?;
         crate::inaccessible::prop_slot_readable(cx, &obj.class, prop, self.reader.as_deref())
@@ -1304,6 +1312,7 @@ impl Store {
     /// holds the object, which therefore does not escape ([`Self::unbind`]).
     pub(crate) fn release(&mut self, var: &str) {
         self.refs.remove(var);
+        self.cases.remove(var);
         self.drop_places_of(var);
         // A call result remembered on this name is as stale as the name (ADR-0102 §2.4,
         // rule 1) — ADR-0070's statement-end forgetting reaches keys through here.
@@ -1381,6 +1390,7 @@ impl Store {
     /// Clear all bindings and the heap — a Barrier: nothing is reachable.
     pub(crate) fn clear(&mut self) {
         self.refs.clear();
+        self.cases.clear();
         self.heap.clear();
         self.resources.clear();
         self.members.clear();
@@ -1645,6 +1655,41 @@ impl Stratum {
         match (self, other) {
             (Stratum::Verified, Stratum::Verified) => Stratum::Verified,
             _ => Stratum::Asserted,
+        }
+    }
+}
+
+/// What a proven enum case answers for its two properties (issue #631).
+#[derive(Clone, PartialEq)]
+pub(crate) struct CaseProps {
+    pub(crate) enum_fqn: String,
+    pub(crate) case: String,
+    pub(crate) name: Fact,
+    /// `None` for a unit case, or a backing value that is not a literal.
+    pub(crate) value: Option<Fact>,
+}
+
+impl Store {
+    /// Forget `var`'s proven case on a path whose guard says it is not that case:
+    /// PHP may never run the path, and nothing read off the case holds there.
+    /// `among` is the cases the guard compares `var` with, `positive` whether the
+    /// path is the one where it equals one of them.
+    pub(crate) fn contradict_case(&mut self, var: &str, among: &[(String, &str)], positive: bool) {
+        let held = self.cases.get(var);
+        if held.is_some_and(|h| {
+            among.iter().any(|(fqn, case)| h.enum_fqn == *fqn && h.case == *case) != positive
+        }) {
+            self.cases.remove(var);
+        }
+    }
+}
+
+impl CaseProps {
+    pub(crate) fn get(&self, prop: &str) -> Option<&Fact> {
+        match prop {
+            "name" => Some(&self.name),
+            "value" => self.value.as_ref(),
+            _ => None,
         }
     }
 }
@@ -2216,6 +2261,14 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
         }
     }
 
+    // Enum-case lane (issue #631): kept where every branch holds the same case.
+    let cases: HashMap<String, CaseProps> = first
+        .cases
+        .iter()
+        .filter(|(var, case)| rest.iter().all(|s| s.cases.get(*var) == Some(*case)))
+        .map(|(var, case)| (var.clone(), case.clone()))
+        .collect();
+
     // Existence-vouch lane (ADR-0049 §4): a vouch survives the join only if EVERY
     // branch carried it — the intersection. A vouch bound on a guarded branch that
     // falls through must not leak onto a sibling path that was never guarded (so the
@@ -2245,6 +2298,7 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
 
     Store {
         refs,
+        cases,
         heap,
         resources,
         contract,

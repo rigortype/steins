@@ -15,7 +15,7 @@ use crate::builtin_returns::{
 };
 use crate::descent::summary_binds;
 use crate::env::{
-    ContractArm, Known, ReturnSummary, Store, Stratum, array_literal_fact, class_const_class_fact,
+    CaseProps, ContractArm, Known, ReturnSummary, Store, Stratum, array_literal_fact, class_const_class_fact,
     elem_place,
 };
 use crate::refine::seed_shape_fact;
@@ -24,6 +24,19 @@ use crate::return_arms::call_return_arms;
 use crate::walk::WalkCx;
 
 use super::AssignLhs;
+
+/// The proven enum case `value` hands to a binding (issue #631): a case fetched by
+/// name, or a variable already holding one.
+fn bound_case(w: &WalkCx, value: &ArgValue, store: &Store) -> Option<CaseProps> {
+    if w.scope.poisoned {
+        return None;
+    }
+    match value {
+        ArgValue::ClassConst(sc, name) => w.cx.enum_case_props(sc, name, w.enclosing_class),
+        ArgValue::Var(src) => store.cases.get(src).cloned(),
+        _ => None,
+    }
+}
 
 /// Bind a right-hand side the literal rung could not fold: an array literal's
 /// shape, `::class`, the union fold, the builtin-call ladder, and last a call's
@@ -58,6 +71,14 @@ pub(super) fn bind_unfolded(
         {
             lhs.bind_quiet(env, store, fact, strat);
             bind_handle_elements(var, items, store);
+        }
+        // `$s = Status::Active`, or a copy of such a name (issue #631): an enum
+        // case binds its two properties, which `$s->value` then reads.
+        ArgValue::ClassConst(..) | ArgValue::Var(_)
+            if let Some(case) = bound_case(w, value, store) =>
+        {
+            lhs.clear(env, store);
+            store.cases.insert(var.to_owned(), case);
         }
         // The `::class` magic constant (issue #236): `$c = Foo::class`
         // binds its FQN literal, `$c = static::class` the refinement.

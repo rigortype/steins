@@ -2233,6 +2233,10 @@ pub enum ArgValue {
     /// 'null')`, which this carrier shares an enum with and not a spelling set.
     Cast { target: CastTarget, operand: Box<ArgValue> },
     Other,
+    /// `Class::CASE->value` / `->name` written directly on a class-constant fetch
+    /// (issue #631); `prop` is one of those two spellings. Whether `class` is an
+    /// enum declaring `CASE`, and what it backs, is the inference layer's question.
+    EnumCaseProp { class: StaticClass, case: String, prop: String },
 }
 
 /// The **target of a cast**, whichever syntax named it — the column header of
@@ -2708,6 +2712,11 @@ impl std::hash::Hash for ArgValue {
                 case.hash(state);
             }
             ArgValue::GlobalConst(r) => r.hash(state),
+            ArgValue::EnumCaseProp { class, case, prop } => {
+                class.hash(state);
+                case.hash(state);
+                prop.hash(state);
+            }
             ArgValue::Isset(ops) => ops.hash(state),
             // The right operand's extent is excluded, as `Coalesce`'s is: it
             // records where a short-circuited operand sits, not what the value is.
@@ -2805,6 +2814,9 @@ impl ArgValue {
             ArgValue::OffsetRead { base, key } => format!("{}[{}]", base.render(), key.render()),
             ArgValue::ClassConst(class, name) => format!("{}::{name}", class.render()),
             ArgValue::EnumCase(class, case) => format!("{class}::{case}"),
+            ArgValue::EnumCaseProp { class, case, prop } => {
+                format!("{}::{case}->{prop}", class.render())
+            }
             ArgValue::GlobalConst(r) => r.raw.clone(),
             ArgValue::Isset(ops) => {
                 let parts: Vec<String> = ops.iter().map(IssetOperand::render).collect();

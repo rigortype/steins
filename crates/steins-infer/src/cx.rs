@@ -1214,6 +1214,11 @@ impl<'a> Cx<'a> {
             // picking one member of either would be stating something false. Both
             // still answer at the fact seam (`transfer_arg_known`).
             ArgValue::GlobalConst(r) => global_const_literal(self, r),
+            // A written `Status::Active->value` (issue #631). No enclosing class
+            // here, so `self::` declines at this seam.
+            ArgValue::EnumCaseProp { class, case, prop } => self
+                .enum_case_prop_literal(class, case, prop, None)
+                .map(|v| (v, Stratum::Verified)),
             // An array is proven iff every element value is proven (keys are fixed
             // at lowering). Folding is never applied to arrays (ADR-0001).
             ArgValue::Array(items) => {

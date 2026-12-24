@@ -289,6 +289,7 @@ fn scalar_to_fold(v: &ArgValue) -> Option<FoldArg> {
         | ArgValue::Cast { .. }
         | ArgValue::ClassConst(..)
         | ArgValue::EnumCase(..)
+        | ArgValue::EnumCaseProp { .. }
         | ArgValue::GlobalConst(..)
         | ArgValue::Other => None,
     }

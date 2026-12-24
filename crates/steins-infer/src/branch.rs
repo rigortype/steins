@@ -1224,10 +1224,21 @@ fn refine_match_arm_enum_case(
     loose: bool,
     store: &mut Store,
 ) {
+    let CondOperand::Var(name) = subject else { return };
+    let cases: Vec<(String, &str)> = conditions
+        .iter()
+        .filter_map(|c| {
+            let CondOperand::ClassConst(sc, case) = c else { return None };
+            Some((w.cx.resolve_enum_case(sc, case, w.enclosing_class)?, case.as_str()))
+        })
+        .collect();
+    // An arm none of whose cases is the held one is an arm PHP does not enter.
+    if cases.len() == conditions.len() {
+        store.contradict_case(name, &cases, true);
+    }
     if loose {
         return;
     }
-    let CondOperand::Var(name) = subject else { return };
     let [CondOperand::ClassConst(sc, case)] = conditions else { return };
     let Some(enum_fqn) = w.cx.resolve_enum_case(sc, case, w.enclosing_class) else { return };
     let oracle = ProjectIsa { cx: w.cx };
@@ -1349,16 +1360,19 @@ fn subtract_no_match_path(
             // claim an exhaustion over a case set the declaration never proved.
             CondOperand::ClassConst(sc, case) => {
                 match w.cx.resolve_enum_case(sc, case, w.enclosing_class) {
-                    Some(enum_fqn) => subtract_contract_lane(
-                        store,
-                        name,
-                        &normalize::Subtrahend::EnumCase {
-                            enum_fqn,
-                            case: case.clone(),
-                            polarity: false,
-                        },
-                        &oracle,
-                    ),
+                    Some(enum_fqn) => {
+                        store.contradict_case(name, &[(enum_fqn.clone(), case)], false);
+                        subtract_contract_lane(
+                            store,
+                            name,
+                            &normalize::Subtrahend::EnumCase {
+                                enum_fqn,
+                                case: case.clone(),
+                                polarity: false,
+                            },
+                            &oracle,
+                        )
+                    }
                     None => false,
                 }
             }

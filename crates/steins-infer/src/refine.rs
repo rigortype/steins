@@ -840,6 +840,7 @@ fn collect_instanceof<'a>(
 fn collect_enum_identity<'a>(
     cond: &'a CondExpr,
     then: bool,
+    loose_too: bool,
     out: &mut Vec<(&'a str, &'a StaticClass, &'a str, bool)>,
 ) {
     match cond {
@@ -847,6 +848,9 @@ fn collect_enum_identity<'a>(
             let positive = match op {
                 CmpOp::Identical => then,
                 CmpOp::NotIdentical => !then,
+                // `==` between enum cases is identity too.
+                CmpOp::Loose if loose_too => then,
+                CmpOp::NotLoose if loose_too => !then,
                 _ => return,
             };
             let (var, sc, case) = match (lhs, rhs) {
@@ -858,14 +862,14 @@ fn collect_enum_identity<'a>(
             };
             out.push((var, sc, case, positive));
         }
-        CondExpr::Not(c) => collect_enum_identity(c, !then, out),
+        CondExpr::Not(c) => collect_enum_identity(c, !then, loose_too, out),
         CondExpr::And(a, b, _) if then => {
-            collect_enum_identity(a, true, out);
-            collect_enum_identity(b, true, out);
+            collect_enum_identity(a, true, loose_too, out);
+            collect_enum_identity(b, true, loose_too, out);
         }
         CondExpr::Or(a, b, _) if !then => {
-            collect_enum_identity(a, false, out);
-            collect_enum_identity(b, false, out);
+            collect_enum_identity(a, false, loose_too, out);
+            collect_enum_identity(b, false, loose_too, out);
         }
         _ => {}
     }
@@ -977,8 +981,16 @@ pub(crate) fn apply_class_narrowing(
     // true branch removes every OTHER case — so the lane keeps the shape ADR-0052
     // §2 gave it. A case whose enum the absence discipline could not complete
     // resolves to nothing here and subtracts nothing.
+    let mut held = Vec::new();
+    collect_enum_identity(cond, then, true, &mut held);
+    for (var, sc, case, positive) in held {
+        if let Some(fqn) = w.cx.resolve_enum_case(sc, case, w.enclosing_class) {
+            store.contradict_case(var, &[(fqn, case)], positive);
+        }
+    }
+
     let mut ids = Vec::new();
-    collect_enum_identity(cond, then, &mut ids);
+    collect_enum_identity(cond, then, false, &mut ids);
     for (var, sc, case, positive) in ids {
         let Some(enum_fqn) = w.cx.resolve_enum_case(sc, case, w.enclosing_class) else {
             continue;

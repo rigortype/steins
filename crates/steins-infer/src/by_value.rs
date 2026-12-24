@@ -203,7 +203,7 @@ pub(crate) fn is_assert_read_site(cx: &Cx<'_>, r: &NameRef) -> bool {
 ///
 /// [`Fact`]: steins_domain::Fact
 fn is_value_semantic(var: &str, env: &HashMap<String, Known>, store: &Store) -> bool {
-    if store.refs.contains_key(var) {
+    if store.refs.contains_key(var) || store.cases.contains_key(var) {
         return true;
     }
     if store.members.contains_key(var) {

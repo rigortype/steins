@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use steins_contract::{ContractTy, ResourceState, normalize};
-use steins_domain::{Certainty, PhpStr, Val};
+use steins_domain::{Certainty, Fact, PhpStr, Val};
 use steins_phpdoc::{AssertKind, Type as PType, TagKind, Variance, parse_type, scan_docblock};
 use steins_phpdoc::ast::{ConditionalSubject, ConstExpr, TypeKind as PKind, StringLit};
 use steins_syntax::{
@@ -16,7 +16,7 @@ use steins_syntax::{
 
 use crate::cx::Cx;
 use crate::project::Res;
-use crate::env::{Known, Store, val_of};
+use crate::env::{CaseProps, Known, Store, arg_of_val, singleton_fact, val_of};
 use crate::fold::Folder;
 use crate::contract_touches_class;
 use crate::builtin_returns::proven_resource_state;
@@ -1785,6 +1785,9 @@ impl<'a> Cx<'a> {
                 ArgValue::EnumCase(fqn, _) => Some(CVal::Object(fqn, Vec::new())),
                 lit => self.resolve_cval(&lit, env, store, poisoned, folder),
             },
+            ArgValue::EnumCaseProp { class, case, prop } => {
+                self.enum_case_prop_literal(class, case, prop, None).map(CVal::Scalar)
+            }
             ArgValue::Array(items) => {
                 // A negative-key literal resolves alike on every supported minor
                 // (ADR-0049 A22); only a key the source does not spell declines.
@@ -2015,6 +2018,55 @@ impl<'a> Cx<'a> {
         self.resolve_const_literal(&fqn, name)
     }
 
+    /// The properties of the enum case `sc::case` (issue #631): `name`, and `value`
+    /// for a backed case. Both are PHP's own readonly slots, so a proven case fixes
+    /// them.
+    ///
+    /// `None` unless one declaration answers: the class resolves uniquely to an
+    /// enum declaring the case, neither conditionally declared nor in a file that
+    /// failed to parse. `value` is `None` for a unit case, and for a backing value
+    /// that is not written as a literal of the backing type.
+    pub(crate) fn enum_case_props(
+        &self,
+        sc: &StaticClass,
+        case: &str,
+        enclosing: Option<&str>,
+    ) -> Option<CaseProps> {
+        let fqn = self.resolve_static_class_fqn(sc, enclosing)?;
+        let (file, cd) = self.find_class(&fqn)?;
+        if !cd.is_enum || cd.conditional || self.member_incomplete(file) {
+            return None;
+        }
+        let decl = cd.enum_cases.iter().find(|c| c.name == case)?;
+        let value = decl.value.clone().filter(|v| {
+            matches!(
+                (cd.enum_backing, v),
+                (Some(ScalarType::Int), ArgValue::Int(_))
+                    | (Some(ScalarType::String), ArgValue::Str(_))
+            )
+        });
+        Some(CaseProps {
+            enum_fqn: cd.fqn.clone(),
+            case: case.to_owned(),
+            name: singleton_fact(&ArgValue::Str(PhpStr::from(case)))?,
+            value: value.as_ref().and_then(singleton_fact),
+        })
+    }
+
+    /// The literal a written `sc::case->prop` denotes, by [`Self::enum_case_props`].
+    pub(crate) fn enum_case_prop_literal(
+        &self,
+        sc: &StaticClass,
+        case: &str,
+        prop: &str,
+        enclosing: Option<&str>,
+    ) -> Option<ArgValue> {
+        match self.enum_case_props(sc, case, enclosing)?.get(prop)? {
+            Fact::Singleton(v) => Some(arg_of_val(v)),
+            _ => None,
+        }
+    }
+
     /// The **normalized enum FQN** `sc::case` names, when `case` is one of a
     /// completely-known case set (issue #429). `None` for everything else: a
     /// class constant that is not a case, an enum whose declaration
@@ -2112,6 +2164,9 @@ impl<'a> Cx<'a> {
             _ if v.is_literal() => Some(v.clone()),
             ArgValue::New(..) | ArgValue::EnumCase(..) => Some(v.clone()),
             ArgValue::ClassConst(sc, name) => self.resolve_class_const(sc, name, enclosing),
+            ArgValue::EnumCaseProp { class, case, prop } => {
+                self.enum_case_prop_literal(class, case, prop, enclosing)
+            }
             _ => None,
         }
     }
