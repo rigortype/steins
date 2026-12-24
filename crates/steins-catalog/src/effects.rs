@@ -1498,6 +1498,47 @@ impl CallbackCarriers {
     }
 }
 
+/// Whether the builtin function `name` keeps a reference to an argument past its own
+/// return (ADR-0110), so that a later call writes the caller's variable. Every other
+/// builtin writes its by-reference arguments before it returns and lets them go.
+///
+/// Hand-kept: arginfo says that a position is by reference, never that the engine holds
+/// it. The rows are the function forms of the two extensions that store a bound variable's
+/// reference in a statement: `mysqli` (`mysqlnd_stmt_bind_param` and
+/// `mysqlnd_stmt_bind_result`, `ext/mysqli/mysqli_api.c`) and `oci8` (its manual's bind,
+/// bind-array and define calls; the extension left php-src for PECL in 8.4). Their methods,
+/// and `PDOStatement`'s and `SQLite3Stmt`'s, need no row: a method with no project
+/// declaration already counts as keeping what it is handed.
+#[must_use]
+pub fn retains_reference(name: &str) -> bool {
+    const RETAINS: &[&str] = &[
+        "mysqli_stmt_bind_param",
+        "mysqli_stmt_bind_result",
+        "oci_bind_array_by_name",
+        "oci_bind_by_name",
+        "oci_define_by_name",
+    ];
+    RETAINS.contains(&name.trim_start_matches('\\').to_ascii_lowercase().as_str())
+}
+
+/// Whether the builtin function `name` writes through a reference one of
+/// [`retains_reference`]'s functions kept: fetching a row fills the bound results, and
+/// executing an Oracle statement fills its `OUT` binds.
+#[must_use]
+pub fn writes_retained_reference(name: &str) -> bool {
+    const WRITES: &[&str] = &[
+        "mysqli_stmt_fetch",
+        "oci_execute",
+        "oci_fetch",
+        "oci_fetch_all",
+        "oci_fetch_array",
+        "oci_fetch_assoc",
+        "oci_fetch_object",
+        "oci_fetch_row",
+    ];
+    WRITES.contains(&name.trim_start_matches('\\').to_ascii_lowercase().as_str())
+}
+
 /// The **by-ref out-parameter rows** (ADR-0063 §2.3): 0-based positional
 /// indices a builtin writes through a reference parameter.
 ///

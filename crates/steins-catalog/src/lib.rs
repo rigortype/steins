@@ -160,6 +160,8 @@ pub use effects::{
     CallbackCarrier,
     CallbackCarriers,
     CarrierShape,
+    retains_reference,
+    writes_retained_reference,
     StreamTarget,
     WrittenWhen,
     by_value_arg,
