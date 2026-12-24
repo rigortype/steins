@@ -693,6 +693,7 @@ fn analyze(
             facts: &loaded.facts,
             changed: delta.changed,
             delta: delta.names,
+            moved: &delta.moved,
         })
     } else {
         (0..diag.len()).collect()
