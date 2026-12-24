@@ -79,8 +79,9 @@ pub(crate) fn may_run_userland(cx: &Cx, folder: &mut dyn Folder, runs: &Runs) ->
 ///
 /// It runs such code when it suspends, when [`may_run_userland`] says so, when it calls an
 /// engine function that writes through a reference an earlier one kept
-/// ([`steins_catalog::writes_retained_reference`]), or when it makes a call [`Runs`] does
-/// not record (an anonymous class's constructor, an entry the central fill bypasses).
+/// ([`steins_catalog::writes_retained_reference`]) or one that iterates its argument
+/// ([`steins_catalog::iterates_its_argument`]), or when it makes a call [`Runs`] does not
+/// record (an anonymous class's constructor, an entry the central fill bypasses).
 pub(crate) fn foreign_run(cx: &Cx, folder: &mut dyn Folder, stmt: &Stmt) -> bool {
     if stmt.suspends {
         return true;
@@ -88,12 +89,17 @@ pub(crate) fn foreign_run(cx: &Cx, folder: &mut dyn Folder, stmt: &Stmt) -> bool
     let calls = stmt.uses.as_deref().map_or(0, |u| u.calls) as usize;
     let runs = &stmt.runs;
     calls > 0
-        && (may_run_userland(cx, folder, runs)
-            || runs.functions.len() + runs.constructs.len() < calls
-            || runs
-                .functions
-                .iter()
-                .any(|c| steins_catalog::writes_retained_reference(&c.callee.raw)))
+        && (runs_foreign(cx, folder, runs) || runs.functions.len() + runs.constructs.len() < calls)
+}
+
+/// The part of [`foreign_run`] a [`Runs`] record answers. It asks more than
+/// [`may_run_userland`], whose answer the top-level rule and the read positions share.
+pub(crate) fn runs_foreign(cx: &Cx, folder: &mut dyn Folder, runs: &Runs) -> bool {
+    may_run_userland(cx, folder, runs)
+        || runs.functions.iter().any(|c| {
+            steins_catalog::writes_retained_reference(&c.callee.raw)
+                || steins_catalog::iterates_its_argument(&c.callee.raw)
+        })
 }
 
 /// Whether `stmt` suspends a generator whose consumer can write any local it yields
@@ -139,9 +145,6 @@ fn call_may_run_userland(cx: &Cx, folder: &mut dyn Folder, call: &RunCall) -> bo
         return false;
     }
     if !denotes_global_function(cx, &call.callee) {
-        return true;
-    }
-    if steins_catalog::iterates_its_argument(&call.callee.raw) {
         return true;
     }
     // A reference that denotes the global function is spelled without a

@@ -60,6 +60,16 @@ final class PromChild extends Prom {}
 final class PubHold { public mixed $q; public function hold(mixed &$p): void { $this->q = &$p; } }
 final class Rows { public static function all(PubHold $h): array { return get_object_vars($h); } }
 function keep(mixed &$e): void { H::$q = &$e; }
+class PV { public function __construct(public mixed $m = null, public mixed $n = null) {} }
+class PVChild extends PV {}
+class NoCtor {}
+class Exc extends Exception {}
+trait TV { public function __construct(mixed $m) {} }
+trait TR { public function __construct(mixed &$m) { $m = 'x'; } }
+trait TN { public function other(mixed &$m): void { $m = 'x'; } }
+class PTV { use TV; }
+final class M { public function m(mixed $p): void {} }
+final class MR { public function m(mixed &$p): void { $p = 'x'; H::$q = &$p; } }
 ";
 
 const JUDGED: [&str; 4] =
@@ -199,20 +209,101 @@ fn a_read_before_the_write_in_one_argument_list_is_given_up() {
     assert_silent(&[("D9", "function f(): void { $v = 5; pair2($v, mutate($v)); }")]);
 }
 
-// The invalidation set.
+// An anonymous class's constructor.
 
 #[test]
 fn an_anonymous_class_constructor_may_write_its_argument() {
-    assert_silent(&[(
-        "anonymous class",
-        "function f(): void { $v = 5; \
-         $o = new class($v) { public function __construct(mixed &$p) { $p = 'x'; } }; ts($v); }",
-    )]);
-    assert_kept(&[(
-        "by-value anonymous class",
-        "function f(): void { $v = 5; \
-         $o = new class($v) { public function __construct(mixed $p) {} }; ts($v); }",
-    )]);
+    assert_silent(&[
+        (
+            "its own",
+            "function f(): void { $v = 5; \
+             $o = new class($v) { public function __construct(mixed &$p) { $p = 'x'; } }; ts($v); }",
+        ),
+        (
+            "its own, by name",
+            "function f(): void { $v = 5; $o = new class(b: $v, a: 1) { \
+             public function __construct(mixed $a, mixed &$b) { $b = 'x'; } }; ts($v); }",
+        ),
+        ("the parent's", "function f(): void { $v = 5; $o = new class($v) extends CR {}; ts($v); } \
+          class CR { public function __construct(mixed &$p) { $p = 'x'; } }"),
+        ("a trait's", "function f(): void { $v = 5; $o = new class($v) { use TR; }; ts($v); }"),
+        (
+            "a trait's before the parent's",
+            "function f(): void { $v = 5; $o = new class($v) extends PV { use TR; }; ts($v); }",
+        ),
+        (
+            "a trait's method renamed",
+            "function f(): void { $v = 5; \
+             $o = new class($v) { use TN { other as __construct; } }; ts($v); }",
+        ),
+        (
+            "in a header",
+            "function f(): void { $v = 5; if (new class($v) { use TR; }) { ts($v); } }",
+        ),
+        (
+            "in a loop",
+            "function f(): void { $v = 5; foreach ([1] as $i) { $o = new class($v) { use TR; }; } \
+             ts($v); }",
+        ),
+        (
+            "before a handler",
+            "function f(): void { $v = 5; try { $o = new class($v) { use TR; }; \
+             throw new Exception; } catch (Exception) { ts($v); } }",
+        ),
+        (
+            "in a switch arm",
+            "function f(int $k): void { $v = 5; switch ($k) { case 1: \
+             $o = new class($v) { use TR; }; break; default: return; } ts($v); }",
+        ),
+    ]);
+    assert_kept(&[
+        (
+            "its own by value",
+            "function f(): void { $v = 5; \
+             $o = new class($v) { public function __construct(mixed $p) {} }; ts($v); }",
+        ),
+        (
+            "its own by value, by name",
+            "function f(): void { $v = 5; $w = 1; $o = new class(b: $v, a: $w) { \
+             public function __construct(mixed &$a, mixed $b) {} }; ts($v); }",
+        ),
+        ("the parent's", "function f(): void { $v = 5; $o = new class($v) extends PV {}; ts($v); }"),
+        (
+            "the parent's, by name",
+            "function f(): void { $v = 5; $o = new class(n: $v) extends PV {}; ts($v); }",
+        ),
+        (
+            "the parent's, unpacked",
+            "function f(): void { $v = [5]; $o = new class(...$v) extends PV {}; ts($v); }",
+        ),
+        (
+            "a grandparent's",
+            "function f(): void { $v = 5; $o = new class($v) extends PVChild {}; ts($v); }",
+        ),
+        ("a trait's", "function f(): void { $v = 5; $o = new class($v) { use TV; }; ts($v); }"),
+        (
+            "a trait's in the parent",
+            "function f(): void { $v = 5; $o = new class($v) extends PTV {}; ts($v); }",
+        ),
+        (
+            "a trait without one",
+            "function f(): void { $v = 5; $o = new class($v) extends PV { use TN; }; ts($v); }",
+        ),
+        (
+            "an engine class's",
+            "function f(): void { $v = 'e'; $o = new class($v) extends Exception {}; ti($v); }",
+        ),
+        (
+            "an engine class's through a project class",
+            "function f(): void { $v = 'e'; $o = new class($v) extends Exc {}; ti($v); }",
+        ),
+        ("none", "function f(): void { $v = 5; $o = new class($v) extends NoCtor {}; ts($v); }"),
+        // Not exposed either: a later foreign run cannot reach it.
+        (
+            "past a foreign run",
+            "function f(): void { $v = 5; $o = new class($v) extends PV {}; chg(); ts($v); }",
+        ),
+    ]);
 }
 
 // L2: a held reference and a foreign run.
@@ -529,6 +620,121 @@ fn a_write_to_one_reference_parameter_may_write_another() {
     ]);
 }
 
+/// A receiver bound in the construct by `new C` is a `C` there, though the store has yet to
+/// hold it when the construct is entered.
+#[test]
+fn a_receiver_a_construct_binds_by_new_is_read_through_its_class() {
+    let arm = |class: &str, body: &str| {
+        format!("function f(): void {{ {body} }}").replace("NEW", &format!("$o = new {class};"))
+    };
+    for body in [
+        "foreach ([1, 2] as $_) { $v = 5; NEW $o->m($v); $v = 5; chg(); ts($v); }",
+        "try { $v = 5; NEW $o->m($v); $v = 5; chg(); ts($v); } catch (LogicException) {}",
+    ] {
+        let (by_value, by_ref) = (arm("M", body), arm("MR", body));
+        assert_kept(&[("by value", &by_value)]);
+        assert_silent(&[("by reference", &by_ref)]);
+    }
+    assert_kept(&[(
+        "each handed to the other",
+        "function f(): void { try { $v = 5; $o = new M; $n = new M; $o->m($v); $n->m($o); \
+         $o->m($n); $v = 5; chg(); ts($v); } finally {} }",
+    )]);
+    // Each may hand `$v` to a receiver that is no `M` any more.
+    assert_silent(&[
+        (
+            "rebound in between",
+            "function f(): void { foreach ([1, 2] as $_) { $v = 5; $o = new M; $o = new MR; \
+             $o->m($v); $v = 5; chg(); ts($v); } }",
+        ),
+        (
+            "rebound on a branch",
+            "function f(): void { foreach ([1, 2] as $i) { $v = 5; $o = new M; \
+             if ($i === 1) { $o = new MR; } $o->m($v); $v = 5; chg(); ts($v); } }",
+        ),
+        (
+            "bound after the call",
+            "function f(): void { $o = new MR; foreach ([1, 2] as $_) { $v = 5; $o->m($v); \
+             $o = new M; $v = 5; chg(); ts($v); } }",
+        ),
+        (
+            "held by a later statement",
+            "function be(): void { H::$q = new MR; } \
+             function f(): void { foreach ([1] as $_) { foreach ([1, 2] as $i) { \
+             $o = new M; if ($i === 2) { be(); $v = 5; $o->m($v); $v = 5; chg(); ts($v); } \
+             fhold($o); } } }",
+        ),
+        (
+            "written by a receiver a later iteration rebinds",
+            "final class R1 { public function m(mixed &$x): void { $x = new MR; } } \
+             function f(): void { foreach ([1] as $_) { $b = new M; $a = new M; \
+             foreach ([1, 2] as $i) { $v = 5; $b->m($v); $a = new R1; $a->m($b); \
+             $v = 5; chg(); if ($i === 2) { ts($v); } } } }",
+        ),
+        (
+            "rebound by a later iteration of an inner loop",
+            "function f(): void { foreach ([1] as $_) { $o = new M; foreach ([1, 2] as $i) { \
+             $v = 5; $o->m($v); $o = new MR; $v = 5; chg(); if ($i === 2) { ts($v); } } } }",
+        ),
+        (
+            "a foreach target",
+            "function f(): void { foreach ([1] as $_) { $o = new M; foreach ([new MR] as $o) { \
+             $v = 5; $o->m($v); $v = 5; chg(); ts($v); } } }",
+        ),
+        (
+            "a foreach pattern",
+            "function f(): void { foreach ([1] as $_) { $o = new M; foreach ([[new MR]] as [$o]) { \
+             $v = 5; $o->m($v); $v = 5; chg(); ts($v); } } }",
+        ),
+        (
+            "destructured",
+            "function f(): void { foreach ([1] as $_) { $o = new M; [$o] = [new MR]; \
+             $v = 5; $o->m($v); $v = 5; chg(); ts($v); } }",
+        ),
+        (
+            "written by a callee",
+            "function re(mixed &$o): void { $o = new MR; } \
+             function f(): void { foreach ([1] as $_) { $o = new M; re($o); \
+             $v = 5; $o->m($v); $v = 5; chg(); ts($v); } }",
+        ),
+        (
+            "written through a held reference",
+            "function be(): void { H::$q = new MR; } \
+             function f(): void { foreach ([1] as $_) { fhold($o); $o = new M; be(); \
+             $v = 5; $o->m($v); $v = 5; chg(); ts($v); } }",
+        ),
+        (
+            "caught",
+            "final class ME extends Exception { \
+             public function m(mixed &$p): void { $p = 'x'; H::$q = &$p; } } \
+             function f(): void { foreach ([1] as $_) { $o = new M; \
+             try { throw new ME; } catch (ME $o) { $v = 5; $o->m($v); $v = 5; chg(); ts($v); } } }",
+        ),
+    ]);
+}
+
+/// An array whose entries the walk cannot name may share a property's cell.
+#[test]
+fn a_write_in_a_cast_object_reaches_the_held_cell() {
+    let row = |tail: &str| {
+        format!("function f(PubHold $h): void {{ $v = 1; $h->hold($v); $v = 5; {tail} ts($v); }}")
+    };
+    for tail in [
+        "$r = (array) $h; $r['q'] = 'x';",
+        "$r = (array) $h; $r['z'] = 1; $r['q'] = 'x';",
+        "foreach ([1, 2] as $i) { $r = (array) $h; $r['q'] = 'x'; }",
+    ] {
+        assert_silent(&[("cast", &row(tail))]);
+    }
+    for tail in [
+        "$r = (array) $h;",
+        "$r = (array) $h; $r[] = 'x';",
+        "$r = ['q' => 1]; $r['q'] = 'x';",
+    ] {
+        assert_kept(&[("no held cell", &row(tail))]);
+    }
+}
+
 #[test]
 fn a_builtin_that_iterates_runs_a_generator() {
     for run in ["iterator_to_array($g);", "$n = iterator_count($g);"] {
@@ -592,6 +798,43 @@ fn a_forgotten_guard_reports_nothing_the_ungated_walk_does_not() {
         let added: Vec<_> = places(row).into_iter().filter(|p| !ungated.contains(p)).collect();
         assert_eq!(added, Vec::new(), "the gate adds findings to {row}");
     }
+}
+
+/// The invariant speaks of the ungated walk, so it holds against the analyzer without the
+/// gate only while that walk is the same: the gate shares no forget with it. Each row is
+/// silent without the gate, and each was a finding of both walks while one was shared.
+#[test]
+fn the_ungated_walk_forgets_nothing_on_the_gate_s_account() {
+    for row in [
+        // The invalidation set does not hold an anonymous class's arguments.
+        "function f(): void { $has = class_exists('NopeD'); $o = new class($has) extends PV {}; \
+         if ($has) { new NopeD; } }",
+        "function f(): void { $has = class_exists('NopeD'); $o = new class(n: $has) extends PV {}; \
+         if ($has) { new NopeD; } }",
+        "function f(): void { $has = class_exists('NopeD'); $o = new class($has) { use TV; }; \
+         if ($has) { new NopeD; } }",
+        "function f(): void { $has = class_exists('NopeD'); \
+         $o = new class([], $has) extends ArrayObject {}; if ($has) { new NopeD; } }",
+        "function f(): void { $has = class_exists('NopeD'); $o = new class($has) { use TR; }; \
+         if ($has) { new NopeD; } }",
+        "function f(): void { $has = class_exists('NopeD'); $o = new class($has) extends Nope {}; \
+         if ($has) { new NopeD; } }",
+        // Nor does the top-level rule (#762) ask whether a builtin iterates.
+        "$it = new ArrayIterator([1]); $has = class_exists('NopeD'); $n = iterator_count($it); \
+         if ($has) { new NopeD; }",
+        "$has = class_exists('NopeD'); $a = iterator_to_array(new ArrayIterator([1])); \
+         if ($has) { new NopeD; }",
+    ] {
+        let guarded = |found: Vec<(u32, u32, &'static str)>| {
+            found.into_iter().filter(|p| p.1 > row.find("new NopeD").unwrap() as u32).count()
+        };
+        assert_eq!(guarded(without_fact_liveness(|| places(row))), 0, "ungated: {row}");
+        assert_eq!(guarded(places(row)), 0, "gated: {row}");
+    }
+    // Nor does either walk lose a proof to them.
+    let kept = "function f(): void { $v = 5; $o = new class($v) extends PV {}; ts($v); }";
+    assert_eq!(without_fact_liveness(|| findings(kept)).len(), 1);
+    assert_eq!(findings("$it = new ArrayIterator([1]); $v = 5; $n = iterator_count($it); ts($v);").len(), 1);
 }
 
 /// Known behaviour, ADR-0110's open list: `(string) $o` runs a `__toString` that may write
