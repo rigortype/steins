@@ -8,15 +8,17 @@
 //! is taken for a test, whatever reads it, unless plainly nothing does; there is no list of tests
 //! to keep complete.
 //!
-//! `e->m()` is judged when every *other* `e` of the body starts a chain of method calls that is
-//! a statement, its value dropped.
+//! `e->m()` is judged when every *other* `e` of the body starts a chain of method calls whose
+//! value is dropped: the chain is a statement, or all that a statement prints (D27, issue #1345).
+//! No later code reads what is printed, unless the program buffers its output and reads it back.
 //!
 //! | Another `e` of the body is written | Its value | `e->m()` |
 //! | --- | --- | --- |
 //! | `e->a();`, `e->a()->b();`, `(e)->a();`, `x \|> e->a(...);` | dropped | judged |
-//! | the same chain anywhere else: a condition, an operand, an argument, `$t = e->a()`, `return e->a()`, `e->a()->p`, `@e->a()`, a `for` header, an arrow body | read | declined |
+//! | the same chain as a whole operand of `echo` or `<?= ?>`, `echo 1, e->a();`, or of a `print` that is a statement | dropped | judged |
+//! | the same chain anywhere else: part of an operand, `echo 'a' . e->a();`, the operand of a `print` something reads, a condition, an operand, an argument, `$t = e->a()`, `return e->a()`, `e->a()->p`, `@e->a()`, a `for` header, an arrow body | read | declined |
 //! | a chain with a `?->` in it, `e?->a();` or `e->a()?->b();`: it decides what runs | read | declined |
-//! | `e` under no method call: `if (e)`, `e;` (counted as read), `$t = e`, `f(e)`, `e->p`, `e::X`, `e[0]`, `e->m(...)` | read | declined |
+//! | `e` under no method call: `if (e)`, `e;` and `echo e;` (counted as read), `$t = e`, `f(e)`, `e->p`, `e::X`, `e[0]`, `e->m(...)` | read | declined |
 //! | nothing | | judged |
 //!
 //! A use does not test itself, so whether one is judged depends on the others alone, in any
@@ -46,7 +48,8 @@
 //! A test written with another spelling, on an alias (`$that = $this`), in a helper the body
 //! calls or in the caller, or through a pipe (`1 |> f(...)` for `f(1)`) leaves the receiver
 //! judged. So does a dropped chain that never returns: after `e->fail();` with `fail(): never`,
-//! `e->m();` is dead code and is judged.
+//! `e->m();` is dead code and is judged. So does printed output read back:
+//! `ob_start(); echo e->has('m'); if (ob_get_clean()) { e->m(); }`.
 //!
 //! # What runs before `e` does
 //!
@@ -54,6 +57,8 @@
 //! it starts (after the lower link, in a chain) and before `e` is entered, so in what stands
 //! left of `e` or in its arguments ([`runs_code_first`]). Any expression may but a literal, a
 //! variable, a constant, an array without a spread, `f(...)`, and a closure that is only created.
+//! An `echo` converts each operand to a string before it evaluates the next, so there a variable
+//! or a constant counts too: it may hold an object with a `__toString` ([`prints_quietly`]).
 //!
 //! # The body
 //!
@@ -64,9 +69,13 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use mago_span::HasSpan;
-use mago_syntax::cst::{Access, Expression, Node, PartialApplication, Pipe, Program, UnaryPrefix};
+use mago_syntax::cst::{
+    Access, Expression, Literal, Node, PartialApplication, Pipe, Program, UnaryPrefix,
+    UnaryPrefixOperator,
+};
 
 use crate::ast::Span;
+use crate::lower_expr::class_const_name;
 use crate::{children, to_span};
 
 thread_local! {
@@ -108,7 +117,9 @@ pub(crate) fn runs_code_first(span: Span) -> bool {
 enum Role {
     /// The expression of a statement.
     Statement,
-    /// The receiver of a method call whose chain is a statement.
+    /// A whole operand of an `echo` or a `<?= ?>`, or of a `print` that is a statement.
+    Printed,
+    /// The receiver of a method call whose chain is a statement or is printed whole.
     Dropped,
     /// The receiver of any other method call.
     Read,
@@ -195,6 +206,11 @@ impl Uses {
             Node::VariadicArrayElement(_) => self.spread(node),
             Node::PositionalArgument(a) if a.ellipsis.is_some() => self.spread(node),
             Node::ExpressionStatement(_) => self.each(&children(node), Role::Statement),
+            Node::Echo(_) | Node::EchoTag(_) => self.echo(node),
+            Node::Construct(_) => self.each(&children(node), role),
+            Node::PrintConstruct(_) if role == Role::Statement => {
+                self.each(&children(node), Role::Printed);
+            }
             Node::FunctionCall(_) | Node::StaticMethodCall(_) => {
                 self.push(node, role);
                 self.depth += u32::from(role.is_receiver());
@@ -218,6 +234,16 @@ impl Uses {
                 self.body = 0;
             }
             _ => self.each(&children(node), Role::Other),
+        }
+    }
+
+    /// `echo a, b` evaluates and prints `a`, then `b`; printing an object converts it.
+    fn echo(&mut self, node: &Node<'_, '_>) {
+        for child in children(node) {
+            self.visit(&child, Role::Printed);
+            if matches!(child, Node::Expression(e) if !prints_quietly(e)) {
+                self.runs(&child);
+            }
         }
     }
 
@@ -316,10 +342,33 @@ fn may_run_code(e: &Expression<'_>) -> bool {
     )
 }
 
+/// Whether evaluating and printing `e` plainly runs no code: a literal, a signed number, a magic
+/// constant or `X::class` on a written name, in parentheses or not. (`true`, `false` and `null`
+/// are literals.)
+fn prints_quietly(e: &Expression<'_>) -> bool {
+    match e.unparenthesized() {
+        Expression::Literal(_) | Expression::MagicConstant(_) => true,
+        Expression::UnaryPrefix(UnaryPrefix {
+            operator: UnaryPrefixOperator::Plus(_) | UnaryPrefixOperator::Negation(_),
+            operand: Expression::Literal(Literal::Integer(_) | Literal::Float(_)),
+        }) => true,
+        Expression::Access(Access::ClassConstant(c)) => {
+            matches!(
+                c.class,
+                Expression::Identifier(_)
+                    | Expression::Self_(_)
+                    | Expression::Static(_)
+                    | Expression::Parent(_)
+            ) && class_const_name(&c.constant).is_some_and(|n| n.eq_ignore_ascii_case("class"))
+        }
+        _ => false,
+    }
+}
+
 /// The role of the receiver of a method call that is `role` itself.
 fn receiver_in(role: Role) -> Role {
     match role {
-        Role::Statement | Role::Dropped => Role::Dropped,
+        Role::Statement | Role::Printed | Role::Dropped => Role::Dropped,
         Role::Read | Role::Other => Role::Read,
     }
 }
