@@ -836,7 +836,7 @@ fn footprint(tree: &SourceTree, sink: &mut dyn FnMut(&str)) {
     // here. That is not a gap — see the `m:` note above — and every class such
     // a call names (`new X`, `X::m()`, `X::CONST`, `X::$prop`) is a
     // `hard_class_refs` entry below.
-    for call in tree.calls() {
+    for call in tree.calls().iter().chain(tree.piped_calls()) {
         if let Some(r) = &call.callee_ref {
             for candidate in function_candidates(tree, r) {
                 emit("f:", &candidate, sink);

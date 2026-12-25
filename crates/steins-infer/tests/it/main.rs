@@ -175,6 +175,7 @@ mod phpdoc_class_contract;
 mod phpdoc_class_resolution;
 mod phpdoc_contract;
 mod phpdoc_undefined_method;
+mod pipe;
 mod platform_constants;
 mod preg_invalid_pattern;
 mod preg_locale;

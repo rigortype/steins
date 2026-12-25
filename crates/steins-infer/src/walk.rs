@@ -787,6 +787,12 @@ fn walk_run(
             check_read_positions(w, folder, stmt, env, store, out);
         }
 
+        // 1y. A pipe's own judgments, from the reading beside the statement (issue #1178),
+        // against the same entry env and store.
+        let piped_calls = stmt.piped.as_deref().map(|piped| {
+            crate::piped::judge_statement(w, folder, piped, env, store, descent, out)
+        });
+
         // 1a. Escape + sweep (ADR-0036): passing an object into a call escapes it;
         // an unknown/overridable call — or any call an object was passed into —
         // sweeps every escaped object's non-readonly props. `$this` is pre-escaped,
@@ -1005,21 +1011,32 @@ fn walk_run(
                 return Flow::Terminated;
             }
             StmtKind::Assign { var, value, span, call } => {
+                // A pipe's value is bound as the reading beside the statement has it.
+                let read = crate::piped::bound(w, stmt, env, store).zip(piped_calls.as_ref());
+                let ((bound, bound_call), calls) =
+                    read.unwrap_or(((value, call.as_ref()), &stmt_calls));
+                let mut found = Vec::new();
                 apply_assign(
                     w,
                     folder,
                     var,
-                    value,
-                    call.as_ref(),
+                    bound,
+                    bound_call,
                     span.start,
                     env,
                     store,
                     facts,
-                    stmt_calls.summary.as_ref(),
-                    stmt_calls.ctor_heap.as_ref(),
-                    stmt_calls.return_arms.as_deref(),
-                    out,
+                    calls.summary.as_ref(),
+                    calls.ctor_heap.as_ref(),
+                    calls.return_arms.as_deref(),
+                    &mut found,
                 );
+                match &stmt.piped {
+                    Some(piped) if read.is_some() => {
+                        crate::piped::keep_at_pipes(w, piped, found, out);
+                    }
+                    _ => out.append(&mut found),
+                }
                 crate::existence::remember_guard_var(w, stmt, store, var, value);
                 Flow::FellThrough
             }
