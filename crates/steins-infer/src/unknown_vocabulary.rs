@@ -215,7 +215,7 @@ fn walk_type(
 /// `array<K of string, list<K>>`, issue #1169), normalized as [`report`]'s
 /// `seen` list is: a mention of one is the template, not a spelling to judge.
 /// Exempted tree-wide, which can only withhold a finding, never add one.
-pub(crate) fn declared_template_names(ty: &PType) -> Vec<String> {
+fn declared_template_names(ty: &PType) -> Vec<String> {
     let mut names = Vec::new();
     collect_declared_template_names(ty, &mut names);
     names

@@ -15,7 +15,9 @@
 //! | `@method [static] R name(P $p, …)` | `R` and each `P`, never a default value |
 //!
 //! A tag [`scan_member_tag_types`] cannot read whole makes no claim, and neither does a tag
-//! above anything but a class-like, nor one in a comment that is no docblock.
+//! above anything but a class-like, nor one in a comment that is no docblock. An ordinary
+//! comment between the docblock and the class-like changes nothing, as PHP keeps the docblock;
+//! one after an attribute or a modifier (`#[A] // …`, then `class`) leaves the tag unread.
 //!
 //! # Which spellings name a class
 //!
@@ -111,7 +113,7 @@ pub(crate) fn docblock_class_names(tree: &SourceTree, comment: &Comment) -> Vec<
         return Vec::new();
     }
     let tags = steins_phpdoc::scan_member_tag_types(&comment.text);
-    if tags.is_empty() || !tree.docblock_heads_a_class_like(comment.span.end) {
+    if tags.is_empty() || !heads_a_class_like(tree, comment) {
         return Vec::new();
     }
     let mut declared: Vec<String> = steins_phpdoc::scan_template_names(&comment.text);
@@ -139,6 +141,11 @@ pub(crate) fn docblock_class_names(tree: &SourceTree, comment: &Comment) -> Vec<
         }
     }
     out
+}
+
+/// Whether `comment` is the docblock of a class-like, ordinary comments after it or not.
+fn heads_a_class_like(tree: &SourceTree, comment: &Comment) -> bool {
+    tree.docblock_heads_a_class_like(tree.code_after_docblock(comment.span.end))
 }
 
 /// The names `ty` spells where a class may stand, and the template names it declares itself.

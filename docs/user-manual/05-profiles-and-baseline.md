@@ -188,14 +188,14 @@ $ steins doctor --no-php .
 | --- | --- | --- | --- |
 | `default` | — | — | 52 |
 | `throws-direct` | `default` | `throw.undeclared`, direct escapes only | 53 |
-| `contracts` | `default` | the contract layer, except the strict and pedantic rungs | 70 |
-| `strict` | `contracts` | the some-paths-only claims — `offset.maybe-missing`, `variable.maybe-undefined`, `property.maybe-undefined`, `type.return-maybe-missing`, `type.maybe-argument-mismatch`, `phpdoc.maybe-argument-mismatch`, `type.maybe-return-mismatch`, `phpdoc.maybe-return-mismatch`, `effect.maybe-envelope-exceeded`, `throw.maybe-undeclared` | 80 |
-| `pedantic` | `contracts` | the house-style asks — `untyped.class-constant` | 71 |
+| `contracts` | `default` | the contract layer, except the strict and pedantic rungs | 71 |
+| `strict` | `contracts` | the some-paths-only claims — `offset.maybe-missing`, `variable.maybe-undefined`, `property.maybe-undefined`, `type.return-maybe-missing`, `type.maybe-argument-mismatch`, `phpdoc.maybe-argument-mismatch`, `type.maybe-return-mismatch`, `phpdoc.maybe-return-mismatch`, `effect.maybe-envelope-exceeded`, `throw.maybe-undeclared` | 81 |
+| `pedantic` | `contracts` | the house-style asks — `untyped.class-constant` | 72 |
 
 Only the `default` / `contracts` / `strict` rows nest. `throws-direct` and
 `pedantic` branch off their base, so neither contains nor is contained by
-`strict` — 71 and 80 are not steps on one scale, they are two different
-supersets of the same 70.
+`strict` — 72 and 81 are not steps on one scale, they are two different
+supersets of the same 71.
 
 `boundary` is a reserved name (ADR-0050 §5, deferred to ADR-0042). Selecting
 it or defining `[profile.boundary]` is a config error until its design lands.
