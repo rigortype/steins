@@ -777,12 +777,28 @@ impl SourceTree {
         }
     }
 
-    /// Where the code after a docblock ending at `doc_end` starts: the first byte past the
-    /// white space, which is where the statement the docblock stands above begins.
+    /// Where the code after a docblock ending at `doc_end` starts, which is where the
+    /// statement the docblock stands above begins: past the white space and the ordinary
+    /// comments, since PHP keeps a docblock across `//`, `#` and `/* */`. A second docblock
+    /// stops the reading, because that one replaces the first.
     #[must_use]
     pub fn code_after_docblock(&self, doc_end: u32) -> u32 {
-        let rest = self.text.get(doc_end as usize..).unwrap_or_default();
-        doc_end + (rest.len() - rest.trim_start().len()) as u32
+        let mut rest = self.text.get(doc_end as usize..).unwrap_or_default();
+        loop {
+            rest = rest.trim_start();
+            let line = rest.starts_with("//") || (rest.starts_with('#') && !rest.starts_with("#["));
+            let block = rest.starts_with("/*")
+                && (!rest.starts_with("/**") || rest.starts_with("/**/"));
+            let end = if line {
+                // A `?>` closes the comment with the PHP region, and is no part of it.
+                [rest.find(['\n', '\r']), rest.find("?>")].into_iter().flatten().min()
+            } else if block {
+                rest[2..].find("*/").map(|at| at + 4)
+            } else {
+                return (self.text.len() - rest.len()) as u32;
+            };
+            rest = &rest[end.unwrap_or(rest.len())..];
+        }
     }
 
     /// Whether `$name` occurs anywhere in the file before `offset` — a deliberately crude

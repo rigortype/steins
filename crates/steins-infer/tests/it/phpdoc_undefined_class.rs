@@ -263,6 +263,17 @@ fn only_the_docblock_of_a_class_like_is_read() {
         let src = format!("<?php\n/** @mixin Missing */\n{head} A {{}}\n");
         assert_eq!(names(&src), ["Missing"], "{head}");
     }
+    // PHP keeps a docblock across ordinary comments.
+    for between in [
+        " // c", "\n# c", " /* c */", " /**/", "\n// one\n// two\n/* c */\n#[Attr]", " // c\r",
+    ] {
+        let src = format!("<?php\n/** @mixin Missing */{between}\nfinal class A {{}}\n");
+        assert_eq!(names(&src), ["Missing"], "{between:?}");
+        let src = format!(
+            "<?php\nif (class_exists('Missing')) {{\n/** @mixin Missing */{between}\nclass A {{}}\n}}\n"
+        );
+        assert!(names(&src).is_empty(), "a dead region, {between:?}");
+    }
     for src in [
         "// @property Missing $p\nclass A {}",
         "# @mixin Missing\nclass A {}",
@@ -272,6 +283,11 @@ fn only_the_docblock_of_a_class_like_is_read() {
         "class A { /** @property Missing $p */ public $q; }",
         "class A { /** @method Missing m() */ public function n() {} }",
         "/** @mixin Missing */\n/** The one PHP keeps. */\nclass A {}",
+        "/** @mixin Missing */ // c\n/** The one PHP keeps. */\nclass A {}",
+        "/** @mixin Missing */ // c\nfunction f() {}",
+        "/** @mixin Missing */ // c ?>\nclass A {}\n<?php",
+        "/** @mixin Missing */ /* class A {}",
+        "/** @mixin Missing */ // class A {}",
     ] {
         assert!(names(&format!("<?php\n{src}\n")).is_empty(), "{src}");
     }
