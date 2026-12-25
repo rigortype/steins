@@ -35,6 +35,10 @@
 //! a literal bound argument is typed. Holes are unknown values; `CallRef`'s rows apply to
 //! existence, and `Suppressed` declines.
 //!
+//! A member call on a call (`f()->m()`, [`steins_syntax::CallExpr::receiver_call`]) is judged on
+//! a variable bound to `f()`: as the kind's own call where the kind would spell it, and by the
+//! table above anywhere else ([`crate::receiver_call`]).
+//!
 //! Three rows hold at every carrier:
 //!
 //! * A position inside a dead extent a decided guard proved unevaluated is not judged
@@ -104,7 +108,7 @@ mod nested;
 
 use std::collections::HashMap;
 
-use steins_syntax::{CallExpr, Callee, ReadKind, ReadPosition, Stmt, StmtKind};
+use steins_syntax::{CallExpr, Callee, ReadKind, ReadPosition, Span, Stmt, StmtKind};
 
 use crate::fold::Folder;
 use crate::absence::{check_undefined_function, check_undefined_method};
@@ -128,15 +132,22 @@ use crate::walk::WalkCx;
 /// The lowered call behind a call position: a `new` and a function first-class callable are
 /// in the statement, a function call in the tree, any method or static call (and a method
 /// first-class callable) in the scope; `None` when the lowering kept none (a dynamic callee).
-pub(crate) fn call_at<'a>(w: &'a WalkCx, stmt: &'a Stmt, pos: &ReadPosition) -> Option<&'a CallExpr> {
-    if !matches!(pos.kind, ReadKind::Call | ReadKind::CallRef) {
-        return None;
-    }
+pub(crate) fn call_of<'a>(
+    w: &'a WalkCx,
+    stmt: &'a Stmt,
+    pos: &ReadPosition,
+) -> Option<&'a CallExpr> {
+    let lowered = matches!(pos.kind, ReadKind::Call | ReadKind::CallRef);
+    lowered.then(|| call_at(w, stmt, pos.span)).flatten()
+}
+
+/// [`call_of`] by the span of the position.
+pub(crate) fn call_at<'a>(w: &'a WalkCx, stmt: &'a Stmt, span: Span) -> Option<&'a CallExpr> {
     stmt.read_calls()
         .iter()
-        .find(|c| c.span == pos.span)
-        .or_else(|| w.cx.tree().call_at(pos.span))
-        .or_else(|| w.scope.method_call_at(pos.span))
+        .find(|c| c.span == span)
+        .or_else(|| w.cx.tree().call_at(span))
+        .or_else(|| w.scope.method_call_at(span))
 }
 
 /// Judge every call position of `stmt` that its kind does not spell, against `env` and
@@ -368,6 +379,8 @@ pub(crate) fn check_stmt_calls(
     // first-class callables. A descent re-walks the statement, so only the plain pass judges.
     if descent.is_none() {
         nested::check_nested_calls(w, folder, stmt, env, store, out);
+    } else if !stmt.own_member_calls().is_empty() {
+        crate::receiver_call::judge_in_descent(w, folder, stmt, env, store, descent, out);
     }
     StmtCalls {
         summary: stmt_summary,

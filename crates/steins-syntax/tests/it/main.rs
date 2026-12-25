@@ -26,6 +26,7 @@ mod operator_value;
 mod partial_lowering;
 mod pipe_lowering;
 mod read_positions;
+mod receiver_lowering;
 mod relative_names;
 mod short_open_tag;
 mod site_oracle;

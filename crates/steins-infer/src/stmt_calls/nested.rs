@@ -29,10 +29,11 @@ use crate::inaccessible::check_inaccessible_method;
 use crate::non_object::{check_call_on_non_object, check_call_on_null};
 use crate::out_params::check_preg_pattern;
 use crate::project::Diagnostic;
+use crate::receiver_call::Receivers;
 use crate::value_tops::{check_top_argument, resolve_native_value};
 use crate::walk::{WalkCx, in_dead};
 
-use super::call_at;
+use super::call_of;
 
 /// How far a family reaches at a position, decided by its carrier alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,8 +135,9 @@ pub(super) fn check_nested_calls(
     });
     let guarded = positions
         .iter()
-        .filter_map(|p| call_at(w, stmt, p))
+        .filter_map(|p| call_of(w, stmt, p))
         .any(|c| is_member_guard_call(w.cx, c));
+    let mut receivers = Receivers::of(stmt, env, store);
     for pos in positions {
         let Some(reach) = reach_of(pos.carrier) else { continue };
         // The statement's own calls are judged by the kind's loop, so a call is judged once
@@ -153,8 +155,30 @@ pub(super) fn check_nested_calls(
             }
             continue;
         }
-        let Some(call) = call_at(w, stmt, pos) else { continue };
+        let Some(call) = call_of(w, stmt, pos) else { continue };
         if in_dead(&w.dead.borrow(), pos.span.start) {
+            continue;
+        }
+        if let (Some(link), ReadKind::Call) = (&call.receiver_call, &pos.kind) {
+            // Past a `?->` below the call, `Conditional` is the whole of what is known of it.
+            if stmt.own_member_calls().contains(&pos.span)
+                && (reach == Reach::Value || link.nullsafe)
+            {
+                receivers.judge_own(w, folder, call, &mut None, out);
+                continue;
+            }
+            let Some((on_slot, held)) = receivers.on_slot(w, folder, call, &mut None, out) else {
+                continue;
+            };
+            let mut held_store = held.1.clone();
+            if let (Some(v), Reach::Existence) = (&vouched, reach) {
+                held_store.vouched.extend(v.vouched.iter().cloned());
+            }
+            let (env, store) = (&held.0, &held_store);
+            let mut found = Vec::new();
+            Site { w, folder, call: &on_slot, env, store, blocked: &blocked, reach, guarded }
+                .judge_call(&mut found);
+            out.extend(receivers.in_words_of(w, call, found));
             continue;
         }
         let store = match (&vouched, reach) {

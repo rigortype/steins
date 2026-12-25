@@ -87,7 +87,7 @@ fn a_pipe_php_runs_cleanly_is_silent() {
         "$u = $r->find('x')->name() |> $r->find(...); $u->name();",
         "5 |> (fn (int $i) => $i);",
         "$x = 'x' |> $r->find(...); $x->name();",
-        // A method on the result of a call, which no lane types yet (issue #945).
+        // A method on a pipe's result, a receiver the lowering does not keep (`lower_receiver`).
         "('x' |> slug(...))->missing();",
     ] {
         assert_eq!(ids(body), Vec::<String>::new(), "{body}");

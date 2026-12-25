@@ -420,12 +420,14 @@ fn adversarial_declared_type_parameter_receiver_is_not_s2s() {
 }
 
 #[test]
-fn adversarial_object_returned_from_call_receiver_is_silent() {
-    // A call-result receiver is never an exact heap object in v1 (leg l: out of scope).
+fn adversarial_object_returned_from_call_receiver_is_not_s2s() {
+    // The receiver is what `$v = make()` binds (ADR-0109 §5): a declared `Shape`, so the
+    // finding carries S6's evidence and no exact class.
     let d = fires(
         "<?php\nclass Shape {}\nfunction make(): Shape { return new Shape(); }\nmake()->tyop();\n",
     );
-    assert!(d.is_empty(), "{d:?}");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].message.contains("declared receiver make()"), "{}", d[0].message);
 }
 
 #[test]

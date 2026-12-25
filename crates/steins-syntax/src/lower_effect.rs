@@ -30,6 +30,7 @@ use crate::lower_expr::{
 use crate::lower_globals::push_lvalue_globals;
 use crate::lower_scope::{arrow_def_offset, closure_def_offset};
 use crate::lower_presence::subtree_has_goto;
+use crate::lower_receiver::receiver_call;
 use crate::lower_stmt::{
     RefBinding, collect_assign_writes, collect_call_vars, collect_direct_vars, node_poisons,
     rebound_names, ref_bindings_of, scan_opaque, unset_names,
@@ -1459,20 +1460,26 @@ fn element_writes_property(element: &ArrayElement<'_>, exempt: Exempt) -> bool {
 /// candidate.
 pub(crate) fn scan_method_calls(node: &Node<'_, '_>, out: &mut Vec<CallExpr>) {
     match node {
-        Node::MethodCall(mc) => out.push(lower_method_call(
-            mc.object,
-            &mc.method,
-            &mc.argument_list,
-            to_span(mc.span()),
-            false,
-        )),
-        Node::NullSafeMethodCall(mc) => out.push(lower_method_call(
-            mc.object,
-            &mc.method,
-            &mc.argument_list,
-            to_span(mc.span()),
-            true,
-        )),
+        Node::MethodCall(mc) => out.push(CallExpr {
+            receiver_call: receiver_call(mc.object, &mc.method, false),
+            ..lower_method_call(
+                mc.object,
+                &mc.method,
+                &mc.argument_list,
+                to_span(mc.span()),
+                false,
+            )
+        }),
+        Node::NullSafeMethodCall(mc) => out.push(CallExpr {
+            receiver_call: receiver_call(mc.object, &mc.method, true),
+            ..lower_method_call(
+                mc.object,
+                &mc.method,
+                &mc.argument_list,
+                to_span(mc.span()),
+                true,
+            )
+        }),
         Node::StaticMethodCall(sc) => {
             out.push(lower_static_call(sc.class, &sc.method, &sc.argument_list, to_span(sc.span())));
         }

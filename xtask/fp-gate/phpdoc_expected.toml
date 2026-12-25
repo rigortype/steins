@@ -473,7 +473,11 @@
 # more ISO-8601 strings (CarbonInterval/ConstructTest.php:40–60, 400, 412) against
 # `@param int $years`. `CarbonInterval` uses traits, which no longer hide its own static
 # method (ADR-0105 C1); TRUE, the docblock says `int` and the tests pass a string.
-"briannesbitt/Carbon" = 10
+# 10 → 11  2026-12-25 (issue #945, ADR-0109 §5): +1 phpdoc.param-mismatch, `CarbonInterval::create("P1D")` as the
+# receiver of a chain (CarbonPeriod/AliasTest.php:229). A call-result receiver is judged as the assignment that would
+# bind it; TRUE for the reason above. `create("PT6H")` at 216, 217 and 220 is written three times in one method, each
+# chain read by an assertion, so none is judged (D24).
+"briannesbitt/Carbon" = 11
 
 # 0 → 3  2026-10-14 (issue #940, type/arity run S8, ADR-0105): +3 phpdoc.param-mismatch, `new CurlFactory(…, false)` against the
 # `$shareHandle` union (CurlFactoryTest.php:674) and `['unknown' => true]` against the sealed

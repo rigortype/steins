@@ -117,6 +117,7 @@ mod remembered;
 mod resource;
 mod return_arms;
 mod oneof_guard;
+mod receiver_call;
 mod return_call;
 mod return_maybe;
 mod result_discarded;

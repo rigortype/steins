@@ -83,8 +83,9 @@
 
 use mago_span::HasSpan;
 use mago_syntax::cst::{
-    Access, ArgumentList, ArrayElement, Call, AssignmentOperator, BinaryOperator, Expression, Node,
-    PartialArgument, PartialArgumentList, Statement, StaticItem, UnaryPrefixOperator, Variable,
+    Access, ArgumentList, ArrayElement, AssignmentOperator, BinaryOperator, Call, Construct,
+    Expression, Node, PartialArgument, PartialArgumentList, Statement, StaticItem,
+    UnaryPrefixOperator, Variable,
 };
 
 use crate::ast::{
@@ -92,10 +93,11 @@ use crate::ast::{
     StmtKind,
 };
 use crate::lower_expr::{
-    class_const_name, first_class_function_ref, lower_arg_value, lower_construct_call,
-    lower_partial, prop_fetch_of, trace_static_class,
+    class_const_name, destructure_reads, first_class_function_ref, lower_arg_value,
+    lower_construct_call, lower_partial, prop_fetch_of, trace_static_class,
 };
 use crate::lower_pipe;
+use crate::lower_receiver::{call_on_a_call, own_member_call};
 use crate::lower_stmt::named_call;
 use crate::{bytes_to_string, children, stack_guard, strip_dollar, to_span};
 
@@ -104,13 +106,20 @@ use crate::{bytes_to_string, children, stack_guard, strip_dollar, to_span};
 pub(crate) fn read_positions_of(s: &Statement<'_>, kind: &StmtKind) -> Option<Box<ReadSet>> {
     let mut scan = Scan::of(kind);
     match s {
-        Statement::Expression(es) => scan.plain(es.expression),
+        Statement::Expression(es) => {
+            scan.own_member(own_operand(es.expression, kind));
+            scan.plain(es.expression);
+        }
         Statement::Return(r) => {
             if let Some(e) = r.value {
+                scan.own_member(e);
                 scan.plain(e);
             }
         }
-        Statement::Echo(e) => e.values.iter().for_each(|v| scan.plain(v)),
+        Statement::Echo(e) => e.values.iter().for_each(|v| {
+            scan.own_member(v);
+            scan.plain(v);
+        }),
         Statement::EchoTag(e) => e.values.iter().for_each(|v| scan.plain(v)),
         Statement::Static(st) => {
             for item in st.items.iter() {
@@ -131,20 +140,50 @@ pub(crate) fn read_positions_of_expr(
     kind: &StmtKind,
 ) -> Option<Box<ReadSet>> {
     let mut scan = Scan::of(kind);
+    scan.own_member(own_operand(e, kind));
     scan.plain(e);
     scan.finish()
 }
 
-/// The read positions of a header's expressions, in order, as one set, `None` when there
-/// are none: the conditions of a `for`, a `switch` arm's stacked labels, a `match` arm's
-/// conditions. `kind` is the header's lowered kind (see [`read_positions_of_expr`]).
+/// The read positions of a statement's or header's expressions, in order, as one set, `None`
+/// when there are none: the conditions of a `for`, a `switch` arm's stacked labels, a `match`
+/// arm's conditions, the operands of a statement read with its pipes. `kind` is its lowered
+/// kind (see [`read_positions_of_expr`]).
 pub(crate) fn read_positions_of_exprs(
     exprs: &[&Expression<'_>],
     kind: &StmtKind,
 ) -> Option<Box<ReadSet>> {
     let mut scan = Scan::of(kind);
-    exprs.iter().for_each(|e| scan.plain(e));
+    for e in exprs {
+        scan.own_member(own_operand(e, kind));
+        scan.plain(e);
+    }
     scan.finish()
+}
+
+/// The part of `e`, an expression of a statement of `kind`, whose call the kind spells: for
+/// an expression statement the right of a plain assignment to a variable, a `$v->p` or a
+/// pattern, or what `print` prints (the arms of `lower_expr_stmt` that lower a call), and
+/// otherwise the whole of it.
+fn own_operand<'a, 'arena>(
+    e: &'a Expression<'arena>,
+    kind: &StmtKind,
+) -> &'a Expression<'arena> {
+    match e.unparenthesized() {
+        Expression::Construct(Construct::Print(p)) => p.value,
+        _ if matches!(kind, StmtKind::Return { .. } | StmtKind::Echo(_)) => e,
+        Expression::Assignment(a) if a.operator.is_assign() => match a.lhs.unparenthesized() {
+            Expression::Variable(Variable::Direct(_)) => a.rhs,
+            lhs if destructure_reads(lhs).is_some() => a.rhs,
+            Expression::Access(Access::Property(pa))
+                if prop_fetch_of(pa.object, &pa.property).is_some() =>
+            {
+                a.rhs
+            }
+            _ => e,
+        },
+        _ => e,
+    }
 }
 
 impl ReadSet {
@@ -238,26 +277,29 @@ struct Scan {
     calls: Vec<CallExpr>,
     /// The spans of the calls the statement's kind spells, which are not lowered again.
     own: Vec<Span>,
+    /// What becomes [`ReadSet::own`].
+    own_members: Vec<Span>,
 }
 
 impl Scan {
     fn of(kind: &StmtKind) -> Self {
         let own = kind.own_calls().iter().map(|c| c.span).collect();
-        Scan { out: Vec::new(), calls: Vec::new(), own }
+        Scan { out: Vec::new(), calls: Vec::new(), own, own_members: Vec::new() }
     }
 
     fn finish(mut self) -> Option<Box<ReadSet>> {
         self.out.shrink_to_fit();
         self.calls.shrink_to_fit();
-        (!self.out.is_empty())
-            .then(|| Box::new(ReadSet { positions: self.out, calls: self.calls }))
+        (!self.out.is_empty()).then(|| {
+            Box::new(ReadSet { positions: self.out, calls: self.calls, own: self.own_members })
+        })
     }
 
     /// Keep the lowered call behind a call position, unless no consumer can resolve it (a
-    /// dynamic callee).
+    /// dynamic callee that keeps no receiver).
     fn keep_call(&mut self, call: Option<CallExpr>) {
         if let Some(call) = call
-            && call.receiver != Callee::Dynamic
+            && (call.receiver != Callee::Dynamic || call.receiver_call.is_some())
         {
             self.calls.push(call);
         }
@@ -268,6 +310,10 @@ impl Scan {
         if let Some(carrier) = carrier {
             self.out.push(ReadPosition { span, carrier, kind });
         }
+    }
+
+    fn own_member(&mut self, e: &Expression<'_>) {
+        self.own_members.extend(own_member_call(e));
     }
 
     fn plain(&mut self, e: &Expression<'_>) {
@@ -322,7 +368,7 @@ impl Scan {
             // scope lists that call, so the set keeps it.
             Node::Pipe(p) if lower_pipe::reading() => {
                 lower_pipe::with_call(p, |e| self.node(&Node::Expression(e), ctx, local));
-                self.keep_call(lower_pipe::with_call(p, named_call));
+                self.keep_call(lower_pipe::with_call(p, |e| named_call(e).or_else(|| call_on_a_call(e))));
             }
             Node::FunctionCall(_)
             | Node::MethodCall(_)

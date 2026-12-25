@@ -146,6 +146,7 @@ fn function_call(call: &CallExpr, r: &NameRef) -> CallExpr {
         span: call.span,
         arg_conds: Vec::new(),
         dynamic_callee: None,
+        receiver_call: None,
     }
 }
 

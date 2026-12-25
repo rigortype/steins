@@ -880,7 +880,7 @@ fn call_with_arguments<'a>(
     stmt.read_positions()
         .iter()
         .filter(|p| matches!(p.kind, ReadKind::Call))
-        .filter_map(|p| crate::stmt_calls::call_at(w, stmt, p))
+        .filter_map(|p| crate::stmt_calls::call_of(w, stmt, p))
         .find(|c| {
             c.callee.as_deref() == Some(name)
                 && c.args.len() == args.len()

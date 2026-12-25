@@ -17,7 +17,7 @@ use crate::env::Store;
 use crate::project::Diagnostic;
 use crate::walk::WalkCx;
 use crate::{CALL_INACCESSIBLE_METHOD_ID, CLASS_CONST_INACCESSIBLE_ID, PROPERTY_INACCESSIBLE_ID};
-use crate::absence::magic_obstacles_in_reach;
+use crate::absence::magic_obstacle_in_reach;
 
 // ---------------------------------------------------------------------------
 // inaccessible members (ADR-0078, issue #185)
@@ -271,7 +271,7 @@ fn enumerate_member_chain<'a>(
     // A14 (issue #195): a `@method` / `@property*` / `@mixin` tag anywhere in the
     // class-like's resolved reach says members live where the index cannot enumerate
     // them — the `__call` verdict, one door earlier.
-    if !magic_obstacles_in_reach(cx, start_fqn).is_empty() {
+    if magic_obstacle_in_reach(cx, start_fqn) {
         return None;
     }
     let mut cur = start_fqn.to_owned();
