@@ -1,0 +1,2 @@
+- **The pipe operator `|>` is judged as the call it is.** `'x' |> slug(...)` is `slug('x')`, so argument, arity, undefined-function and undefined-method findings, effects and throws appear on pipe expressions, where they were silent before, and `$u = 'x' |> slug(...)` types `$u`. A pipe into a function, method or static first-class callable, a variable or a closure is covered.
+  - A pipe changes no flow: a pipe statement still keeps nothing held before it, and `|> exit(...)` or a pipe into a `never` callee does not end the path.

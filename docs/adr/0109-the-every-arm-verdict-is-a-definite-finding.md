@@ -463,7 +463,14 @@ ADR-0099's receiver form covers it (#945).
 
 - **A summary walk needs no binding** (S3). A call with no argument to propagate still walks the
   callee's body for its summary, which ratifies ADR-0057 §3 T2 as built.
-- **The pipe operator is desugared at lowering** (S4a): `e |> f(...)` is the call `f(e)`.
+- **The pipe operator is judged as the call it is, and changes no flow** (S4a, D23). `e |> f(...)`
+  is judged as `f(e)`, from a second reading of the statement or header that stands beside the
+  one the lowering keeps. The walk takes from it the findings that point inside a pipe and the
+  value a plain `$x = …` binds, and nothing else; a call declared `never` binds nothing. Every
+  flow question reads the statement as it was with the pipe unread, so a pipe statement is still
+  a barrier that falls through, keeps nothing and is a call with no name kept (the table above),
+  and `e |> exit(...)` ends no path. Ending one at a pipe is left to the change that gives
+  `never` one treatment in every position.
 - **Callable values** (S4b): a method first-class callable, an array callable and an in-place
   callee resolve to the method or closure they name.
 

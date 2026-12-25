@@ -471,11 +471,31 @@ spread** in the argument list (`$o->m(...$args)`, `$o->m(...f())`, and the same
 for a plain function call — a spread of an array *literal* flattens into the
 list instead and is carried, issue #616), a method **first-class callable**
 (`$o->m(...)`, which is a
-value and not a call), a `static::` static class (late static binding), and a
+value and not a call; written as a pipe's right operand, `$x |> $o->m(...)`, it is the call
+`$o->m($x)` and is carried), a `static::` static class (late static binding), and a
 `clone`/property/offset expression in receiver position. A **nullsafe** call is
 carried but never rebound, in any position (§3.1) — the receiver may be `null`
 and the summary does not say so. None of these costs a false positive: an
 un-carried call is a value nobody claims to know.
+
+**A pipe is judged as the call it is, and ends no path** (issue #1178). Its arguments, arity,
+existence, effects and throws are the written call's, and `$y = $x |> f(...)` binds what `f`
+returns. Nothing else about the program changes: `$x |> exit(...)`, `die(...)` or a callee
+declared `never` does not end the path, so a `return-missing` or `maybe-undefined` finding
+after one stays; a pipe statement keeps nothing held before it; and the pipe's value is not
+typed as a `return` value's summary, a property written from it, or a condition that narrows.
+PHP evaluates the left operand before the right one, and a member call reads its receiver
+first, so where the left operand may rebind what the right one reads (`($o = new B) |>
+$o->m(...)`, or a call in the left operand beside a property receiver) the callee is left
+unnamed. A pipe into an invokable object, a partial application with placeholders or any
+other value nothing names keeps an unknown result.
+
+Two findings inside a pipe's own span can name what PHP raises on no input, and both are
+accepted. A right operand that is itself a call reports what its arguments would raise written
+`f2(...)("a")`, even where the guard around one of them never holds (`"a" |> f2($o instanceof
+Repo ? $o->find("a") : 0)(...)` with `$o = new Other`). And since a pipe ends no path, a
+pipe after `if ($m) { 'x' |> exit(...); } else { 'y' |> exit(...); }` is judged though it
+never runs, as a written call there is.
 
 **`class-string<T>` carries no bound** (issue #236 landed the bare form; the
 parameterized one is issue #10). `class-string`, `interface-string`,
