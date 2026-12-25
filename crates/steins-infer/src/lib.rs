@@ -130,6 +130,7 @@ mod string_context;
 pub mod suppress;
 mod throws;
 mod trait_composition;
+mod trait_property_conflict;
 mod transfers;
 mod undecided_exit;
 mod undefined_var;

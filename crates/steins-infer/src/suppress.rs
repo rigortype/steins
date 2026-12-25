@@ -24,7 +24,8 @@ use crate::{
     CALL_TOO_FEW_ARGUMENTS_ID, CALL_TOO_MANY_ARGUMENTS_ID, CALL_UNDEFINED_FUNCTION_ID,
     CALL_UNDEFINED_METHOD_ID, CALL_UNKNOWN_NAMED_ARGUMENT_ID, CLASS_UNDEFINED_ID,
     DEBUG_PHPDOC_TYPE_ID, DEBUG_TRACE_ID, DEBUG_TYPE_ID, DEBUG_VAR_DUMP_ID, EFFECT_ID,
-    CLASS_ABSTRACT_UNIMPLEMENTED_ID, CLASS_EXTENDS_FINAL_ID, EFFECT_MAYBE_ENVELOPE_EXCEEDED_ID,
+    CLASS_ABSTRACT_UNIMPLEMENTED_ID, CLASS_EXTENDS_FINAL_ID, CLASS_TRAIT_PROPERTY_CONFLICT_ID,
+    EFFECT_MAYBE_ENVELOPE_EXCEEDED_ID,
     THROW_MAYBE_UNDECLARED_ID,
     EFFECT_LISKOV_ID, FOREACH_NON_ITERABLE_ID, ID, INTEROP_UNKNOWN_LABEL_ID, INVALID_OPERAND_ID,
     NEVER_PARAM_REACHABLE_ID,
@@ -277,6 +278,9 @@ pub const DIAGNOSTIC_REGISTRY: &[(&str, Layer, Floor)] = &[
     // read off the declaration graph alone.
     (CLASS_ABSTRACT_UNIMPLEMENTED_ID, Layer::Proof, Floor::Default),
     (CLASS_EXTENDS_FINAL_ID, Layer::Proof, Floor::Default),
+    // Two declarations of one property a class-like composes (issue #545): same load-time
+    // fatal, off the native declarations its `use` list reaches.
+    (CLASS_TRAIT_PROPERTY_CONFLICT_ID, Layer::Proof, Floor::Default),
     // overriding family (ADR-0078, issue #184): same declaration-graph fatal as
     // `class.extends-final`. Differs from `throw.liskov-widened`/
     // `effect.liskov-widened` (contract layer) because every premise here is a

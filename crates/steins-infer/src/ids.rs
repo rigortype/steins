@@ -412,6 +412,15 @@ pub const CLASS_ABSTRACT_UNIMPLEMENTED_ID: &str = "class.abstract-unimplemented"
 /// `Fatal error: Class C cannot extend final class F`.
 pub const CLASS_EXTENDS_FINAL_ID: &str = "class.extends-final";
 
+/// The registry id for the trait-property conflict check (ADR-0078, proof layer, issue
+/// #545): a class-like that composes a property from a trait and from another trait, or
+/// from a trait and its own declaration, where the two declarations differ in type,
+/// visibility, `static`, `readonly` or default value, or either has a hook. PHP refuses
+/// the composition — `php -r 'trait A { public string $p; } trait B { public int $p; }
+/// class C { use A, B; }'` → `Fatal error: A and B define the same property ($p) in the
+/// composition of C. However, the definition differs and is considered incompatible.`
+pub const CLASS_TRAIT_PROPERTY_CONFLICT_ID: &str = "class.trait-property-conflict";
+
 // overriding family (ADR-0078, issue #184)
 // ---------------------------------------------------------------------------
 // Five proof-layer ids for the rest of PHPStan's `OverridingMethodRule` surface,
@@ -1246,6 +1255,7 @@ pub const ALL_EMITTABLE_IDS: &[&str] = &[
     // declaration-incompatibility fatals (ADR-0078, issue #183)
     CLASS_ABSTRACT_UNIMPLEMENTED_ID,
     CLASS_EXTENDS_FINAL_ID,
+    CLASS_TRAIT_PROPERTY_CONFLICT_ID,
     // overriding family (ADR-0078, issue #184)
     OVERRIDE_FINAL_ID,
     OVERRIDE_STATIC_MISMATCH_ID,

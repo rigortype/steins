@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use mago_span::HasSpan;
 use mago_syntax::cst::{
-    Access, Argument, ArrayElement, Attribute, BinaryOperator, Class, ClassLikeMember, ClassLikeMemberSelector, Expression,
+    Access, AnonymousClass, Argument, ArrayElement, Attribute, BinaryOperator, Class, ClassLikeMember, ClassLikeMemberSelector, Expression,
     Function, FunctionCall, Hint, Identifier, Literal, MagicConstant, Method, MethodBody, Modifier,
     Node, PartialArgument, PlainProperty, Program, Property, PropertyItem, Statement,
     TraitUseAdaptation, TraitUseMethodReference, TraitUseSpecification, TriviaKind,
@@ -18,7 +18,7 @@ use crate::ArrayKey;
 use crate::ast::{
     AnonClassEdge, ArgValue, CatchClause, ClassAliasEdge, ClassConstDecl, ClassDecl, ClassRef,
     DynamismKind, DynamismSite, EffectEnvelope, EnforcedTop, EnumCaseDecl, FunctionDecl,
-    GlobalConstDecl,
+    GlobalConstDecl, HintClass, HintShape,
     IncludePath, MethodDecl, NameRef, NativeType, Param, ParamTop, ParamTopKind, PropertyDecl,
     RefKind, ReflectionKind,
     ReflectionSite, RetBoundKeyword, RetBoundKind, ScalarType, Span, StaticClass, TypeMember,
@@ -191,6 +191,7 @@ pub(crate) fn walk(
         // members/FQN. The S6 descendant-closure walk reads these to taint a closure.
         Node::AnonymousClass(ac) => {
             let body = scan_body(ac.members.iter());
+            let (properties, hooked_properties) = composed_properties(ac, &body, docs, rc);
             out.anon_class_edges.push(AnonClassEdge {
                 parent: ac.extends.as_ref().and_then(|e| e.types.iter().next()).map(name_ref),
                 implements: ac
@@ -204,6 +205,9 @@ pub(crate) fn walk(
                 held_classes: body.held_classes,
                 holds_parent: body.holds_parent,
                 props: body.props,
+                is_readonly: ac.modifiers.iter().any(Modifier::is_readonly),
+                properties,
+                hooked_properties,
                 span: to_span(ac.span()),
             });
             // …and the SAME names are hard refs too (issue #182): a missing parent/
@@ -1113,10 +1117,7 @@ fn lower_body_members<'a, 'arena: 'a>(
             // values — only their NAME is kept, so member-existence checks aren't fooled
             // (ADR-0078, issue #185).
             ClassLikeMember::Property(Property::Hooked(h)) => {
-                out.hooked_properties.push(strip_dollar(bytes_to_string(match &h.item {
-                    PropertyItem::Abstract(a) => a.variable.name,
-                    PropertyItem::Concrete(c) => c.variable.name,
-                })));
+                out.hooked_properties.push(item_name(&h.item));
             }
             ClassLikeMember::Constant(k) => {
                 lower_class_consts(
@@ -1133,6 +1134,43 @@ fn lower_body_members<'a, 'arena: 'a>(
         }
     }
     out
+}
+
+/// The name a property item declares, without the leading `$`.
+fn item_name(item: &PropertyItem<'_>) -> String {
+    strip_dollar(bytes_to_string(match item {
+        PropertyItem::Abstract(a) => a.variable.name,
+        PropertyItem::Concrete(c) => c.variable.name,
+    }))
+}
+
+/// The properties an anonymous class's body declares, and the names of its hooked ones, when
+/// the body imports a trait they are composed with ([`AnonClassEdge::properties`]).
+fn composed_properties(
+    ac: &AnonymousClass<'_>,
+    body: &BodyDestructor,
+    docs: &DocIndex,
+    rc: &RefResolver,
+) -> (Vec<PropertyDecl>, Vec<String>) {
+    let (mut properties, mut hooked) = (Vec::new(), Vec::new());
+    if body.used_traits.is_empty() {
+        return (properties, hooked);
+    }
+    for member in ac.members.iter() {
+        match member {
+            ClassLikeMember::Method(m)
+                if bytes_to_string(m.name.value).eq_ignore_ascii_case("__construct") =>
+            {
+                lower_promoted_params(m, rc, &mut properties);
+            }
+            ClassLikeMember::Property(Property::Plain(p)) => {
+                lower_plain_property(p, docs, rc, &mut properties);
+            }
+            ClassLikeMember::Property(Property::Hooked(h)) => hooked.push(item_name(&h.item)),
+            _ => {}
+        }
+    }
+    (properties, hooked)
 }
 
 /// Lower a `trait` declaration (ADR-0105): its methods, properties and constants are
@@ -1365,6 +1403,65 @@ fn held_by(hint: Option<&mago_syntax::cst::Hint<'_>>) -> HintClasses {
     held
 }
 
+/// Read a native hint as [`HintShape`] stores it.
+fn hint_shape(hint: &Hint<'_>) -> HintShape {
+    let mut out = HintShape::default();
+    hint_shape_into(hint, &mut out);
+    out
+}
+
+fn hint_shape_into(hint: &Hint<'_>, out: &mut HintShape) {
+    match hint {
+        Hint::Null(_) => out.builtins |= HintShape::NULL,
+        Hint::False(_) => out.builtins |= HintShape::FALSE,
+        Hint::True(_) => out.builtins |= HintShape::TRUE,
+        Hint::Bool(_) => out.builtins |= HintShape::FALSE | HintShape::TRUE,
+        Hint::Integer(_) => out.builtins |= HintShape::INT,
+        Hint::Float(_) => out.builtins |= HintShape::FLOAT,
+        Hint::String(_) => out.builtins |= HintShape::STRING,
+        Hint::Array(_) => out.builtins |= HintShape::ARRAY,
+        Hint::Object(_) => out.builtins |= HintShape::OBJECT,
+        Hint::Mixed(_) => out.builtins |= HintShape::MIXED,
+        Hint::Iterable(k) => {
+            out.builtins |= HintShape::ARRAY;
+            out.classes.push(vec![HintClass::Named(NameRef {
+                raw: "Traversable".to_owned(),
+                kind: RefKind::FullyQualified,
+                offset: to_span(k.span()).start,
+            })]);
+        }
+        Hint::Nullable(n) => {
+            out.builtins |= HintShape::NULL;
+            hint_shape_into(n.hint, out);
+        }
+        Hint::Union(u) => {
+            hint_shape_into(u.left, out);
+            hint_shape_into(u.right, out);
+        }
+        Hint::Parenthesized(p) => hint_shape_into(p.hint, out),
+        Hint::Identifier(_) | Hint::Self_(_) | Hint::Parent(_) | Hint::Intersection(_) => {
+            let mut conjuncts = Vec::new();
+            out.refused |= !intersection_into(hint, &mut conjuncts);
+            out.classes.push(conjuncts);
+        }
+        Hint::Callable(_) | Hint::Static(_) | Hint::Void(_) | Hint::Never(_) => out.refused = true,
+    }
+}
+
+/// Collect the class names an intersection holds; `false` when a conjunct is no class name.
+fn intersection_into(hint: &Hint<'_>, out: &mut Vec<HintClass>) -> bool {
+    match hint {
+        Hint::Identifier(id) => out.push(HintClass::Named(name_ref(id))),
+        Hint::Self_(_) | Hint::Parent(_) => out.push(HintClass::Relative),
+        Hint::Parenthesized(p) => return intersection_into(p.hint, out),
+        Hint::Intersection(i) => {
+            return intersection_into(i.left, out) && intersection_into(i.right, out);
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// Lower a plain property declaration (possibly multi-item `public int $a, $b;`)
 /// into one [`PropertyDecl`] per declared variable (ADR-0036).
 fn lower_plain_property(p: &PlainProperty<'_>, docs: &DocIndex, rc: &RefResolver, out: &mut Vec<PropertyDecl>) {
@@ -1374,6 +1471,7 @@ fn lower_plain_property(p: &PlainProperty<'_>, docs: &DocIndex, rc: &RefResolver
     let ty = p.hint.as_ref().and_then(|h| lower_hint(h, rc));
     let hint_span = p.hint.as_ref().map(|h| to_span(h.span()));
     let held = held_by(p.hint.as_ref());
+    let shape = p.hint.as_ref().map(hint_shape);
     let docblock = docs.preceding(to_span(p.span()).start);
     let span = to_span(p.span());
     let override_attr = attrs_mark_override(&p.attribute_lists, rc);
@@ -1393,6 +1491,7 @@ fn lower_plain_property(p: &PlainProperty<'_>, docs: &DocIndex, rc: &RefResolver
             hint_classes: held.names.clone(),
             hint_self: held.has_self,
             hint_parent: held.has_parent,
+            hint_shape: shape.clone(),
             readonly,
             is_static,
             visibility,
@@ -1432,6 +1531,7 @@ fn lower_promoted_params(m: &Method<'_>, rc: &RefResolver, out: &mut Vec<Propert
             hint_classes: held.names,
             hint_self: held.has_self,
             hint_parent: held.has_parent,
+            hint_shape: p.hint.as_ref().map(hint_shape),
             readonly,
             is_static: false,
             visibility,
