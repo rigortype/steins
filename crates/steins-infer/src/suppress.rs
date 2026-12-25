@@ -77,7 +77,7 @@ use crate::{VARIABLE_MAYBE_UNDEFINED_ID, VARIABLE_UNDEFINED_ID};
 // unset pseudo-type (ADR-0087 §4, issue #396)
 use crate::PHPDOC_MAYBE_UNDEFINED_ID;
 // the hyphen reservation's diagnostic (ADR-0091 §6, issue #479)
-use crate::PHPDOC_UNKNOWN_VOCABULARY_ID;
+use crate::{PHPDOC_UNDEFINED_CLASS_ID, PHPDOC_UNKNOWN_VOCABULARY_ID};
 
 /// The registry id for an `@steins-ignore` whose diagnostic id matches nothing on
 /// its target line (ADR-0023 anti-rot). Exempt from suppression.
@@ -435,6 +435,8 @@ pub const DIAGNOSTIC_REGISTRY: &[(&str, Layer, Floor)] = &[
     // different plugin vocabulary is stale — silently, since ADR-0092 §5's
     // warm ≡ cold oracle loads the same plugin set on both passes.
     (PHPDOC_UNKNOWN_VOCABULARY_ID, Layer::Contract, Floor::Contracts),
+    // The contract twin of `class.undefined` (ADR-0078, issue #542).
+    (PHPDOC_UNDEFINED_CLASS_ID, Layer::Contract, Floor::Contracts),
     (PHPDOC_PROP_MISMATCH_ID, Layer::Contract, Floor::Contracts),
     (THROW_UNDECLARED_ID, Layer::Contract, Floor::Contracts),
     (THROW_LISKOV_ID, Layer::Contract, Floor::Contracts),

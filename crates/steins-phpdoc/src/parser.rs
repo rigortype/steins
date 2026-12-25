@@ -84,6 +84,28 @@ pub fn parse_template_list(input: &str) -> PResult<Vec<TemplateParam>> {
     Ok(list)
 }
 
+/// The types an `@method` tag spells — see [`parse_method_tag`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MethodTag {
+    /// The return type; `None` for `@method foo()`, which writes none.
+    pub return_type: Option<Type>,
+    /// The method's own `<T, U of Bound>` list.
+    pub templates: Vec<TemplateParam>,
+    /// The type of each parameter that writes one.
+    pub param_types: Vec<Type>,
+}
+
+/// Parse what follows `@method`. Mirrors reference `PhpDocParser::parseMethodTagValue`,
+/// which reads `static` as the modifier only where a type and a name still follow it
+/// (`@method static Foo make()`), and as the return type otherwise (`@method static make()`).
+///
+/// An error is a tag the reference reads as invalid: `foo(): Bar` (a callable type with no
+/// name after it), a parameter with no `$name`, a list no `)` closes. A default value is
+/// skipped up to its `,` or `)`, never read. What follows the closing `)` is prose.
+pub fn parse_method_tag(input: &str) -> PResult<MethodTag> {
+    Parser::new(tokenize(input)).parse_method_tag()
+}
+
 struct Parser {
     tokens: Vec<Token>,
     index: usize,
@@ -809,6 +831,73 @@ impl Parser {
             lower,
             default,
         })
+    }
+
+    /// `PhpDocParser::parseMethodTagValue`.
+    fn parse_method_tag(&mut self) -> PResult<MethodTag> {
+        let first = self.parse()?;
+        let (modifier, second) = match &first.kind {
+            TypeKind::Identifier(name) if name == "static" => {
+                let second = self.parse()?;
+                (Some(first), second)
+            }
+            _ => (None, first),
+        };
+        let return_type = if self.is_kind(TokenKind::Identifier) {
+            self.next();
+            Some(second)
+        } else if matches!(second.kind, TypeKind::Identifier(_)) {
+            modifier // `second` was the method's name.
+        } else {
+            return Err(self.error("expected a method name"));
+        };
+        let templates = if self.is_kind(TokenKind::OpenAngle) {
+            self.parse_callable_templates()?
+        } else {
+            Vec::new()
+        };
+        self.consume(TokenKind::OpenParen)?;
+        let mut param_types = Vec::new();
+        if !self.is_kind(TokenKind::CloseParen) {
+            param_types.extend(self.parse_method_parameter()?);
+            while self.try_consume(TokenKind::Comma) {
+                param_types.extend(self.parse_method_parameter()?);
+            }
+        }
+        self.consume(TokenKind::CloseParen)?;
+        Ok(MethodTag { return_type, templates, param_types })
+    }
+
+    /// `PhpDocParser::parseMethodTagValueParameter`, answering the type alone.
+    fn parse_method_parameter(&mut self) -> PResult<Option<Type>> {
+        let ty = match self.cur_kind() {
+            TokenKind::Identifier | TokenKind::OpenParen | TokenKind::Nullable => Some(self.parse()?),
+            _ => None,
+        };
+        self.try_consume(TokenKind::Reference);
+        self.try_consume(TokenKind::Variadic);
+        self.consume(TokenKind::Variable)?;
+        if self.try_consume(TokenKind::Equal) {
+            self.skip_default_value()?;
+        }
+        Ok(ty)
+    }
+
+    /// Skip to the `,` or `)` that ends a parameter's default value.
+    fn skip_default_value(&mut self) -> PResult<()> {
+        let mut depth = 0u32;
+        loop {
+            match self.cur_kind() {
+                TokenKind::End => return Err(self.error("unclosed default value")),
+                TokenKind::Comma | TokenKind::CloseParen if depth == 0 => return Ok(()),
+                TokenKind::OpenParen | TokenKind::OpenSquare | TokenKind::OpenCurly => depth += 1,
+                TokenKind::CloseParen | TokenKind::CloseSquare | TokenKind::CloseCurly => {
+                    depth = depth.checked_sub(1).ok_or_else(|| self.error("unbalanced default value"))?;
+                }
+                _ => {}
+            }
+            self.next();
+        }
     }
 
     fn parse_callable_parameter(&mut self) -> PResult<CallableParam> {

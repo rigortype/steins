@@ -29,6 +29,7 @@ use crate::mechanics::check_array_duplicate_keys;
 use crate::overrides::check_declaration_fatals;
 use crate::panic_guard;
 use crate::progress::Progress;
+use crate::phpdoc_undefined_class::phpdoc_undefined_class;
 use crate::project::{Diagnostic, FileUnit, Index, LazyTree};
 use crate::purity::PurityOracle;
 use crate::compile_fatal_returns::check_compile_fatal_returns;
@@ -478,6 +479,10 @@ fn undefined_symbols(
         }
         check_undefined_constant(cx, folder, r, out);
     }
+
+    // --- `phpdoc.undefined-class` (ADR-0078, issue #542): the class-likes the file's
+    // docblocks name, under the ladder and the dead-region skip of `class.undefined`.
+    phpdoc_undefined_class(cx, folder, dead_spans, out);
 }
 
 /// The file's own passes after the scope walk, each judged once per file, in

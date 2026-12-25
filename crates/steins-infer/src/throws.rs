@@ -13,7 +13,7 @@ use steins_domain::Certainty;
 use steins_phpdoc::{Type as PType, TagKind, scan_docblock};
 use steins_phpdoc::ast::TypeKind as PKind;
 use steins_syntax::{
-    CatchClause, ClassDecl, MethodDecl, NameRef, RefKind, ScopeOwner, SiteOrigin, Span,
+    CatchClause, ClassDecl, MethodDecl, NameRef, RefKind, ScopeOwner, SiteOrigin, SourceTree, Span,
 };
 
 use crate::contract::{IsA, parse_tag_type};
@@ -536,6 +536,11 @@ pub(crate) fn declared_throws(cx: &Cx, offset: u32, docblock: Option<&str>) -> V
 
 /// Resolve a phpdoc class name to an FQN in the current file at `offset`.
 pub(crate) fn resolve_class_name(cx: &Cx, offset: u32, name: &str) -> String {
+    resolve_class_name_in(cx.tree(), offset, name)
+}
+
+/// [`resolve_class_name`] for a reader that holds a tree and no context.
+pub(crate) fn resolve_class_name_in(tree: &SourceTree, offset: u32, name: &str) -> String {
     let raw = name.trim_start_matches('\\').to_owned();
     let kind = if name.starts_with('\\') {
         RefKind::FullyQualified
@@ -544,7 +549,7 @@ pub(crate) fn resolve_class_name(cx: &Cx, offset: u32, name: &str) -> String {
     } else {
         RefKind::Unqualified
     };
-    cx.tree().resolve_class_fqn(&NameRef { raw, kind, offset })
+    tree.resolve_class_fqn(&NameRef { raw, kind, offset })
 }
 
 /// Visit each plain class-name identifier in a phpdoc type that is a class name

@@ -1552,19 +1552,20 @@ fn existence_evidence(folder: &mut dyn Folder) -> String {
     )
 }
 
-/// Run the ADR-0049 §5 ladder for the file's hard-error class references and emit
-/// `class.undefined` for each provably-absent one. Called once per file (never under
-/// a descent); dead-region references are skipped by the caller, which is exactly the
-/// guard leg for this id (a `class_exists('X')` whose class meets the firing
-/// conditions folds its branch dead under the SAME closure this ladder rests on).
-pub(crate) fn check_undefined_class(cx: &Cx, folder: &mut dyn Folder, r: &NameRef, out: &mut Vec<Diagnostic>) {
+/// The ADR-0049 §5 ladder over one class reference: the evidence a finding cites when the
+/// class-like `display` resolved to is provably absent, `None` when any leg fails. One
+/// ladder for `class.undefined` and its docblock twin `phpdoc.undefined-class`.
+pub(crate) fn undefined_class_evidence(
+    cx: &Cx,
+    folder: &mut dyn Folder,
+    display: &str,
+) -> Option<String> {
     // The class-LIKE closure set (classes + interfaces + enums + traits, alias edges
     // followed) — index Absent, not Ambiguous. `self`/`static`/`parent`, dynamic
     // classes, and `X::class` were excluded at collection.
-    let display = cx.tree().resolve_class_fqn(r);
     let lname = display.to_ascii_lowercase();
     if !matches!(cx.index.resolve_class(&lname), Res::Absent) {
-        return; // Unique (defined / aliased) or Ambiguous ⇒ silence.
+        return None; // Unique (defined / aliased) or Ambiguous ⇒ silence.
     }
     // Extra silence (a subset of the sidecar's answer, never a firing license): a class
     // the catalog knows as a builtin/extension class-like in its hierarchy. A row newer
@@ -1572,24 +1573,32 @@ pub(crate) fn check_undefined_class(cx: &Cx, folder: &mut dyn Folder, r: &NameRe
     // is 8.6's, and an 8.5 engine throws `Class "StreamException" not found`), so the
     // sidecar leg decides it, as it did before the catalog read 8.6 (issue #1160).
     if cx.catalog_class_holds(&lname) {
-        return;
+        return None;
     }
     // Dam leg (A5, header above).
     if !cx.dam.is_clear() {
-        return;
+        return None;
     }
     // A9 sidecar leg (header above).
     if !folder.absence_family_available() {
-        return;
+        return None;
     }
     // Boot-surface leg (A2ii, header above).
     match folder.boot_surface_class_like(&lname) {
-        Some(false) => {}
-        Some(true) | None => return,
+        Some(false) => Some(existence_evidence(folder)),
+        Some(true) | None => None,
     }
+}
 
+/// Run [`undefined_class_evidence`] for the file's hard-error class references and emit
+/// `class.undefined` for each provably-absent one. Called once per file (never under
+/// a descent); dead-region references are skipped by the caller, which is exactly the
+/// guard leg for this id (a `class_exists('X')` whose class meets the firing
+/// conditions folds its branch dead under the SAME closure this ladder rests on).
+pub(crate) fn check_undefined_class(cx: &Cx, folder: &mut dyn Folder, r: &NameRef, out: &mut Vec<Diagnostic>) {
+    let display = cx.tree().resolve_class_fqn(r);
+    let Some(evidence) = undefined_class_evidence(cx, folder, &display) else { return };
     let pos = cx.tree().position(r.offset);
-    let evidence = existence_evidence(folder);
     // The word `resource` (ADR-0097 §2.2): PHP has no declarable resource type and
     // reads the word as a class name, warning at compile time that it will
     // (`"resource" is not a supported builtin type and will be interpreted as a

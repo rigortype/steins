@@ -501,8 +501,9 @@ dead); and a parameter, return or property native type declaration
 declarations report once per named arm). It stays silent where PHP does not
 break: `instanceof` evaluates `false`, `X::class` is a plain string,
 `self`/`static`/`parent` and the built-in type keywords are not class names,
-and a docblock is a comment. Like the absence ids above, it needs the
-sidecar.
+and a docblock is a comment (a class named there is
+[`phpdoc.undefined-class`](#phpdocundefined-class--a-docblock-names-a-class-that-does-not-exist)).
+Like the absence ids above, it needs the sidecar.
 
 ```php
 <?php
@@ -850,6 +851,43 @@ silence one either. An arrow function's body keeps its own silence, unchanged.
 native declaration. There is no native syntax for "the argument may not be
 there", so the rewrite would delete what you wrote; the transform refuses it as
 `type-not-natively-representable`.
+
+#### `phpdoc.undefined-class` — a docblock names a class that does not exist
+
+**`phpdoc.undefined-class`** — a class, interface, trait or enum that a docblock
+type names and that exists neither in your project nor in the PHP that analyses
+it. It is read in the tags that declare members on a class-like: `@mixin`, the
+type of `@property`, `@property-read` and `@property-write`, and the return and
+parameter types of `@method`. The other docblock positions are not read yet.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+/** @mixin QueryBuidler */
+final class Users {}
+```
+
+```
+$ steins check --profile contracts src/Users.php
+src/Users.php:7:5: error[phpdoc.undefined-class]: `@mixin` names undefined class App\QueryBuidler — not defined in the project, not on PHP 8.5.8 (70 extensions)
+```
+
+It asks what [`class.undefined`](#class--a-class-name-that-resolves-to-nothing)
+asks, and goes quiet where that does: without the sidecar, under a dynamic
+`include`, or in a branch a `class_exists` guard proves dead. A name is resolved
+in the file's namespace and imports, so `@property DateTime $at` in a namespace
+without `use DateTime;` is reported. A `@template` name, a `@phpstan-type` or
+`@phpstan-import-type` alias of the same docblock, and every type keyword are not
+class names, and a tag that does not parse is skipped. An alias declared in
+another tool's configuration file is unknown to Steins: declare it in the
+docblock, or carry the finding in the baseline.
+
+The tag keeps its other effect either way: a class with any of these tags may
+have members Steins cannot see, so calls on it are not reported as undefined.
 
 #### `phpdoc.unknown-vocabulary` — a type name that denotes nothing
 

@@ -775,7 +775,9 @@ that already feed the S6 descendant closure are also hard references.
 
 `instanceof` (evaluates `false`) and the docblock positions (`@param` /
 `@return` / `@var`) stay out — both are ADR-0078's named contract twins,
-and both carry a layer decision this ADR does not make.
+and both carry a layer decision this ADR does not make. *ADR-0078's
+2026-12-26 amendment makes it for the docblock positions:
+`phpdoc.undefined-class`, contract layer, under this ADR's ladder.*
 
 ### A16. Widening the collection is not a firing licence
 

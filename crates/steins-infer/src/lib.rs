@@ -104,6 +104,7 @@ mod override_attribute;
 mod overrides;
 mod panic_guard;
 mod partial;
+mod phpdoc_undefined_class;
 mod predicates;
 pub mod profile;
 mod progress;

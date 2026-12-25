@@ -2246,3 +2246,55 @@ fn replayed(
     }
     counts
 }
+
+/// What an edit leaves of the class `phpdoc.undefined-class` asks for (issue #542).
+const NAMED_CLASS: &[(&str, &str)] = &[
+    ("declared", "namespace Lib; class Named {}"),
+    ("deleted", "namespace Lib;"),
+    ("renamed", "namespace Lib; class Renamed {}"),
+    ("moved to another namespace", "namespace Other; class Named {}"),
+    ("an alias of another class", "namespace Lib; class Real {} class_alias('Lib\\Real', 'Lib\\Named');"),
+    ("declared twice", "namespace Lib; if (mt_rand()) { class Named {} } else { class Named { public $p; } }"),
+];
+
+/// A member tag's class is followed by a replay whichever way its file spells it: for each
+/// edit of its declaration in another file, there and back, the warm run reports what a
+/// fresh one does.
+#[test]
+fn a_replay_follows_the_class_a_member_tag_names() {
+    if !spawn_or_skip("a_replay_follows_the_class_a_member_tag_names") {
+        return;
+    }
+    let asks = [
+        ("src/ask0.php", "<?php\nnamespace Lib;\n/** @mixin Named */\nclass A0 {}\n"),
+        ("src/ask1.php", "<?php\nnamespace App;\nuse Lib\\Named;\n/** @mixin Named */\nclass A1 {}\n"),
+        ("src/ask2.php", "<?php\nnamespace App;\nuse Lib\\Named as N;\n/** @property list<N> $p */\nclass A2 {}\n"),
+        ("src/ask3.php", "<?php\nnamespace App;\n/** @method int m(?\\Lib\\Named $x) */\ninterface A3 {}\n"),
+        ("src/ask4.php", "<?php\nnamespace App;\nuse Lib;\n/** @property Lib\\Named::KEY_* $p */\ntrait A4 {}\n"),
+    ];
+    let tree = |lib: &str| -> Tree {
+        let mut tree: Tree = [("composer.json", COMPOSER_JSON), ("composer.lock", COMPOSER_LOCK)].into();
+        tree.insert("src/leaf.php", SKIP_LEAF);
+        tree.insert("src/lib.php", format!("<?php\n{lib}\n").leak());
+        tree.extend(asks);
+        tree
+    };
+    let mut failed: Vec<String> = Vec::new();
+    for (from, before) in NAMED_CLASS {
+        for (to, after) in NAMED_CLASS {
+            if from == to {
+                continue;
+            }
+            let name = format!("{from} -> {to}");
+            let absent = |edit: &str| {
+                usize::from(["deleted", "renamed", "moved to another namespace"].contains(&edit))
+            };
+            for (ask, got) in replayed(&name, &tree(before), &tree(after), &mut failed) {
+                if got != (absent(from), absent(to)) {
+                    failed.push(format!("{name} {ask}: {got:?}"));
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

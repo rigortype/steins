@@ -174,6 +174,7 @@ mod php_target_range;
 mod phpdoc_class_contract;
 mod phpdoc_class_resolution;
 mod phpdoc_contract;
+mod phpdoc_undefined_class;
 mod phpdoc_undefined_method;
 mod pipe;
 mod platform_constants;

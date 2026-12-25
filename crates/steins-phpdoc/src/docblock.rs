@@ -7,8 +7,8 @@
 //! relative to the passed text; add the docblock's own source offset to map
 //! them back into a file.
 
-use crate::ast::Span;
-use crate::parser::parse_type;
+use crate::ast::{Span, Type};
+use crate::parser::{parse_method_tag, parse_type};
 
 /// A typed tag recovered from a docblock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -710,6 +710,7 @@ fn scan_inheritance_line(text: &str, line_start: usize, line_end: usize) -> Opti
 // them not as member sources but as **obstacles** to an absence proof, so the
 // scan recovers only presence and subject, never parses the type expression,
 // and never fails on an unrecognizable tail (subject comes back empty instead).
+// Their types are a separate reading, [`scan_member_tag_types`] (issue #542).
 // ---------------------------------------------------------------------------
 
 /// Which magic-member docblock tag a [`MagicMemberTag`] records.
@@ -913,6 +914,72 @@ fn scan_magic_line(text: &str, line_start: usize, line_end: usize) -> Option<Mag
         subject,
         tag_span: Span::new(at_offset as u32, rest_end as u32),
     })
+}
+
+/// The types one `@mixin` / `@property*` / `@method` tag spells (issue #542).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberTagTypes {
+    pub kind: MagicTagKind,
+    /// Offset of the tag's `@` within the scanned text.
+    pub at_offset: u32,
+    /// The names a `@method`'s own `<T>` list declares: templates in `types`, not classes.
+    pub template_names: Vec<String>,
+    /// The mixin's type, the property's, or the method's return type and then its
+    /// parameters'.
+    pub types: Vec<Type>,
+}
+
+/// Scan a class-like docblock for the types its member tags spell. The other half of
+/// [`scan_magic_member_tags`], which reads the same tags for presence and subject whatever
+/// their types are.
+///
+/// A tag that does not read whole contributes nothing: a type that does not parse, a
+/// `@property` whose type no `$name` follows, a `@method` [`parse_method_tag`] rejects, a
+/// `@mixin` type that runs into punctuation. The scan reads one physical line, so a tag
+/// wrapped across lines is one of these.
+#[must_use]
+pub fn scan_member_tag_types(text: &str) -> Vec<MemberTagTypes> {
+    if !["mixin", "property", "method"].iter().any(|tag| text.contains(tag)) {
+        return Vec::new();
+    }
+    let bytes = text.as_bytes();
+    let mut line_start = 0usize;
+    let mut tags = Vec::new();
+    while line_start <= bytes.len() {
+        let line_end = memchr(bytes, line_start, b'\n').unwrap_or(bytes.len());
+        tags.extend(member_tag_types_line(text, line_start, line_end));
+        line_start = line_end + 1;
+    }
+    tags
+}
+
+fn member_tag_types_line(text: &str, line_start: usize, line_end: usize) -> Option<MemberTagTypes> {
+    let bytes = text.as_bytes();
+    let TagHead { kind, at_offset, rest_start, rest_end, .. } =
+        magic_tag_head(text, line_start, line_end)?;
+    let rest = &text[rest_start..rest_end];
+    let mut template_names = Vec::new();
+    let types = match kind {
+        MagicTagKind::Method => {
+            let method = parse_method_tag(rest).ok()?;
+            template_names.extend(method.templates.into_iter().map(|t| t.name));
+            method.return_type.into_iter().chain(method.param_types).collect()
+        }
+        MagicTagKind::Property | MagicTagKind::PropertyRead | MagicTagKind::PropertyWrite => {
+            variable_after_type(text, bytes, rest_start, rest_end, false).1?;
+            vec![parse_type(rest).ok()?.ty]
+        }
+        MagicTagKind::Mixin => {
+            let parsed = parse_type(rest).ok()?;
+            let tail = &rest[parsed.consumed as usize..];
+            if !(tail.is_empty() || tail.starts_with([' ', '\t'])) {
+                return None;
+            }
+            vec![parsed.ty]
+        }
+        MagicTagKind::TypeAlias | MagicTagKind::ImportedTypeAlias => return None,
+    };
+    Some(MemberTagTypes { kind, at_offset: at_offset as u32, template_names, types })
 }
 
 /// What one type-alias declaration binds its name to, as the tag spells it.
@@ -2126,6 +2193,38 @@ mod tests {
     fn an_unparameterized_edge_still_yields_its_tail() {
         // Text, not meaning: a bare `@extends Box` is well-formed, no type arguments.
         assert_eq!(scan_inheritance_args("/** @extends Box */"), vec!["Box"]);
+    }
+
+    // ---- The types of the member tags (issue #542) --------------------------
+
+    #[test]
+    fn scans_the_types_of_the_member_tags() {
+        let read = |doc: &str| -> Vec<(u32, String)> {
+            scan_member_tag_types(doc)
+                .into_iter()
+                .map(|t| {
+                    let types: Vec<String> = t.types.iter().map(ToString::to_string).collect();
+                    (t.at_offset, [t.template_names, types].concat().join(" "))
+                })
+                .collect()
+        };
+        let one = |doc: &str, types: &str| assert_eq!(read(doc), [(4, types.to_owned())], "{doc}");
+        one("/** @mixin A<B> prose */", "A<B>");
+        one("/** @property-write ?A $b prose */", "?A");
+        one("/** @method static A|B c<T of D>(T $x, $y = [1, 2], E &...$z) prose */", "T (A | B) T E");
+        one("/** @method static c() */", "static");
+        one("/** @method c() */", "");
+        for unread in [
+            "/** @mixin A, B */",
+            "/** @property A */",
+            "/** @method c(): A */",
+            "/** @method A c(B) */",
+            "/** @method A c(\n * B $b) */",
+            "/** @phpstan-type A int */",
+            "/** @param A $b */",
+        ] {
+            assert!(read(unread).is_empty(), "{unread}");
+        }
     }
 
     // ---- Magic-member tags (ADR-0049 A14, issue #195) ----------------------

@@ -138,7 +138,9 @@ Recorded so the registry's silence is named (ADR-0049 point 10 shape):
   measurement asking for one.
 - **`class.undefined` contract twins** (`instanceof` on a missing class,
   docblock class references): contract-layer by consequence, named at
-  slice time under this ADR's vocabulary (issue #182 follow-up).
+  slice time under this ADR's vocabulary (issue #182 follow-up). *The
+  docblock half is named by the 2026-12-26 amendment:
+  `phpdoc.undefined-class`.*
 - **`override.*` phpdoc twins**: after ADR-0032 generics carry.
 
 ## 4. Consequences
@@ -745,3 +747,43 @@ anonymous class's edge carries the body's properties when the body imports a tra
 live in the trace payload, which is decoded past the analyzer gate, so the generation
 schema does not move. A warm run follows the trait graph through the class surface
 (`class_surface.rs`), which holds every property declaration as text.
+
+## Amendment (2026-12-26): a class only a docblock names is `phpdoc.undefined-class` (issue #542, run #1288 slice S10) — PENDING ratification
+
+§3 deferred the docblock half of `class.undefined`'s contract twins to the slice that
+would name it. This is that slice, for the member tags.
+
+1. **The id.** `phpdoc.undefined-class`, contract layer, `contracts` floor: a class-like
+   a phpdoc type names that provably does not exist. The word pair is
+   `phpdoc.undefined-method`'s. It is not `class.undefined` with a docblock position
+   added: that id is proof layer and on the default surface, and a comment breaks
+   nothing at run time.
+2. **The id is for every docblock type position; the member tags are read first.**
+   `@mixin`, the type of `@property`, `@property-read` and `@property-write`, and the
+   return and parameter types of `@method`, on a class, interface, trait or enum.
+   `@param`, `@return`, `@var`, `@throws` and the `@template` bounds are to come under
+   the same id, measured separately: they are far more common than the member tags.
+3. **One ladder.** `undefined_class_evidence` is the ladder of ADR-0049 point 5, taken
+   out of the `class.undefined` pass and run by both: absent from the index, from the
+   catalog and from the analysing PHP, the dam clear, the absence family available, no
+   proven-dead region around the class-like. A dependency that is not installed is
+   therefore reported exactly where `class.undefined` reports it.
+4. **A name that can be something else is silent**: vocabulary, a template of the
+   docblock or of the `@method`, a type alias the docblock declares or imports
+   (whether or not its body reads), a name inside a tag that does not read whole. The
+   `@method` grammar is phpdoc-parser's, so `@method foo(): Bar`, which it rejects,
+   names nothing.
+5. **The subject is untouched.** ADR-0049 A14 still reads the tag for presence and
+   subject only: a class with `@mixin Missing` stays an obstacle to the absence family,
+   because its author says that members come from somewhere.
+6. **Position**: the tag's `@`, one finding per name per tag, as
+   `phpdoc.unknown-vocabulary` does.
+7. **Replay.** The footprint of a file emits the names this id judges as the id
+   resolves them. The docblock leg it had reads a type's text against the namespace and
+   not against the imports, so a class imported by `use` and named only in a comment
+   had no edge.
+
+**Known silences and reach.** A tag wrapped across lines, a tag of another tool's prefix
+(ADR-0030 §1), `namespace\Foo`, and a template's bound are not read. A type alias declared
+outside the docblock, as PHPStan's `typeAliases` configuration does, reads as an absent
+class, because Steins reads no other tool's configuration.
