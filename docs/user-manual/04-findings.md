@@ -148,11 +148,11 @@ is the authoritative answer for a given binary — two lines out of its
 ```
 $ steins doctor --no-php .
   active profile: `default` (from built-in default)
-  surface: layers [mechanics, proof], 51 checked id(s)
+  surface: layers [mechanics, proof], 52 checked id(s)
 ```
 
-Today that count runs 51 ids at `default`, 52 at `throws-direct`, 69 at
-`contracts`, 79 at `strict` and 70 at `pedantic`. The profiles, the baseline
+Today that count runs 52 ids at `default`, 53 at `throws-direct`, 70 at
+`contracts`, 80 at `strict` and 71 at `pedantic`. The profiles, the baseline
 ratchet that makes raising one survivable, and user-defined profiles all live in
 [chapter 5](05-profiles-and-baseline.md). The normative rules for layers,
 facets, and suppression are in
@@ -166,7 +166,7 @@ facets, and suppression are in
 
 ## The catalogue
 
-The registry holds **82 ids**, 81 of them with a live emitter. It is a closed
+The registry holds **85 ids**, all of them with a live emitter. It is a closed
 set bound by a totality test, so an id that reaches your terminal is in it
 and an id outside it cannot be emitted (ADR-0022). Each id below is shown
 with the PHP that triggers it and the transcript it produces.
