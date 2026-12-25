@@ -43,6 +43,7 @@
 //! | an object on one path and `null` on another | nothing |
 //! | `$this`, or a parameter's object | nothing: the caller holds it under another name |
 //! | nothing (a generator) | nothing |
+//! | a value the native return type converts or refuses | what `return_boundary` leaves of it |
 //!
 //! # One walk per callee
 //!

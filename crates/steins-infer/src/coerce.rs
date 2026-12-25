@@ -254,6 +254,37 @@ fn coerce_scalar(scalar: ScalarType, value: &ArgValue) -> Option<ArgValue> {
     })
 }
 
+/// The int a coercive union with an `int` member makes of a value that is none, or `None`
+/// where it is tried as the next member. `float_beside`: whether `float` is another, which
+/// takes a float and any numeric string not written as an int.
+pub(crate) fn weak_int(value: &ArgValue, float_beside: bool) -> Option<i64> {
+    match value {
+        ArgValue::Bool(b) => Some(i64::from(*b)),
+        ArgValue::Float(f) if !float_beside => php_float_value_to_int(*f),
+        ArgValue::Str(s) => {
+            let t = php_trim(php_numeric_str(s)?);
+            t.parse().ok().or_else(|| {
+                php_float_value_to_int(t.parse().ok()?).filter(|_| !float_beside)
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The float a coercive union with a `float` member makes of a value no `int` took.
+pub(crate) fn weak_float(value: &ArgValue) -> Option<f64> {
+    match value {
+        ArgValue::Int(i) => Some(*i as f64),
+        ArgValue::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        // A string written as an int is one first, so `'-0'` is `0.0`.
+        ArgValue::Str(s) => {
+            let s = php_numeric_str(s)?;
+            php_trim(s).parse::<i64>().map(|i| i as f64).ok().or_else(|| php_str_to_float(s))
+        }
+        _ => None,
+    }
+}
+
 /// Whitespace PHP trims before interpreting a numeric string.
 fn php_trim(s: &str) -> &str {
     s.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c'))

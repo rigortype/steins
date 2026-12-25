@@ -2,16 +2,15 @@
 //! T0/T1, [`join_summary`]): the value, heap and `$this` components, each joined
 //! and refused on its own.
 
-use steins_domain::Certainty;
 use steins_domain::{Base, Fact};
 use steins_syntax::{NativeType, RetHintKind, ScalarType, Scope, TypeMember};
 
-use crate::coerce::coerce_fact_to_native;
 use crate::cx::Cx;
 use crate::env::{
     ExitContribution, HeapObj, HeapSummary, PropFact, ReturnSummary, Stratum, SummaryValue,
 };
-use crate::return_arms::enforced_top_arms;
+
+use super::return_boundary::{objects_cross, returned_fact};
 
 /// Build the [`ReturnSummary`] from a callee's collected returning-exit contributions:
 /// the value component (T0 — join the value facts (A1), a factless exit contributing
@@ -43,7 +42,7 @@ pub(super) fn join_summary(
     if callee_scope.is_generator {
         return None;
     }
-    let heap = join_heap_exits(exits);
+    let heap = join_heap_exits(exits).filter(|_| objects_cross(cx, callee_scope, exits));
     let this = join_heap_exits(this_exits);
     let value = join_value_component(cx, callee_scope, exits);
     (value.is_some() || heap.is_some() || this.is_some())
@@ -92,42 +91,21 @@ fn join_value_component(
     // The declared return type is a CONVERSION boundary, not just an envelope
     // (the #48 family, return edition): PHP hands the caller what the boundary
     // converts, so `return 1` under `: float` crosses as `1.0`, never the callee's
-    // raw int. A2 already dropped the *violating* exits at collection; this
+    // raw int. A2 already dropped the exits that throw at collection; this
     // converts the admitted ones, and an admitted-but-unconvertible fact degrades
     // to the declared floor (A3 — wider, never wrong).
     let coerced: Vec<ExitContribution> = exits
         .iter()
-        .map(|e| match (e, ret) {
-            (ExitContribution::Fact(f, s), Some(ty)) => {
-                match coerce_fact_to_native(ty, f.clone()) {
-                    Some(cf) => ExitContribution::Fact(cf, *s),
-                    None => ExitContribution::Floor,
-                }
-            }
-            // Under an enforced top there is no conversion, only the boundary: a
-            // fact the top admits WHOLE crosses as it is; a fact it admits only in
-            // part (`null|list{5}` under `: array` — a finite or nullable fact with
-            // one violating member, which A2 keeps because `admits_fact` says
-            // `Maybe`) may not cross, or the caller would hold a Verified member no
-            // call can return. It degrades to `Floor`, and the top has no value
-            // floor, so the value component declines and the arm lane answers
-            // `array` (A3, wider never wrong) — the `: int` twin's degrade to the
-            // native floor, one lane over.
-            (ExitContribution::Fact(f, s), None) => match callee_scope.ret_hint.map(|h| h.kind) {
-                Some(RetHintKind::Top(top))
-                    if !enforced_top_arms(top)
-                        .iter()
-                        .any(|ty| steins_contract::admits_fact(ty, f) == Certainty::Yes) =>
-                {
-                    ExitContribution::Floor
-                }
-                _ => ExitContribution::Fact(f.clone(), *s),
+        .map(|e| match e {
+            ExitContribution::Fact(f, s) => match returned_fact(cx, callee_scope, f) {
+                Some(f) => ExitContribution::Fact(f, *s),
+                None => ExitContribution::Floor,
             },
             // An object exit is a `Floor` on this side and always has been (T1's
             // `Heap` variant only names what the OTHER side reads): a value floor is
             // the widest thing the value domain can say about it, and for an object
             // return that floor is `None`, which is what ends the value summary.
-            (ExitContribution::Floor | ExitContribution::Heap(_), _) => ExitContribution::Floor,
+            ExitContribution::Floor | ExitContribution::Heap(_) => ExitContribution::Floor,
         })
         .collect();
     let (fact, stratum) = join_exits(&coerced, floor.as_ref())?;
@@ -148,10 +126,9 @@ fn join_value_component(
 /// * the classes disagree (§2.4): a joined "one of Foo or Bar" is the `Member`-fact
 ///   shape, not the heap's, and the declared-return arms already carry that floor.
 ///
-/// The declared return type is **not** consulted anywhere here (§2.6): a conflict
-/// between the walk's proof and the declaration is the callee's own return-mismatch
-/// finding, and claims do not edit proofs. The T0 amendment's A2 native oracle is the
-/// value component's alone (T1 amendment B4).
+/// The declared return type is read beside this, by [`objects_cross`]: an object PHP
+/// converts at the return, or refuses there, is no allocation the caller holds (§2.6 as
+/// amended for issue #1174). A `$this` snapshot passes no such boundary.
 fn join_heap_exits(exits: &[ExitContribution]) -> Option<HeapSummary> {
     let mut objs = Vec::with_capacity(exits.len());
     for e in exits {

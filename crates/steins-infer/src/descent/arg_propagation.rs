@@ -65,7 +65,7 @@ pub(crate) fn propagated_arg_value(
                 cx.resolve_const_fn(name)
                     .map(|(lit, line)| {
                         (
-                            lit,
+                            lit.value,
                             format!("from {name}(), defined at line {line}"),
                             Stratum::Verified,
                         )

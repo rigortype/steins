@@ -6,13 +6,14 @@
 //!
 //! Around them: `call_sweep` escapes and sweeps what a statement's calls can reach,
 //! `arg_propagation` checks a propagated argument against a resolved callee,
-//! `summary_join` joins the callee's exits into its summary, and `exit_facts` reads
-//! what one returning exit hands back. `summary_walk` is the descent of a call that hands
-//! its callee nothing.
+//! `summary_join` joins the callee's exits into its summary, `exit_facts` reads what one
+//! returning exit hands back, and `return_boundary` what the native return type leaves of
+//! it. `summary_walk` is the descent of a call that hands its callee nothing.
 
 mod arg_propagation;
 mod call_sweep;
 mod exit_facts;
+mod return_boundary;
 mod summary_join;
 mod summary_walk;
 #[cfg(test)]
@@ -53,6 +54,8 @@ pub(crate) use call_sweep::{
     runs_with_same_this,
 };
 pub(crate) use exit_facts::{return_heap_object, return_value_fact, summary_binds};
+use return_boundary::object_enters;
+pub(crate) use return_boundary::{Returned, refused_exit, returned_literal};
 use summary_join::join_summary;
 pub(crate) use summary_walk::SummaryWalks;
 pub(crate) use summary_walk::summary_only;
@@ -832,6 +835,10 @@ pub(crate) fn descend(
         ) {
             if param.by_ref {
                 return None;
+            }
+            if !object_enters(&cx.at(callee_file), callee_scope, param, &obj) {
+                render_args.push((*arg_value).clone());
+                continue;
             }
             // A direct `new` has no caller allocation — it is unique by construction.
             let caller_id = match arg_value {

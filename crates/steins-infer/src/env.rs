@@ -1875,9 +1875,10 @@ pub(crate) struct HeapSummary {
     pub(crate) obj: HeapObj,
 }
 
-/// One returning exit's contribution to the summary join (A2/A3). A native-envelope
-/// violating exit is DROPPED (a proven boundary TypeError, its value never reaches
-/// the caller) — it is simply never recorded, so there is no variant for it.
+/// One returning exit's contribution to the summary join (A2/A3). An exit that throws at
+/// the native return type is DROPPED (its value never reaches the caller) — it is simply
+/// never recorded, so there is no variant for it. One PHP converts there is a
+/// [`Self::Floor`].
 pub(crate) enum ExitContribution {
     /// An informative exit within the declared envelope: its fact crosses with its
     /// stratum (a phpdoc-only violation crosses here — the walk truth, A2).
