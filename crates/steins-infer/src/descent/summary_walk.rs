@@ -43,6 +43,7 @@
 //! | an object on one path and `null` on another | nothing |
 //! | `$this`, or a parameter's object | nothing: the caller holds it under another name |
 //! | nothing (a generator) | nothing |
+//! | anything, where a call in the body passes too few arguments | nothing (`short_call`) |
 //! | a value the native return type converts or refuses | what `return_boundary` leaves of it |
 //!
 //! # One walk per callee
@@ -82,6 +83,7 @@ use std::collections::HashMap;
 
 use steins_syntax::{ArgValue, Param, RetHint, RetHintKind, Scope, Span};
 
+use super::short_call;
 use super::summary_join::join_summary;
 use crate::MAX_BINDING_DEPTH;
 use crate::coerce::coerce_into_param;
@@ -182,6 +184,8 @@ struct Answer {
     forgot: bool,
     /// Whether the walk had read a method PHP may not run.
     read_unproven: bool,
+    /// Whether it made a call PHP throws at (`short_call`).
+    short: bool,
 }
 
 struct Kept {
@@ -286,12 +290,17 @@ impl SummaryWalks {
         let answer = self.recall(&question, depth).unwrap_or_else(|| {
             let (outer, position) = self.enter();
             let mut findings = Vec::new();
-            let (summary, forgot) = self.within(question.callee.clone(), || {
-                liveness::watched(|| walk(&mut findings))
+            let ((summary, forgot), short) = short_call::watched(|| {
+                self.within(question.callee.clone(), || {
+                    liveness::watched(|| walk(&mut findings))
+                })
             });
+            // Such a walk ends at the throw, and what it read past it no caller sees. One that
+            // binds a value is read as before, and `short` says what it is worth.
+            let summary = summary.filter(|_| !short || question.entry.is_some());
             // A walk that binds nothing reads none; what is noted there is the asker's.
             let read_unproven = question.entry.is_some() && read_unproven();
-            let answer = Answer { summary, findings, forgot, read_unproven };
+            let answer = Answer { summary, findings, forgot, read_unproven, short };
             self.leave(question, outer, depth, position, answer.clone());
             answer
         });
@@ -300,6 +309,9 @@ impl SummaryWalks {
         }
         if answer.read_unproven {
             note_unproven();
+        }
+        if answer.short {
+            short_call::note_short();
         }
         out.extend(answer.findings);
         answer.summary

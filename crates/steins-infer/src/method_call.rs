@@ -16,6 +16,7 @@ use crate::cx::Cx;
 use crate::value_tops::{check_top_argument, resolve_native_value};
 use crate::descent::{
     ThisSeed, ThisWriteBack, descend, propagated_arg_value, runs_with_same_this,
+    watched_for_short_calls,
 };
 use crate::dispatch::resolve_call_target;
 use crate::env::{
@@ -360,11 +361,19 @@ fn check_method_args(
             let resolved: Option<(ArgValue, Option<String>, Stratum)> = if arg.value.is_literal() {
                 Some((arg.value.clone(), None, Stratum::Verified))
             } else {
-                propagated_arg_value(
-                    cx, folder, &arg.value, env, store, this_exact, enclosing_class, poisoned,
-                    in_descent, arg.span.start, out,
-                )
-                .map(|(v, prov, stratum)| (v, Some(prov), stratum))
+                let (value, short) = watched_for_short_calls(|| {
+                    propagated_arg_value(
+                        cx, folder, &arg.value, env, store, this_exact, enclosing_class,
+                        poisoned, in_descent, arg.span.start, out,
+                    )
+                });
+                // This check reads what a project function returns since issue #1174, so it
+                // takes nothing from a call that throws. A fold it always read.
+                let returned = matches!(&arg.value, ArgValue::Call(name, _)
+                    if cx.index.unique_fn_by_simple(name).is_some());
+                value
+                    .filter(|_| !(short && returned))
+                    .map(|(v, prov, stratum)| (v, Some(prov), stratum))
                 // A proven object (`new` / enum case) or resolved class constant
                 // (ADR-0043 stage 3). Env-free; `self`/`parent` at the call site are
                 // not available here, so only a written class name resolves.

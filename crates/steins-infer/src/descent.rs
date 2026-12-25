@@ -8,12 +8,14 @@
 //! `arg_propagation` checks a propagated argument against a resolved callee,
 //! `summary_join` joins the callee's exits into its summary, `exit_facts` reads what one
 //! returning exit hands back, and `return_boundary` what the native return type leaves of
-//! it. `summary_walk` is the descent of a call that hands its callee nothing.
+//! it. `summary_walk` is the descent of a call that hands its callee nothing, and
+//! `short_call` notes one that hands it too little.
 
 mod arg_propagation;
 mod call_sweep;
 mod exit_facts;
 mod return_boundary;
+mod short_call;
 mod summary_join;
 mod summary_walk;
 #[cfg(test)]
@@ -56,6 +58,7 @@ pub(crate) use call_sweep::{
 pub(crate) use exit_facts::{return_heap_object, return_value_fact, summary_binds};
 use return_boundary::object_enters;
 pub(crate) use return_boundary::{Returned, refused_exit, returned_literal};
+pub(crate) use short_call::watched as watched_for_short_calls;
 use summary_join::join_summary;
 pub(crate) use summary_walk::SummaryWalks;
 pub(crate) use summary_walk::summary_only;
@@ -726,6 +729,7 @@ pub(crate) fn descend(
     mut descent: Option<&mut Descent<'_>>,
     out: &mut Vec<Diagnostic>,
 ) -> Option<ReturnSummary> {
+    short_call::note(params, args.len());
     if callee_scope.poisoned {
         return None;
     }

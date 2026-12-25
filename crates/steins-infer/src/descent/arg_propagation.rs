@@ -22,6 +22,7 @@ use crate::walk::read_unproven;
 use crate::value_tops::{check_top_argument, top_needs_branch_store};
 use crate::walk::WalkCx;
 
+use super::short_call::watched;
 use super::{project_call_summary, project_method_summary};
 
 /// The **propagated value** an argument position carries: the resolved
@@ -93,10 +94,12 @@ pub(crate) fn propagated_arg_value(
                 if in_descent {
                     return None;
                 }
-                let summary = project_call_summary(
-                    cx, folder, name, args, env, store, poisoned, span_start, None, out,
-                )?;
-                returned_argument(&summary)
+                let (summary, short) = watched(|| {
+                    project_call_summary(
+                        cx, folder, name, args, env, store, poisoned, span_start, None, out,
+                    )
+                });
+                returned_argument(&summary?, short)
                     .filter(|(_, stratum)| *stratum == Stratum::Verified)
                     .map(|(v, stratum)| (v, format!("returned from {name}()"), stratum))
             })
@@ -107,23 +110,14 @@ pub(crate) fn propagated_arg_value(
         // to the real `out`. The provenance names the call as it was written,
         // since a method has no bare name to print.
         ArgValue::MethodCall { callee, args, named } if !in_descent => {
-            let summary = project_method_summary(
-                cx,
-                folder,
-                callee,
-                args,
-                named,
-                env,
-                store,
-                this_exact,
-                enclosing_class,
-                poisoned,
-                span_start,
-                None,
-                out,
-            );
+            let (summary, short) = watched(|| {
+                project_method_summary(
+                    cx, folder, callee, args, named, env, store, this_exact, enclosing_class,
+                    poisoned, span_start, None, out,
+                )
+            });
             summary
-                .and_then(|s| returned_argument(&s))
+                .and_then(|s| returned_argument(&s, short))
                 .filter(|(_, stratum)| *stratum == Stratum::Verified)
                 .map(|(v, stratum)| (v, format!("returned from {}", value.render()), stratum))
         }
@@ -146,12 +140,13 @@ pub(crate) fn propagated_arg_value(
 /// receives it: a `Singleton`, or an object of proven class. The object is spelled as the
 /// `new` it is (issue #1174), so `takesBool(load())` is judged by the rows that judge
 /// `takesBool(new Query())`; a class that is only a lower bound is no value, and neither is
-/// one in a walk that read a method PHP may not run ([`read_unproven`]).
-fn returned_argument(summary: &ReturnSummary) -> Option<(ArgValue, Stratum)> {
+/// one in a walk that read a method PHP may not run ([`read_unproven`]) or that made a
+/// `short` call, which PHP throws at.
+fn returned_argument(summary: &ReturnSummary, short: bool) -> Option<(ArgValue, Stratum)> {
     if let Some(SummaryValue { fact: Fact::Singleton(v), stratum }) = &summary.value {
         return Some((arg_of_val(v), *stratum));
     }
-    if read_unproven() {
+    if short || read_unproven() {
         return None;
     }
     let obj = &summary.heap.as_ref()?.obj;
