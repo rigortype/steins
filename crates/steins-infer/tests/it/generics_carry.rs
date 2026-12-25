@@ -1057,7 +1057,7 @@ const NINE_OH_FIVE_THREE: &str = "<?php\n\
         public function getFirstChildren(): ChildInterface { return noSuchSource(); }\n\
         public function reset(): void {}\n\
     }\n\
-    function opaqueHelper(): Helper { return new Helper(new Model()); }\n";
+    function opaqueHelper(): Helper { return $GLOBALS['h'] ?? new Helper(new Model()); }\n";
 
 /// The utility's spelling in [`NINE_OH_FIVE_THREE`], for the substitutions below.
 const SPELLING: &str = "template-type<T, ModelInterface, 'TChild'>";

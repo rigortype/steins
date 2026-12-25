@@ -5,9 +5,9 @@
 //! expression's value-domain fact is joined over every returning exit and bound as
 //! the call-result's VALUE fact (the value floor above the declared arms, A1).
 //!
-//! Zero-arg factories do not descend in T0, so most fixtures here add an unused
-//! first `int $trigger` parameter — an unresolved argument leaves it on its
-//! native-int seed, forcing the SAME proof through a positional descent.
+//! A call that binds nothing walks its callee for the summary alone (issue #1174,
+//! `zero_binding_walk.rs`); the unused first `int $trigger` parameter of most fixtures
+//! here puts the SAME proof through a positional descent.
 
 use steins_infer::{DEBUG_TYPE_ID, Diagnostic, RETURN_ID, RETURN_MISMATCH_ID, check};
 use steins_syntax::SourceTree;
@@ -284,11 +284,11 @@ fn nullable_return_floor_carries_null() {
     assert_eq!(one_type(src), "dumped type: int|null");
 }
 
-// A zero-arg factory does not descend in T0; a one-arg twin does.
+// Nothing proved, nothing crosses.
 
 #[test]
-fn zero_arg_factory_keeps_arm_floor() {
-    // With no descent, `make()` retains its declared `int` arm.
+fn a_factory_the_walk_proves_nothing_of_keeps_the_arm_floor() {
+    // `make()` retains its declared `int` arm.
     let src = "<?php\n\
         function opaque(int $trigger, int $n): int {\n\
             assert($n > 0);\n\
@@ -301,7 +301,7 @@ fn zero_arg_factory_keeps_arm_floor() {
         }\n\
         $x = make();\n\
         \\PHPStan\\dumpType($x);\n";
-    // `$v++` blocks `resolve_const_fn`; being zero-arg it doesn't descend either.
+    // `$v++` blocks `resolve_const_fn`, and its walk holds no value for `$v` past it.
     assert_eq!(one_type(src), "dumped type: int");
 }
 
@@ -754,8 +754,7 @@ fn shape_read_return_crosses_the_declared_slot() {
 
 #[test]
 fn full_literal_array_return_binds_the_list() {
-    // The issue's witness in its descendable form (zero-arg factories do not
-    // descend in T0, and `: array` refuses the summary — both pinned above): a
+    // The issue's witness through a positional descent: a
     // fully-proven literal array crosses as a `Singleton` and binds whole.
     let src = "<?php\n\
         function retArray(int $t) { return [1, 2]; }\n\

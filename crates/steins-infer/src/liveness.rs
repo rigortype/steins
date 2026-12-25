@@ -104,11 +104,14 @@ enum Gate {
     Off,
 }
 
-fn is_off() -> bool {
+/// Whether the walk in progress runs without the gate.
+pub(crate) fn gate_is_off() -> bool {
     GATE.with(std::cell::Cell::get) == Gate::Off
 }
 
-fn note_forgot() {
+/// Record that the walk in progress lost a fact to the gate. A summary-only walk that is
+/// recalled rather than run says it again ([`crate::descent::SummaryWalks`]).
+pub(crate) fn note_forgot() {
     GATE.with(|g| {
         if g.get() != Gate::Off {
             g.set(Gate::On { forgot: true });
@@ -133,7 +136,7 @@ impl Drop for GateState {
 
 /// Run `walk` and answer whether the gate forgot anything in it.
 pub(crate) fn watched<R>(walk: impl FnOnce() -> R) -> (R, bool) {
-    let state = if is_off() { Gate::Off } else { Gate::On { forgot: false } };
+    let state = if gate_is_off() { Gate::Off } else { Gate::On { forgot: false } };
     let _restore = GateState::set(state);
     let answer = walk();
     (answer, GATE.with(std::cell::Cell::get) == Gate::On { forgot: true })
@@ -182,7 +185,7 @@ fn gate(
     env: &mut HashMap<String, Known>,
     store: &mut Store,
 ) -> Run {
-    if w.scope.poisoned || is_off() {
+    if w.scope.poisoned || gate_is_off() {
         return Run::default();
     }
     let names = stmt.uses.as_deref().map_or(&[][..], |u| &u.names);
@@ -312,7 +315,7 @@ pub(crate) fn enter_construct(
     env: &HashMap<String, Known>,
     store: &mut Store,
 ) -> bool {
-    if w.scope.poisoned || is_off() {
+    if w.scope.poisoned || gate_is_off() {
         return false;
     }
     let rebound = construct_writes(&stmt.kind);
@@ -342,7 +345,7 @@ pub(crate) fn enter_construct(
 /// Expose every name the scope exposes anywhere, where a `goto` may land in the middle of
 /// its trace (ADR-0103).
 pub(crate) fn enter_scope(w: &WalkCx, store: &mut Store) {
-    if w.scope.poisoned || is_off() || !w.labelled {
+    if w.scope.poisoned || gate_is_off() || !w.labelled {
         return;
     }
     expose_traces(w, &[&w.scope.stmts], Stale::All, &HashMap::new(), store);
@@ -365,7 +368,7 @@ pub(crate) fn enter_landing(
     env: &mut HashMap<String, Known>,
     store: &mut Store,
 ) {
-    if w.scope.poisoned || is_off() {
+    if w.scope.poisoned || gate_is_off() {
         return;
     }
     expose_traces(w, &[arm], Stale::All, env, store);

@@ -249,10 +249,12 @@ fn walk_one_file(
     let seeds = std::cell::RefCell::new(Vec::new());
     let php_target_unreadable = inputs.layout.php_target_unreadable();
     let scans = crate::guard_scan::GuardScans::default();
+    let summary_walks = crate::descent::SummaryWalks::default();
     let cx = Cx {
         guard_seeds: Some(&seeds),
         guard_scans: Some(&scans),
         declared_never: Some(inputs.declared_never),
+        summary_walks: Some(&summary_walks),
         php_target_unreadable,
         ..cx
     };

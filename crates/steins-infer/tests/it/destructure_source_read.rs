@@ -121,7 +121,7 @@ fn a_declared_return_shape_reaches_the_callers_read() {
     // The scalar return lane always reached the caller; the array lane didn't, since
     // declared arms seeded no value-lane shape fact.
     let src = "<?php\n/** @return array<string, int> */\n\
-               function g(): array { return ['a' => 1]; }\n\
+               function g(): array { return $GLOBALS['m'] ?? ['a' => 1]; }\n\
                function f(): void { $m = g(); $x = $m[0]; }\n";
     assert_eq!(ids(src), [OFFSET_UNDECLARED_ID]);
 }

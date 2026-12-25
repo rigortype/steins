@@ -1,11 +1,12 @@
 //! The argument check of a resolved project function call whose arguments carry
 //! propagated values — a `$var`, a call, a method call ([`check_propagated_call`])
-//! — and the one resolver it shares with the builtin arm, [`propagated_arg_value`].
+//! — and the one resolver it shares with the builtin arm and the method check,
+//! [`propagated_arg_value`].
 
 use std::collections::HashMap;
 
 use steins_domain::Fact;
-use steins_syntax::{ArgValue, CallExpr};
+use steins_syntax::{ArgValue, CallExpr, NameRef, RefKind};
 
 use crate::fold::Folder;
 use crate::arg_check::{
@@ -13,7 +14,7 @@ use crate::arg_check::{
 };
 use crate::builtin_returns::store_holds_resource;
 use crate::cx::Cx;
-use crate::env::{Known, Store, Stratum, arg_of_val};
+use crate::env::{Known, ReturnSummary, Store, Stratum, SummaryValue, arg_of_val};
 use crate::generics::{check_named_phpdoc_params, check_phpdoc_param};
 use crate::heap::simple_class;
 use crate::project::Diagnostic;
@@ -94,12 +95,9 @@ pub(crate) fn propagated_arg_value(
                 let summary = project_call_summary(
                     cx, folder, name, args, env, store, poisoned, span_start, None, out,
                 )?;
-                let sv = summary.value?;
-                if sv.stratum != Stratum::Verified {
-                    return None;
-                }
-                let Fact::Singleton(v) = &sv.fact else { return None };
-                Some((arg_of_val(v), format!("returned from {name}()"), sv.stratum))
+                returned_argument(&summary)
+                    .filter(|(_, stratum)| *stratum == Stratum::Verified)
+                    .map(|(v, stratum)| (v, format!("returned from {name}()"), stratum))
             })
         }
         // A nested method / static call (issue #386): its `Singleton` summary
@@ -123,18 +121,10 @@ pub(crate) fn propagated_arg_value(
                 None,
                 out,
             );
-            summary.and_then(|s| {
-                let sv = s.value?;
-                if sv.stratum != Stratum::Verified {
-                    return None;
-                }
-                let Fact::Singleton(v) = &sv.fact else { return None };
-                Some((
-                    arg_of_val(v),
-                    format!("returned from {}", value.render()),
-                    sv.stratum,
-                ))
-            })
+            summary
+                .and_then(|s| returned_argument(&s))
+                .filter(|(_, stratum)| *stratum == Stratum::Verified)
+                .map(|(v, stratum)| (v, format!("returned from {}", value.render()), stratum))
         }
         // A property read `$o->p` (ADR-0036): a `Singleton` prop fact flows.
         ArgValue::PropFetch { var, prop } if !poisoned => {
@@ -149,6 +139,19 @@ pub(crate) fn propagated_arg_value(
         }
         _ => None,
     }
+}
+
+/// The one value a call's summary proves it returns, as the argument it is written for
+/// receives it: a `Singleton`, or an object of proven class. The object is spelled as the
+/// `new` it is (issue #1174), so `takesBool(load())` is judged by the rows that judge
+/// `takesBool(new Query())`; a class that is only a lower bound is no value.
+fn returned_argument(summary: &ReturnSummary) -> Option<(ArgValue, Stratum)> {
+    if let Some(SummaryValue { fact: Fact::Singleton(v), stratum }) = &summary.value {
+        return Some((arg_of_val(v), *stratum));
+    }
+    let obj = &summary.heap.as_ref()?.obj;
+    let class = NameRef { raw: obj.class.clone(), kind: RefKind::FullyQualified, offset: 0 };
+    obj.class_exact.then(|| (ArgValue::New(class, Vec::new(), Vec::new()), Stratum::Verified))
 }
 
 /// Check a function call whose arguments may be propagated values (`Var`/`Call`/

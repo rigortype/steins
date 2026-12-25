@@ -318,14 +318,14 @@ fn constant_function_flow_flagged() {
 }
 
 #[test]
-fn non_constant_functions_are_silent() {
-    // Two-statement body isn't constant; zero-arg calls don't descend
-    // (ADR-0057 §3/A5) — the summary lane adds nothing here.
+fn a_body_that_is_no_constant_answers_through_its_summary() {
+    // Neither body is `[Return(literal)]`, so the constant lane passes both by; the
+    // summary-only walk (ADR-0057 §3, issue #1174) reads what they return. PHP raises a
+    // `TypeError` for each, a leading-numeric check being the only coercion.
     let two = "<?php\nfunction width(int $w): int { return $w; }\nfunction price(): string { $x = 1; return \"abc\"; }\nwidth(price());";
-    assert_eq!(n(two), 0, "two-statement body is not constant");
-    // Has a branch → body is a Barrier, not `[Return(literal)]`; zero-arg again.
+    assert_eq!(n(two), 1, "two statements");
     let branch = "<?php\nfunction width(int $w): int { return $w; }\nfunction price(): string { if (true) { return \"a\"; } return \"abc\"; }\nwidth(price());";
-    assert_eq!(n(branch), 0, "branching function is not constant");
+    assert_eq!(n(branch), 1, "a branch");
 }
 
 #[test]

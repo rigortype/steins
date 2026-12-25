@@ -400,7 +400,7 @@ fn a_type_only_a_docblock_keeps_off_the_lane_is_never_forgotten() {
     rows(&[
         (
             "a declared return",
-            "/** @return User|null */ function mk(): User|Guest|null { return new Guest(); }\nfunction f(): void { $x = mk(); if ($x instanceof Guest) { $k = 1; } $x->missing(); }",
+            "/** @return User|null */ function mk(): User|Guest|null { return $GLOBALS['g'] ?? new Guest(); }\nfunction f(): void { $x = mk(); if ($x instanceof Guest) { $k = 1; } $x->missing(); }",
             ASSERTED,
         ),
         // An assertion helper checks nothing, so what it deletes is a docblock's word too.

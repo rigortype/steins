@@ -424,10 +424,17 @@ fn adversarial_object_returned_from_call_receiver_is_not_s2s() {
     // The receiver is what `$v = make()` binds (ADR-0109 §5): a declared `Shape`, so the
     // finding carries S6's evidence and no exact class.
     let d = fires(
-        "<?php\nclass Shape {}\nfunction make(): Shape { return new Shape(); }\nmake()->tyop();\n",
+        "<?php\nclass Shape {}\nfunction make(): Shape { return $GLOBALS['s']; }\nmake()->tyop();\n",
     );
     assert_eq!(d.len(), 1, "{d:?}");
     assert!(d[0].message.contains("declared receiver make()"), "{}", d[0].message);
+    // Where the body makes the object, the walk of a call without arguments hands it on, and
+    // it is exact (ADR-0057 T2).
+    let d = fires(
+        "<?php\nclass Shape {}\nfunction make(): Shape { return new Shape(); }\nmake()->tyop();\n",
+    );
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(!d[0].message.contains("declared receiver"), "{}", d[0].message);
 }
 
 #[test]

@@ -105,7 +105,7 @@ fn dump_sig(sig: &str, body: &str) -> String {
 fn an_offset_write_in_a_poisoned_closure_scope_stays_total() {
     let src = "<?php
 /** @return list<non-empty-array<mixed>> */
-function get_list(): array { return [['a' => 1]]; }
+function get_list(): array { return $GLOBALS['l'] ?? [['a' => 1]]; }
 function (): void {
     $foo = get_list();
     $x = 1;

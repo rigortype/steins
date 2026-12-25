@@ -11,8 +11,8 @@
 //! three tops in both lanes — A1's proof where the body has one, the envelope alone
 //! where it does not — and pins that A2 still drops the exits outside them.
 //!
-//! As in `return_summary.rs`: a zero-arg callee does not descend in T0, so every
-//! fixture carries an unused leading `int $trigger`.
+//! As in `return_summary.rs`, an unused leading `int $trigger` puts every fixture
+//! through a positional descent.
 
 use steins_infer::{DEBUG_TYPE_ID, Diagnostic, check};
 use steins_syntax::SourceTree;

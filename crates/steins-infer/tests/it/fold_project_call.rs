@@ -115,7 +115,7 @@ fn non_singleton_project_summary_declines_the_fold() {
 
 #[test]
 fn zero_arg_project_call_stays_on_const_fn_lane() {
-    // Zero-arg calls use `resolve_const_fn`, not the T0 summary (which needs a bound arg).
+    // A one-literal body answers from `resolve_const_fn`, before any walk is asked for.
     let src = "<?php\n\
         function hi(): string { return \"hi\"; }\n\
         $x = strtoupper(hi());\n\
