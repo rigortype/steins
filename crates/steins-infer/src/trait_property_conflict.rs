@@ -178,7 +178,8 @@ pub(crate) fn check_trait_properties(cx: &Cx, composer: &Composer, out: &mut Vec
 }
 
 /// The property names more than one declaration under `composer` spells, in the order they
-/// are met. Most `use` lists have none, which ends the check here.
+/// are met. Most `use` lists have none, which ends the check here. None for a trait that
+/// reaches itself, which is no composition PHP builds.
 fn contested_names<'a>(
     cx: &Cx<'a>,
     composer: &Composer<'a>,
@@ -209,6 +210,9 @@ fn contested_names<'a>(
             continue;
         }
         let td = &cx.units[file].tree.classes()[decl];
+        if matches!(composer, Composer::Declared(cd) if std::ptr::eq(*cd, td)) {
+            return Vec::new();
+        }
         meet((&td.properties, &td.hooked_properties));
         stack.extend(td.used_traits.iter().rev().filter_map(|r| cx.used_trait(file, r)));
     }
@@ -251,10 +255,6 @@ fn conflict(
     }
     for (via, &root) in uses.iter().enumerate() {
         for (file, td, form) in given(cx, root, name) {
-            // A trait that reaches itself is not a composition PHP builds.
-            if matches!(composer, Composer::Declared(cd) if std::ptr::eq(*cd, td)) {
-                return None;
-            }
             match held.iter_mut().find(|h| h.of.is_some_and(|of| std::ptr::eq(of, td))) {
                 Some(again) => again.via.push(via),
                 None => held.push(Declared { file, of: Some(td), form, via: vec![via] }),
@@ -313,18 +313,11 @@ fn difference(cx: &Cx, readonly_class: bool, left: &Declared, right: &Declared) 
         ));
     }
     if types_differ(cx, left.file, l.hint_shape.as_ref(), right.file, r.hint_shape.as_ref()) {
-        let text = |file: usize, p: &PropertyDecl| match p.hint_span {
-            None => "no type".to_owned(),
-            Some(span) => cx.units[file]
-                .tree
-                .text_at(span)
-                .map_or_else(|| "another type".to_owned(), |t| t.trim().to_owned()),
-        };
-        return Some(format!(
-            "and their types differ ({}, {})",
-            text(left.file, l),
-            text(right.file, r)
-        ));
+        let (mut lt, mut rt) = (type_text(cx, left.file, l), type_text(cx, right.file, r));
+        if lt == rt {
+            (lt, rt) = (class_text(cx, left.file, l), class_text(cx, right.file, r));
+        }
+        return Some(format!("and their types differ ({lt}, {rt})"));
     }
     if defaults_differ(l, r) {
         return Some(format!(
@@ -334,6 +327,23 @@ fn difference(cx: &Cx, readonly_class: bool, left: &Declared, right: &Declared) 
         ));
     }
     None
+}
+
+/// A property's native hint as written.
+fn type_text(cx: &Cx, file: usize, p: &PropertyDecl) -> String {
+    let Some(span) = p.hint_span else { return "no type".to_owned() };
+    let text = cx.units[file].tree.text_at(span);
+    text.map_or_else(|| "another type".to_owned(), |t| t.trim().to_owned())
+}
+
+/// The class members of a hint by full name, for two hints spelled alike in two namespaces.
+fn class_text(cx: &Cx, file: usize, p: &PropertyDecl) -> String {
+    let conjuncts = |names: Vec<Option<String>>| {
+        let names = names.iter().flatten().map(|fqn| cx.class_display_fqn(fqn));
+        names.collect::<Vec<_>>().join("&")
+    };
+    let members = p.hint_shape.iter().flat_map(|hint| names(cx, file, hint)).map(conjuncts);
+    members.collect::<Vec<_>>().join("|")
 }
 
 /// Whether two native hints are certainly not one type to PHP, which asks each to be a

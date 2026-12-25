@@ -211,6 +211,29 @@ has no declared-arm lane consulted, and a lane-carrying variable is never
 exact-class. The evidence string says which ladder proved it — the
 declared-receiver phrasing names the variable and its narrowed arms.
 
+## Composing a trait's properties
+
+A class-like that `use`s a trait holds the trait's properties beside its own. Where two of
+those declarations have one name, PHP requires them to agree and refuses to load the
+class-like otherwise. `class.trait-property-conflict` (proof layer, ADR-0078, issue #545)
+reports the refusal at the composing class-like, for two traits or for a trait and the
+class-like's own declaration:
+
+```php
+trait LeftTrait { public string $prop; }
+trait RightTrait { public int $prop; }
+final class Composed { use LeftTrait, RightTrait; }
+// class Composed takes property $prop from trait LeftTrait and from trait RightTrait,
+// and their types differ (string, int) — fatal when the class is loaded
+```
+
+Two declarations agree when their visibility, `static` and `readonly` are the same, their
+types are each a subtype of the other, and their defaults are identical (`===`). So
+`?int` agrees with `int|null` and `1` with `1.0` on a `float` property, while
+`?int $p = null` does not agree with `?int $p`, which has no default. A hooked property
+agrees with nothing. Set-visibility, `final` and attributes are not compared. A pair the
+declarations do not decide is silent: see [not-implemented.md](not-implemented.md).
+
 ## Not implemented
 
 - **Generic type-argument carry through a variable binding.** A heap object

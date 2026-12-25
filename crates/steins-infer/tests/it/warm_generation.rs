@@ -923,6 +923,44 @@ fn a_class_that_obstructs_enumeration_walks_the_file_asking() {
     );
 }
 
+/// A class composes a property of two traits, each in a file of its own (issue #545). What
+/// makes the two one property or not moves in a trait, in a trait of a trait, in the `use`
+/// list, or in the class a hint names.
+#[test]
+fn a_trait_property_that_moves_walks_the_file_composing_it() {
+    const C: (&str, &str) = ("src/ask.php", "final class C { use A; use B; }");
+    const A: (&str, &str) = ("src/a.php", "trait A { public string $p; }");
+    const B: (&str, &str) = ("src/b.php", "trait B { public int $p; }");
+    let to = |path, body| (path, Some(body));
+    let s = |body| ("src/s.php", body);
+    let union = ("src/b.php", "trait B { public K|S $p; }");
+    let plain = ("src/a.php", "trait A { public K $p; }");
+    let k = ("src/k.php", "class K {}");
+    let through = ("src/ask.php", "final class C { use M; use B; }");
+    let m = ("src/m.php", "trait M { use A; }");
+    warm_equals_fresh(
+        "a_trait_property_that_moves_walks_the_file_composing_it",
+        &[
+            row("type", (1, 0), &[C, A, B], &[to("src/b.php", "trait B { public string $p; }")]),
+            row("visibility", (0, 1), &[C, A, ("src/b.php", "trait B { public string $p; }")], &[to("src/b.php", "trait B { protected string $p; }")]),
+            row("property removed", (1, 0), &[C, A, B], &[to("src/b.php", "trait B {}")]),
+            row("property renamed", (1, 0), &[C, A, B], &[to("src/b.php", "trait B { public int $q; }")]),
+            row("default", (0, 1), &[C, ("src/a.php", "trait A { public int $p; }"), B], &[to("src/a.php", "trait A { public int $p = 1; }")]),
+            row("a hook", (0, 1), &[C, ("src/a.php", "trait A { public int $p; }"), B], &[to("src/a.php", "trait A { public int $p { get => 1; } }")]),
+            row("second trait of the list", (0, 1), &[("src/ask.php", "final class C { use A; }"), A, B], &[to("src/ask.php", C.1)]),
+            row("own declaration", (0, 1), &[("src/ask.php", "final class C { use A; }"), A], &[to("src/ask.php", "final class C { use A; public int $p; }")]),
+            row("trait file deleted", (1, 0), &[C, A, B], &[("src/b.php", None)]),
+            row("trait declared twice", (1, 0), &[C, A, B], &[to("src/b2.php", "trait B {}")]),
+            row("a trait of a trait: type", (1, 0), &[through, m, A, B], &[to("src/a.php", "trait A { public int $p; }")]),
+            row("a trait of a trait: its use", (1, 0), &[through, m, A, B], &[to("src/m.php", "trait M {}")]),
+            row("a trait of a trait: shadowed", (1, 0), &[through, m, A, B], &[to("src/m.php", "trait M { use A; public int $p; }")]),
+            row("a hint's class", (0, 1), &[C, plain, union, k, s("class S extends K {}")], &[to("src/s.php", "class S {}")]),
+            row("a hint's class goes", (1, 0), &[C, plain, union, k, s("class S {}")], &[("src/s.php", None)]),
+            row("an anonymous class", (1, 0), &[("src/ask.php", "function f(): object { return new class { use A; use B; }; }"), A, B], &[to("src/b.php", "trait B { public string $p; }")]),
+        ],
+    );
+}
+
 /// The file asking never names the class: it comes to it through what another file declares
 /// (issue #1316). Every row edits the class, or a name on the way, and not the file between.
 #[test]

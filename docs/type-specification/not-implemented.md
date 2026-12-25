@@ -691,6 +691,12 @@ never read: no absence claim is ever premised on it.
   a `use` cycle — is still an obstacle, and a trait's method body is walked
   with its receiver open, so nothing about `$this`, `self` or visibility is
   judged there.
+- `class.trait-property-conflict` (ADR-0078, issue #545) is silent on a pair the
+  declarations do not decide: two class names of which one is declared nowhere
+  Steins reads, a type with `self` or `parent` against another class member, and
+  a default that is not a literal (`1 + 1`, `self::X`, `E::A`) against another
+  default. It does not compare a trait's property with an inherited one, nor a
+  hooked declaration with itself when it is reached through two traits.
 - `@method`/`@property`/`@mixin` are absence-proof obstacles too, not member
   sources: `$obj->scopeActive()` still resolves to nothing.
 - A `Member` fact on a `final` class is not treated as exactness in v1.

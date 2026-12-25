@@ -76,6 +76,7 @@ claim ships `php -r`-witnessed per the ADR-0049 point-10 discipline.
 | `call.printf-too-few-arguments` | proof / Default | format-string-derived arity; distinct from signature-derived `call.too-few-arguments` so the M2 internal-arity slice stays clean |
 | `class.abstract-unimplemented` | proof / Default | load-time fatal |
 | `class.extends-final` | proof / Default | load-time fatal |
+| `class.trait-property-conflict` | proof / Default | load-time fatal; two declarations of one property a class-like composes (the 2026-12-26 amendment) |
 | `override.final` | proof / Default | load-time fatal |
 | `override.static-mismatch` | proof / Default | load-time fatal, both directions |
 | `override.visibility-weakened` | proof / Default | load-time fatal |
@@ -671,3 +672,68 @@ each function called with both values of its `bool` parameter.
   as possibly bound, through `always_bound`. A plain read of the name stays silent,
   though PHP 8.6 warns on it with no request made (and deprecates it).
 - A `goto` scope keeps its containment for the `if` and `?:` arms, as before.
+
+## Amendment (2026-12-26): two declarations of one composed property are `class.trait-property-conflict` (issue #545) — PENDING ratification
+
+**Status: PENDING ratification.** PHP copies a trait's properties into the class-like
+that `use`s it. Where that class-like already holds a property of the name, its own or
+another trait's, the two must agree, and `trait A { public string $p; } trait B { public
+int $p; } class C { use A, B; }` is a fatal: "A and B define the same property ($p) in
+the composition of C. However, the definition differs and is considered incompatible.
+Class was composed". It was silent. One new id, `class.trait-property-conflict`, proof
+layer, `Default` floor, beside `class.extends-final`: the same consequence, off native
+declarations alone. No dataflow, no sidecar, no dam gate; a subject declared under a
+condition is re-dammed as the family's are (ADR-0049 A2i).
+
+The rule is the engine's composition rule and not its inheritance rule. Each row was run
+on PHP 8.3.33 (where its syntax exists), 8.4.25, 8.5.10 and 8.6.1, with the two declarations
+in two traits, in a trait and the importing class, in a trait reached through a trait, in
+a trait and a trait that uses it, and under an abstract class. Those compositions agree on
+every row but the `self` ones.
+
+| the two declarations | PHP | verdict |
+| --- | --- | --- |
+| visibility, `static` or `readonly` differs | fatal | fire |
+| typed and untyped, `mixed` and untyped included | fatal | fire |
+| types not each a subtype of the other (`string`, `int`; `int`, `?int`; `K`, `S` with `S extends K`) | fatal | fire |
+| one type in two spellings: `?int` and `int\|null`, members in another order, `iterable` and `Traversable\|array`, an imported alias, another case, a `class_alias` | loads | silent |
+| equivalent unions and intersections: `K` and `K\|S`, `I&J` and `J` with `J implements I` | loads | silent |
+| a class nothing declares, in both under one name | loads | silent |
+| the same, against a hint that differs in a built-in member (`int`, `?Nope`) | fatal | fire |
+| defaults not identical under `===` (`1` and `2`, `'1'` and `1`, `[1, 2]` and `[1, 3]`, another key order) | fatal | fire |
+| `= 1` and `= 1.0` on a `float` property | loads | silent |
+| a default and none on a typed property, `?int $p = null` and `?int $p` included | fatal | fire |
+| `= null` and none on an untyped property | loads | silent |
+| either has a hook, whatever else agrees | fatal: "… define the same hooked property ($p) … Conflict resolution between hooked properties is currently not supported" | fire |
+| set-visibility (`private(set)`, `protected(set)`), `final`, attributes or the docblock differ | loads | silent |
+| a promoted parameter against a trait's property | the promoted property has no default, whatever the parameter's is | judged so |
+| one trait named twice, or one declaration reached through two traits | loads | silent |
+| an `insteadof` or `as` adaptation | names methods; the property fatal stands | judged as without it |
+
+**The subject.** The finding stands at the name of the class-like whose `use` list meets
+the two, once per property, and names the declaring traits (not the trait that passed one
+on, as PHP does) and the first thing that differs. A trait's own composition is judged at
+the trait, because PHP refuses the trait before anything imports it, and is not repeated at
+its importers. An enum is judged too: PHP names the conflict before it says that an enum
+holds no property. An anonymous class is judged at its `new class`; the fatal comes when
+that expression runs, as for `class.extends-final`.
+
+**Limits**, each a possible missed fatal and never a guess:
+
+| shape | why silent |
+| --- | --- |
+| two class names of which one is not declared in the project or the catalogue | they may be one class through an alias nothing here shows |
+| a type with `self` or `parent` against a class name or another `self` | `self` in a trait and in its importer is one type up to 8.4 and two from 8.5; `self\|X` and `X\|self` in two traits are refused on all |
+| a default that is not a literal (`1 + 1`, `X`, `self::X`, `E::A`, `Foo::class`) against another default | the value needs evaluation, in the composing class's scope |
+| one hooked declaration, or one `self\|X` hint or `NAN` default, reached through two traits | PHP compares the declaration with itself and refuses it; "one declaration is one property" is kept whole |
+| a trait's property against one the class inherits from its parent | another rule from 8.5 (the inheritance rule: a default may differ), and this one up to 8.4 |
+| a readonly class whose first trait gives a property that is not readonly | another fatal: "Readonly class C cannot use trait with a non-readonly property" |
+| a used name that is no unique, unconditional trait (ADR-0105 C7), a trait that reaches itself, a trait in a file that does not parse | that trait is left out; a pair the others make is still judged |
+
+**Reading.** A property's lowered type drops the hints its value checks do not read
+(`array`, `mixed`, `self`), so the declaration also carries the hint split as the engine
+stores it, built-in members and class members (`PropertyDecl::hint_shape`), and an
+anonymous class's edge carries the body's properties when the body imports a trait. Both
+live in the trace payload, which is decoded past the analyzer gate, so the generation
+schema does not move. A warm run follows the trait graph through the class surface
+(`class_surface.rs`), which holds every property declaration as text.

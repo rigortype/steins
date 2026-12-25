@@ -248,6 +248,7 @@ mod tolerated_effects;
 mod top_level_rebind;
 mod trace_annotation;
 mod trait_composition;
+mod trait_property_conflict;
 mod transfer_value_composition;
 mod truth_table;
 mod try_bodies;
