@@ -121,6 +121,11 @@ fn a_compatible_pair_loads() {
             ("namespace N; use N\\K as Z; class K {}", "public Z $p;", "public \\N\\K $p;"),
             ("class K {} class_alias('K', 'Z');", "public Z $p;", "public K $p;"),
             (TWO, "public K $p;", "public K|S $p;"),
+            (
+                "trait T { function __toString(): string { return ''; } } class K { use T; }",
+                "public K&\\Stringable $p;",
+                "public K $p;",
+            ),
             (TWO, "public I&J $p;", "public J $p;"),
             ("", "public Nope $p;", "public nope $p;"),
             ("", "public Nope|Nada $p;", "public Nada|Nope $p;"),
@@ -146,8 +151,47 @@ fn a_compatible_pair_loads() {
             ("", "/** @var int */ public $p;", "/** @var string */ public $p;"),
             ("", "#[Foo] public int $p;", "public int $p;"),
             ("", "final public int $p;", "public int $p;"),
+            ("", "public private(set) int $p;", "public int $p;"),
+            ("", "public private(set) int $p;", "public protected(set) int $p;"),
         ],
         0,
+    );
+}
+
+/// `object` holds every class, so the `Traversable` that `iterable` brings beside it says
+/// nothing: the one way PHP lets a class member into a union with `object`.
+#[test]
+fn a_class_beside_object_says_nothing() {
+    count_each(
+        &[
+            ("", "public iterable|object $p;", "public array|object $p;"),
+            ("", "public iterable|object $p;", "public object|iterable $p;"),
+            ("", "public iterable|object|null $p;", "public array|object|null $p;"),
+            ("", "public iterable|object|int $p;", "public int|array|object $p;"),
+            ("", "public iterable|object|false $p;", "public array|object|false $p;"),
+            ("", "public iterable|object|bool $p;", "public array|object|bool $p;"),
+            (
+                "",
+                "public iterable|object|string|int|float|bool|null $p;",
+                "public array|object|string|int|float|bool|null $p;",
+            ),
+        ],
+        0,
+    );
+    count_each(
+        &[
+            ("", "public iterable|object $p;", "public object $p;"),
+            ("", "public iterable|object $p;", "public ?object $p;"),
+            ("", "public iterable|object $p;", "public iterable $p;"),
+            ("", "public iterable|object $p;", "public array $p;"),
+            ("", "public iterable|object $p;", "public array|object|null $p;"),
+            ("", "public iterable|object $p;", "public iterable|\\Iterator $p;"),
+            ("", "public iterable|object $p;", "public \\Traversable|array $p;"),
+            ("", "public iterable|object $p;", "public mixed $p;"),
+            ("", "public iterable|\\Closure $p;", "public iterable $p;"),
+            ("", "public iterable|object $p = [1];", "public array|object $p = [2];"),
+        ],
+        1,
     );
 }
 
@@ -165,11 +209,18 @@ fn an_undecided_pair_is_silent() {
             ("const X = 1;", "public int $p = X;", "public int $p = 2;"),
             ("enum E { case A; case B; }", "public E $p = E::A;", "public E $p = E::B;"),
             ("", "public float $p = NAN;", "public float $p = NAN;"),
-            ("", "public private(set) int $p;", "public int $p;"),
-            ("", "public private(set) int $p;", "public protected(set) int $p;"),
         ],
         0,
     );
+}
+
+/// The class being composed is not `Stringable` yet when PHP compares, where the method is a
+/// trait's. PHP refuses this one; a class composed before it is `Stringable` (a `LOADS` row).
+#[test]
+fn a_composer_stringable_through_a_trait_is_silent() {
+    let src = "<?php trait T { function __toString(): string { return ''; } } \
+               trait A { public C&\\Stringable $p; } trait B { public C $p; } class C { use T, A, B; }";
+    assert!(conflicts(src).is_empty(), "{:?}", conflicts(src));
 }
 
 /// The finding's position and words, and the declarer a trait of a trait is.
