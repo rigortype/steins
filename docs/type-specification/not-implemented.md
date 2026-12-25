@@ -478,6 +478,21 @@ carried but never rebound, in any position (§3.1) — the receiver may be `null
 and the summary does not say so. None of these costs a false positive: an
 un-carried call is a value nobody claims to know.
 
+**A member call on a call's result is judged, and its value stays unknown** (ADR-0109 §5, issue
+#945). `makeUser(1)->m()` draws what `$v = makeUser(1); $v->m();` draws: existence, visibility,
+the receiver, the arguments. What does not follow from it yet:
+
+- The call's own value: `$x = f()->m()` binds nothing to `$x`, `g(f()->m())` and `return
+  f()->m()` check nothing against a type. Written as statements, each does.
+- Its effects, purity and throws: the callee is still opaque to those lanes.
+- `f()?->m()` where `m` is undefined, silent for `$v?->m()` too. Past a `?->` a value is not
+  known (ADR-0075 §3.1), so `$o?->a()->missing()` is silent.
+- A call another use in the body reads, `if (f()) { f()->m(); }` or `if (f()->has('m')) {
+  f()->m(); }`: nothing holds what a test on a call proves, so `f()->m()` is not judged there
+  (ADR-0109 §5).
+- A receiver of another form: `$this->repo->find()`, `$a[0]->m()`, `($x ?? f())->m()`, an
+  in-place callee, and a pipe's result, `($x |> f(...))->m()`.
+
 **A pipe is judged as the call it is, and ends no path** (issue #1178). Its arguments, arity,
 existence, effects and throws are the written call's, and `$y = $x |> f(...)` binds what `f`
 returns. Nothing else about the program changes: `$x |> exit(...)`, `die(...)` or a callee

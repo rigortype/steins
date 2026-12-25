@@ -450,14 +450,83 @@ one. With `?->` a `null` arm passes, so the call is `Partial` and silent. The id
 lane's minimum stratum, as today. The property lane is unchanged: a property read on `null` is a
 warning, a different consequence.
 
-## 5. Decision 4: virtual receiver binding (PENDING ratification; lands with S3)
+## 5. Decision 4: virtual receiver binding (PENDING ratification; landed with S3b, #945)
 
-A member call whose receiver is not a structural form carries its receiver expression, and the
-receiver lanes judge it as the binding an assignment of that expression would make. The
-invariant: `e->m()` and `$v = e; $v->m()` produce the same finding at the same grade.
+A member call whose receiver is itself a call carries that receiver as the assignment that would
+bind it, and the call is judged as a call on the variable: `e->m()` and `$v = e; $v->m()` produce
+the same finding at the same grade, in every lane at once (undefined method, declared receiver,
+null and non-object receiver, the outer call's arguments and arity). There is one binding, the
+assignment's, and one set of receiver checks, the variable's.
 
-Recorded exception: the effect, purity and throw lanes still see an opaque callee there until
-ADR-0099's receiver form covers it (#945).
+- **Scope.** A function, static or method call, a chain of them, `?->` included, and a call on
+  `(new C)`. A property or element receiver (`$this->repo->find()`, `$a[0]->m()`), an in-place
+  callee and a pipe's result keep their silence (#945).
+- **The binding is on a copy.** It is made from the env and store the statement is entered with,
+  after the liveness gate (ADR-0110), and dropped: the statement that follows sees what it saw
+  while the receiver was opaque. The value of the outer call is still unknown, so `$x = e->m()`
+  binds nothing new.
+- **`e` is judged as an assignment's call.** Its own arguments draw what `$v = e` draws, which is
+  more than a nested call draws today (`phpdoc.param-mismatch`).
+- **Null-safe.** A `?->` call binds nothing (ADR-0075 §3.1), so nothing is known past one. PHP
+  short-circuits the rest of the chain there, so the two programs differ and silence is right.
+- **A pipe into `f()->m(...)`** is that member call and is judged as the written one is.
+
+**A receiver the body also tests is not judged** (D24, PENDING ratification). `e->m()` is judged
+when every *other* `e` of the enclosing body starts a chain of method calls that is a statement,
+its value dropped. Beside any other use, `e->m()` is left as opaque as it was: no binding, no
+finding. `if (method_exists(e(), 'm')) { e()->m(); }`, `if (e()->has('m')) { e()->m(); }` and
+`if (e()) { e()->m(); }` are how a program asks a library what it offers. Where `e()` is known to
+fail the test, PHP never enters the branch, and a finding there reports a program that runs
+cleanly.
+
+- What reads the value does not matter, so there is no list of tests to keep complete: a
+  condition, an assignment, an argument, a `return`, an operand. A chain with a `?->` in it
+  counts even as a statement, since the `?->` decides what runs.
+- A use does not test itself. `e->a(); e->b();` judges both; `$x = e->a(); e->b();` judges `a`
+  alone; two uses that are read judge neither.
+- The same `e` is the same source text, up to spacing, comments, case and quote style. The body
+  is the outermost function, method or hook with everything nested in it; the file's top level
+  is one body. The tables are on `steins-syntax`'s `lower_tested`, computed once a file.
+- It is an exception to the invariant that only removes findings: `if (e()) { $v = e();
+  $v->m(); }` still reports. It stands in for the rule that a condition proven false ends its
+  branch (#1324), under which neither form would.
+
+Its known reach. Each of these leaves a guarded receiver judged, so a finding can stand in code
+PHP never runs, until #1324:
+
+- A guard on `e` spelled another way: `0x1` for `1`, `array()` for `[]`, a heredoc for a quoted
+  string, a named argument for a positional one, an alias of the object (`$that = $this`), an
+  imported name for its qualified one, a pipe (`if (1 |> f(...)) { f(1)->m(); }`).
+- A guard in a helper the body calls, or in its caller.
+- A dropped chain that does not return. After `e()->fail();` with `fail(): never`, `e()->m();` is
+  dead code. A `never` method called on a variable ends the path; one called on a call's result
+  does not. The commoner form is a method that throws without saying so, an assertion written as
+  a statement: after `e()->assertHas('m');`, `e()->m();` is reported, as its written twin is.
+
+Two more exceptions to the invariant, both silence:
+
+- **Code in the arguments of `e` may write what `e` reads.** `$o->b($o->set())->m()` runs
+  `set()` before `b()` is entered, and an assignment binds `b()`'s value from the heap as it was
+  before both, so `$r = $o->b($o->set()); $r->m();` can report `null` where PHP holds an object.
+  The binding of a call receiver forgets the heap first and does not inherit that. Any expression
+  that may run code counts, a pipe, a property hook, a string conversion or an anonymous class
+  among them, and so does one left of `e` in the same statement.
+- **A receiver nested in the arguments of more than 16 others is not judged**, which keeps the
+  cost of `f(f(…)->m())->m()` in proportion to its length.
+
+What else stays short of the written twin, silence each time:
+
+- The value of `e->m()` is unknown, so `g(e->m())` checks nothing against `g`'s parameter, where
+  `g($v->m())` does.
+- A finding about the receiver itself (`null`, a non-object, an undefined method) is silent where
+  `e->m()` stands in a `switch` subject, a `case` label or an `unset`, under `@`, or in the arm of
+  a `match`.
+- `e?->missing()` draws nothing, as `$v?->missing()` draws nothing.
+- Property and element receivers, in-place callees and pipe results are left to #945.
+
+Staged exception to ADR-0099's "a site resolves once": the effect, purity and throw lanes still
+see an opaque callee there, and their output is unchanged. ADR-0099's receiver form removes the
+exception when it covers a call receiver (#945).
 
 ## 6. Decision 5: feeders (PENDING ratification; lands with S3, S4a and S4b)
 
