@@ -26,6 +26,7 @@ use mago_syntax::cst::Node;
 use crate::ast::{CatchClause, ConstArgs, NameRef, SiteKind, SiteOrigin, Span};
 use crate::children;
 use crate::lower_effect::EffectScanCx;
+use crate::lower_pipe;
 
 pub(crate) use drops::{
     DropSubjects, HintClasses, body_end, scope_exit_sites, subjects as drop_subjects,
@@ -78,6 +79,10 @@ fn scan_sites(node: &Node<'_, '_>, sx: &SiteScope<'_>, out: &mut Vec<SiteOrigin>
     drops::visit(node, sx, out);
     param_write::visit(node, sx, out);
     match node {
+        Node::Pipe(p) => {
+            lower_pipe::with_call(p, |e| scan_sites(&Node::Expression(e), sx, out));
+            return;
+        }
         Node::FunctionCall(fc) => {
             call::function_call(fc, sx, out);
             operator::clone_with(fc, sx, out);

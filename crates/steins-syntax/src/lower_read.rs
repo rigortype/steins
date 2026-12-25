@@ -95,6 +95,8 @@ use crate::lower_expr::{
     class_const_name, first_class_function_ref, lower_arg_value, lower_construct_call,
     lower_partial, prop_fetch_of, trace_static_class,
 };
+use crate::lower_pipe;
+use crate::lower_stmt::named_call;
 use crate::{bytes_to_string, children, stack_guard, strip_dollar, to_span};
 
 /// The read positions of one statement's **own** expressions, `None` when there are none.
@@ -316,6 +318,12 @@ impl Scan {
             | Node::PropertyAccess(_)
             | Node::NullSafePropertyAccess(_)
             | Node::ClassConstantAccess(_) => self.access(node, ctx, local),
+            // A pipe read as the call it is ([`lower_pipe`]). Neither the tree nor the
+            // scope lists that call, so the set keeps it.
+            Node::Pipe(p) if lower_pipe::reading() => {
+                lower_pipe::with_call(p, |e| self.node(&Node::Expression(e), ctx, local));
+                self.keep_call(lower_pipe::with_call(p, named_call));
+            }
             Node::FunctionCall(_)
             | Node::MethodCall(_)
             | Node::NullSafeMethodCall(_)

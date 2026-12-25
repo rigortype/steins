@@ -21,6 +21,7 @@ use crate::ast::{
     flatten_spread_operand,
 };
 use crate::lower_effect::EffectScanCx;
+use crate::lower_pipe;
 use crate::lower_scope::{
     arrow_def_offset, arrow_free_vars, closure_def_offset, closure_use_captures,
 };
@@ -681,6 +682,7 @@ pub(crate) fn lower_arg_value(expr: &Expression<'_>) -> ArgValue {
         return ArgValue::Other;
     }
     match expr.unparenthesized() {
+        Expression::Pipe(p) if lower_pipe::reading() => lower_pipe::with_call(p, lower_arg_value),
         Expression::Literal(lit) => lower_literal(lit),
         Expression::Variable(Variable::Direct(dv)) => {
             ArgValue::Var(strip_dollar(bytes_to_string(dv.name)))
@@ -1694,7 +1696,7 @@ fn lower_cond_operand_other(other: &Expression<'_>) -> CondOperand {
 /// enclosing scope** (issue #158) — the question behind both
 /// [`CondOperand::Other`] fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OperandWriters {
+pub(crate) enum OperandWriters {
     /// Nothing can: the operand reads and returns. A property or offset read,
     /// arithmetic, concatenation, a cast, `isset`/`empty`/`print` are all this.
     None,
@@ -1713,7 +1715,7 @@ enum OperandWriters {
 /// Classify an operand subtree's writers. A nested function-like is a separate
 /// scope whose body does not run here, exactly as [`collect_read_vars`] treats
 /// it (and a closure that *is* invoked is a `Node::Call` at the invocation).
-fn operand_writers(node: &Node<'_, '_>) -> OperandWriters {
+pub(crate) fn operand_writers(node: &Node<'_, '_>) -> OperandWriters {
     match node {
         Node::Assignment(_)
         | Node::UnaryPostfix(_)

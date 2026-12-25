@@ -121,6 +121,7 @@ pub(crate) struct PresenceLeaf {
 #[derive(Default)]
 struct Tables {
     active: bool,
+    suspended: u32,
     stmt_end: HashMap<NodeKey, BodyEnd>,
     function_exit: HashMap<NodeKey, bool>,
     opaque: HashMap<NodeKey, Rc<Vec<OpaqueSite>>>,
@@ -179,52 +180,74 @@ impl Drop for Scope {
 /// cacheable-shape detour (an extra `Vec`, a full walk on a predicate path)
 /// check this first and fall through to the plain walk when the memo is inert.
 pub(crate) fn enabled() -> bool {
-    TABLES.with_borrow(|t| t.active)
+    TABLES.with_borrow(Tables::live)
+}
+
+impl Tables {
+    fn live(&self) -> bool {
+        self.active && self.suspended == 0
+    }
+}
+
+/// Turns every lookup into a miss and every store into a no-op until the guard drops: for
+/// walking a node that is not in the parse arena, whose address may be reused (the pipe
+/// operator's call, [`crate::lower_pipe`]).
+pub(crate) fn suspend() -> Suspended {
+    TABLES.with_borrow_mut(|t| t.suspended += 1);
+    Suspended
+}
+
+pub(crate) struct Suspended;
+
+impl Drop for Suspended {
+    fn drop(&mut self) {
+        TABLES.with_borrow_mut(|t| t.suspended = t.suspended.saturating_sub(1));
+    }
 }
 
 pub(crate) fn stmt_end_lookup(s: &Statement<'_>) -> Option<BodyEnd> {
-    TABLES.with_borrow(|t| t.stmt_end.get(&stmt_key(s)).copied())
+    TABLES.with_borrow(|t| if t.live() { t.stmt_end.get(&stmt_key(s)).copied() } else { None })
 }
 
 pub(crate) fn stmt_end_store(s: &Statement<'_>, end: BodyEnd) {
     TABLES.with_borrow_mut(|t| {
-        if t.active {
+        if t.live() {
             t.stmt_end.insert(stmt_key(s), end);
         }
     });
 }
 
 pub(crate) fn function_exit_lookup(s: &Statement<'_>) -> Option<bool> {
-    TABLES.with_borrow(|t| t.function_exit.get(&stmt_key(s)).copied())
+    TABLES.with_borrow(|t| if t.live() { t.function_exit.get(&stmt_key(s)).copied() } else { None })
 }
 
 pub(crate) fn function_exit_store(s: &Statement<'_>, hit: bool) {
     TABLES.with_borrow_mut(|t| {
-        if t.active {
+        if t.live() {
             t.function_exit.insert(stmt_key(s), hit);
         }
     });
 }
 
 pub(crate) fn opaque_lookup(key: NodeKey) -> Option<Rc<Vec<OpaqueSite>>> {
-    TABLES.with_borrow(|t| t.opaque.get(&key).cloned())
+    TABLES.with_borrow(|t| if t.live() { t.opaque.get(&key).cloned() } else { None })
 }
 
 pub(crate) fn opaque_store(key: NodeKey, sites: Rc<Vec<OpaqueSite>>) {
     TABLES.with_borrow_mut(|t| {
-        if t.active {
+        if t.live() {
             t.opaque.insert(key, sites);
         }
     });
 }
 
 pub(crate) fn call_vars_lookup(key: NodeKey) -> Option<Rc<Vec<String>>> {
-    TABLES.with_borrow(|t| t.call_vars.get(&key).cloned())
+    TABLES.with_borrow(|t| if t.live() { t.call_vars.get(&key).cloned() } else { None })
 }
 
 pub(crate) fn call_vars_store(key: NodeKey, vars: Rc<Vec<String>>) {
     TABLES.with_borrow_mut(|t| {
-        if t.active {
+        if t.live() {
             t.call_vars.insert(key, vars);
         }
     });

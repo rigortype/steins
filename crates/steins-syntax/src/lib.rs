@@ -20,6 +20,7 @@ mod lower_expr;
 mod lower_globals;
 mod lower_guards;
 mod lower_jump;
+mod lower_pipe;
 mod lower_presence;
 mod lower_read;
 mod lower_pure;

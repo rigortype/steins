@@ -102,6 +102,8 @@ pub struct SourceTree {
     /// The named functions a partial application with placeholders references
     /// (`f(1, ?)`, PHP 8.6), in source order: see [`Self::partial_function_refs`].
     partial_function_refs: Vec<NameRef>,
+    /// See [`Self::piped_calls`].
+    piped_calls: Vec<CallExpr>,
     parse_errors: Vec<ParseError>,
     // unset pseudo-type (ADR-0087 §4, issue #396)
     /// The `phpdoc.maybe-undefined` candidate reads of the top-level script scope.
@@ -359,6 +361,7 @@ impl SourceTree {
             global_const_decls: lowered.global_const_decls,
             const_refs: lowered.const_refs,
             partial_function_refs: lowered.partial_function_refs,
+            piped_calls: lowered.piped_calls,
             parse_errors,
             unset_seed_facts,
             comments,
@@ -491,6 +494,14 @@ impl SourceTree {
     #[must_use]
     pub fn partial_function_refs(&self) -> &[NameRef] {
         &self.partial_function_refs
+    }
+
+    /// The function calls written as a pipe, `$x |> f(...)`, in source order (issue #1178).
+    /// [`Self::calls`] does not list them: a pipe is judged as a call and is otherwise what
+    /// it was, `f(...)` a reference.
+    #[must_use]
+    pub fn piped_calls(&self) -> &[CallExpr] {
+        &self.piped_calls
     }
 
     /// Every `foreach` statement, in source order, lowered to the shape the loop→
@@ -893,6 +904,8 @@ pub(crate) struct Lowered {
     pub(crate) const_refs: Vec<NameRef>,
     /// Issue #1154: see [`SourceTree::partial_function_refs`].
     pub(crate) partial_function_refs: Vec<NameRef>,
+    /// See [`SourceTree::piped_calls`].
+    pub(crate) piped_calls: Vec<CallExpr>,
 }
 
 // member absence (ADR-0078, issue #197)

@@ -33,6 +33,7 @@ use crate::lower_expr::{
     class_const_name, instantiation_class, is_strict_types_one, lower_arg_value, lower_call,
     method_name_of, trace_static_class,
 };
+use crate::lower_pipe;
 use crate::lower_site::{
     HintClasses, body_end, param_default_sites, promoted_hook_sites, promoted_reference_sites,
     scan_owner_sites, scope_exit_sites,
@@ -70,6 +71,8 @@ pub(crate) fn walk(
     lower_docs::collect(node, docs, out);
     match node {
         Node::Function(f) => out.functions.push(lower_function(f, aliases, docs, rc, conditional)),
+        // A pipe's call is listed apart; what the pipe holds is walked as written.
+        Node::Pipe(p) => lower_pipe::piped_call(p, &mut out.piped_calls),
         Node::FunctionCall(c) => {
             // `class_alias(...)` (ADR-0049 §2): two compile-time names (string literal or
             // `X::class`, issue #36) mint an index alias edge; a runtime-minted name dams
