@@ -1740,6 +1740,10 @@ pub struct PropertyDecl {
     pub hint_self: bool,
     /// Whether a member of the hint is `parent`, the declaring class's parent.
     pub hint_parent: bool,
+    /// The whole native hint as a composition compares it (ADR-0078, issue #545), `None` if
+    /// none is written: what [`Self::ty`] says and also what it cannot lower (`array`,
+    /// `object`, `iterable`, `mixed`, `self`).
+    pub hint_shape: Option<HintShape>,
     /// `true` when declared `readonly` (or promoted `readonly` ctor param); once established, sweep-immune (ADR-0036).
     pub readonly: bool,
     /// `true` for a `static` property — lowered but never heap-tracked.
@@ -1769,6 +1773,44 @@ pub struct PropertyDecl {
     /// `None` for promoted params, which carry `@param` on the ctor instead.
     pub docblock: Option<String>,
     pub span: Span,
+}
+
+/// A property's native hint split the way PHP's engine stores it: a set of built-in types
+/// and a union of class members (ADR-0078, issue #545). `bool` is `false|true`, `iterable`
+/// is `Traversable|array`, `?T` is `T|null`, whatever the spelling and the order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct HintShape {
+    /// The built-in members, as the `HintShape::*` bits.
+    pub builtins: u16,
+    /// The class members of the union, each an intersection (`[A]` for `A`, `[A, B]` for
+    /// `A&B`), in source order.
+    pub classes: Vec<Vec<HintClass>>,
+    /// The hint holds a type no property may have (`callable`, `static`, `void`, `never`):
+    /// the declaration is a compile error of its own.
+    pub refused: bool,
+}
+
+impl HintShape {
+    pub const NULL: u16 = 1;
+    pub const FALSE: u16 = 1 << 1;
+    pub const TRUE: u16 = 1 << 2;
+    pub const INT: u16 = 1 << 3;
+    pub const FLOAT: u16 = 1 << 4;
+    pub const STRING: u16 = 1 << 5;
+    pub const ARRAY: u16 = 1 << 6;
+    pub const OBJECT: u16 = 1 << 7;
+    /// `mixed`, which no union of the other members equals (it holds resources too).
+    pub const MIXED: u16 = 1 << 8;
+}
+
+/// One class name of a [`HintShape`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum HintClass {
+    Named(NameRef),
+    /// `self` or `parent`, whose class depends on where the hint is read.
+    Relative,
 }
 
 /// One case of a lowered `enum` (ADR-0043): case name plus backed value **when
@@ -5432,6 +5474,14 @@ pub struct AnonClassEdge {
     /// Each property and promoted constructor parameter of the body by name and hint, which
     /// the property drops read for a subclass of the enclosing class (ADR-0100 §7).
     pub props: Vec<TraitProp>,
+    /// Whether the class is written `new readonly class`.
+    pub is_readonly: bool,
+    /// The body's own properties, lowered as a named class's are, when it imports a trait
+    /// they are composed with (issue #545); empty for a body that imports none.
+    pub properties: Vec<PropertyDecl>,
+    /// Beside [`Self::properties`], the names of the body's hooked properties
+    /// ([`ClassDecl::hooked_properties`]).
+    pub hooked_properties: Vec<String>,
     /// The `new class` construct's source span.
     pub span: Span,
 }

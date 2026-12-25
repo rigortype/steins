@@ -17,6 +17,7 @@ use crate::fold::Folder;
 use crate::generics::native_to_contract;
 use crate::cx::Cx;
 use crate::trait_composition::HeldMethod;
+use crate::trait_property_conflict::{Composer, check_trait_properties};
 use crate::early_binding::redammed;
 use crate::project::{Diagnostic, Res};
 use crate::return_arms::native_arms;
@@ -616,6 +617,7 @@ pub(crate) fn check_declaration_fatals(
             check_extends_final(cx, folder, &decl_display(cd), cd.conditional, pref, out);
         }
         check_abstract_unimplemented(cx, folder, cd, out);
+        check_trait_properties(cx, &Composer::Declared(cd), out);
         // overriding family (ADR-0078, issue #184)
         check_override_family(cx, folder, cd, out);
         // end overriding family (ADR-0078, issue #184)
@@ -632,6 +634,7 @@ pub(crate) fn check_declaration_fatals(
         if let Some(pref) = edge.parent.as_ref() {
             check_extends_final(cx, folder, "anonymous class", false, pref, out);
         }
+        check_trait_properties(cx, &Composer::Anonymous(edge), out);
     }
 }
 

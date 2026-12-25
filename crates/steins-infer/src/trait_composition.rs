@@ -31,7 +31,7 @@
 //! | C9 | a concrete trait method over a `final` parent method (also a `private` trait method) | fatal "Cannot override final method Base::foo()" | the overriding family judges it as the importer's own method, naming the parent |
 //! | C9a | an abstract trait method over a `final` parent method | loads | never judged as an override |
 //! | C10 | a static and an instance member | composed alike | no distinction |
-//! | C11 | a property the importer and a trait declare, or two traits from different declarations, compatible or not | compatible loads, else fatal "… define the same property" | decline the property table |
+//! | C11 | a property the importer and a trait declare, or two traits from different declarations, compatible or not | compatible loads, else fatal "… define the same property" | decline the property table; `trait_property_conflict.rs` judges the pair |
 //! | C11a | a trait declares a hooked property | a hook runs user code | decline the property table |
 //! | C12 | a constant the importer and a trait declare, or two traits (PHP 8.2) | compatible loads, else fatal "… define the same constant" | decline the constant table |
 //!
@@ -450,6 +450,11 @@ impl HeldMethod<'_> {
 }
 
 impl<'a> Cx<'a> {
+    /// The trait the `use`d name `r` of `file` names, as `(file, decl)`; `None` under C7.
+    pub(crate) fn used_trait(&self, file: usize, r: &NameRef) -> Option<(usize, usize)> {
+        resolve_trait(self.units, self.index, file, r).map(site_of)
+    }
+
     /// The composition of `cd` (declared in `file`), or `None` when it imports no
     /// trait. A trait's own `use`s are read through its importers, never here.
     fn composition_of(&self, file: usize, cd: &ClassDecl) -> Option<Arc<Composition>> {
