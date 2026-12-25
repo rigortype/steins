@@ -780,15 +780,17 @@ impl SourceTree {
     /// Where the code after a docblock ending at `doc_end` starts, which is where the
     /// statement the docblock stands above begins: past the white space and the ordinary
     /// comments, since PHP keeps a docblock across `//`, `#` and `/* */`. A second docblock
-    /// stops the reading, because that one replaces the first.
+    /// stops the reading, because that one replaces the first; PHP takes a `/**` for one
+    /// only where white space follows it.
     #[must_use]
     pub fn code_after_docblock(&self, doc_end: u32) -> u32 {
+        const DOCBLOCK_OPEN: [&str; 4] = ["/** ", "/**\t", "/**\r", "/**\n"];
         let mut rest = self.text.get(doc_end as usize..).unwrap_or_default();
         loop {
             rest = rest.trim_start();
             let line = rest.starts_with("//") || (rest.starts_with('#') && !rest.starts_with("#["));
             let block = rest.starts_with("/*")
-                && (!rest.starts_with("/**") || rest.starts_with("/**/"));
+                && !DOCBLOCK_OPEN.iter().any(|open| rest.starts_with(open));
             let end = if line {
                 // A `?>` closes the comment with the PHP region, and is no part of it.
                 [rest.find(['\n', '\r']), rest.find("?>")].into_iter().flatten().min()

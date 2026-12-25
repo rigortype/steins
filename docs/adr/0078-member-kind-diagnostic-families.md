@@ -771,8 +771,18 @@ would name it. This is that slice, for the member tags.
 4. **A name that can be something else is silent**: vocabulary, a template of the
    docblock or of the `@method`, a type alias the docblock declares or imports
    (whether or not its body reads), a name inside a tag that does not read whole. The
+   vocabulary is PHPStan's in any case and Psalm's in the case it reads (`real`, not
+   `Real`). Templates and aliases count under every tag spelling either tool reads,
+   `@phan-template` and `@phan-type` included; a template also from a docblock stacked
+   before the class-like's own, and an alias from any earlier docblock of the file,
+   because Psalm keeps aliases for the rest of the file. The
    `@method` grammar is phpdoc-parser's, so `@method foo(): Bar`, which it rejects,
    names nothing.
+   A name whose last segment is all capitals is silent too, because PHPStan looks it
+   up as a global constant once no class has it (`TypeNodeResolver::mightBeConstant`):
+   `int<0, PHP_INT_MAX>`. It is judged where no constant can stand: as the whole
+   target of `@mixin`, a generic's base, or the `FOO` of `FOO::BAR`. Constants are not
+   resolved, so this costs no index and no footprint edge.
 5. **The subject is untouched.** ADR-0049 A14 still reads the tag for presence and
    subject only: a class with `@mixin Missing` stays an obstacle to the absence family,
    because its author says that members come from somewhere.
@@ -785,5 +795,9 @@ would name it. This is that slice, for the member tags.
 
 **Known silences and reach.** A tag wrapped across lines, a tag of another tool's prefix
 (ADR-0030 §1), `namespace\Foo`, and a template's bound are not read. A type alias declared
-outside the docblock, as PHPStan's `typeAliases` configuration does, reads as an absent
-class, because Steins reads no other tool's configuration.
+outside the file's docblocks, as PHPStan's `typeAliases` configuration does, reads as an
+absent class, because Steins reads no other tool's configuration. A missing class with an
+all-capitals name (`@property PDF $p`) is missed. A class of a PECL extension that the
+analysing PHP lacks is reported unless the class catalog has it, as `class.undefined`
+reports it. PHP takes a comment for a docblock only where white space follows the `/**`,
+so `/**@mixin X */` names nothing.

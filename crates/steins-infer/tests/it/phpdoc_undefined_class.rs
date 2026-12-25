@@ -171,6 +171,8 @@ fn a_template_in_scope_is_silent() {
         ("@template-covariant T of object\n * @property T $p", &[]),
         ("@phpstan-template T\n * @method T m(list<T> $x)", &[]),
         ("@psalm-template T\n * @method T m()", &[]),
+        ("@phan-template Item\n * @property Item $p", &[]),
+        ("@psalm-purity-template Item, Other <= io\n * @method Item m(Other $x)", &[]),
         // Declared after its use, and spelled in another case.
         ("@method Missing m()\n * @template missing", &[]),
         ("@method U m<U>(U $x, list<U> $y)", &[]),
@@ -179,13 +181,116 @@ fn a_template_in_scope_is_silent() {
         ("@property array<K of string, list<K>> $p", &[]),
         // The template hides the bare name alone, and only its own declarer's.
         ("@template Missing\n * @mixin \\Missing", &["Missing"]),
-        ("@method U a<U>()\n * @method U b()", &["U"]),
+        ("@method Item a<Item>()\n * @method Item b()", &["Item"]),
     ]);
     // A template of another class-like is a class here.
     assert_eq!(
-        names("<?php\n/** @template T */\nclass Base {}\n/** @property T $p */\nclass A extends Base {}\n"),
-        ["T"]
+        names("<?php\n/** @template Item */\nclass Base {}\n/** @property Item $p */\nclass A extends Base {}\n"),
+        ["Item"]
     );
+}
+
+/// PHPStan looks an all-capitals name up as a global constant once no class has it, so such
+/// a name is silent wherever a constant may stand. Constants are not resolved.
+#[test]
+fn a_name_that_might_be_a_constant_is_silent_where_one_may_stand() {
+    rows(&[
+        ("@property int<0, PHP_INT_MAX> $p", &[]),
+        ("@property M_PI|INF $p", &[]),
+        ("@property LOCAL $p", &[]),
+        ("@property \\M_PI|Sub\\LOCAL|_X1|T $p", &[]),
+        ("@property ?FOO|list<BAR>|array{a: BAZ} $p", &[]),
+        ("@property int-mask<FOO, BAR>|int-mask-of<FOO> $p", &[]),
+        ("@method FOO m(BAR $x = BAZ)", &[]),
+        ("@mixin FOO|Missing", &["Missing"]),
+        ("@mixin Box<FOO>", &[]),
+        // No constant may stand here.
+        ("@mixin MISSING", &["MISSING"]),
+        ("@mixin \\Sub\\MISSING", &["Sub\\MISSING"]),
+        ("@property MISSING<int> $p", &["MISSING"]),
+        ("@property MISSING::A|MISSING2::A_* $p", &["MISSING", "MISSING2"]),
+        // Not all capitals in the last segment.
+        ("@property MISSINg|FOO\\Bar $p", &["MISSINg", "FOO\\Bar"]),
+        ("@property \u{c9}TAT $p", &["\u{c9}TAT"]),
+    ]);
+}
+
+/// The type words of PHPStan and Psalm, from their sources, in lower, upper and mixed case.
+#[test]
+fn the_vocabulary_of_both_tools_is_silent_in_the_case_each_reads() {
+    // PHPStan `TypeNodeResolver`, the identifier and the generic switches: any case.
+    let phpstan = "__recursion __recursive int integer positive-int negative-int non-positive-int \
+        non-negative-int positive-float negative-float non-positive-float non-negative-float \
+        finite-float non-zero-int string decimal-int-string non-decimal-int-string \
+        lowercase-string uppercase-string literal-string class-string interface-string \
+        trait-string enum-string callable-string array-key scalar empty-scalar non-empty-scalar \
+        number numeric numeric-string non-empty-string non-empty-lowercase-string \
+        non-empty-uppercase-string truthy-string non-falsy-string non-empty-literal-string bool \
+        boolean true false null float double array associative-array non-empty-array iterable \
+        callable pure-callable pure-closure static-closure static-pure-closure resource \
+        open-resource closed-resource mixed non-empty-mixed void object callable-object \
+        callable-array never noreturn never-return never-returns no-return list non-empty-list \
+        empty __stringandstringable __stringnotstringable self static parent class-string-map \
+        key-of value-of int-mask-of int-mask __benevolent template-type new";
+    // Psalm `TypeTokenizer::PSALM_RESERVED_WORDS`, `fixScalarTerms`, `isFalsyKeyword` and the
+    // names PHPStan has not: as written, but for the thirteen `fixScalarTerms` lowers, which
+    // PHPStan's list holds.
+    let psalm = "callable-list stringable-object pure-Closure impure-callable impure-Closure pure \
+        impure read-props write-this-props write-props read-globals write-globals write-refs io \
+        time literal-int real properties-of public-properties-of protected-properties-of \
+        private-properties-of non-empty-countable arraylike-object falsy";
+    let mixed = |word: &str| -> String {
+        word.char_indices().map(|(i, c)| if i % 2 == 0 { c.to_ascii_uppercase() } else { c }).collect()
+    };
+    let mut wrong = Vec::new();
+    let mut check = |word: String, judged: bool| {
+        for tag in [format!("@property {word} $p"), format!("@property {word}<Known> $p")] {
+            if tagged(&tag).is_empty() == judged {
+                wrong.push(tag);
+            }
+        }
+    };
+    for word in phpstan.split_whitespace() {
+        check(word.to_owned(), false);
+        check(word.to_ascii_uppercase(), false);
+        check(mixed(word), false);
+    }
+    for word in psalm.split_whitespace() {
+        check(word.to_owned(), false);
+        // A hyphen names no class in any case; without one the other spelling is a class.
+        check(mixed(word), !word.contains('-'));
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    // The upper case is all capitals: a possible constant, but no generic's base.
+    rows(&[("@property REAL|TIME $p", &[]), ("@property REAL<int> $p", &["REAL"])]);
+}
+
+#[test]
+fn a_docblock_stacked_before_the_class_like_declares_names_too() {
+    let judged = |src: &str| names(&format!("<?php\n{src}\n"));
+    let used = "/** @property Item $p */\nclass A {}";
+    for (before, shadowed) in [
+        ("/** @template Item */", true),
+        ("/** @phan-template Item */ // c\n/* c */", true),
+        ("/** @template Item */\n/** Prose. */", true),
+        ("/** @template Item */\n#[Attr]", true),
+        ("/** @psalm-type Item = int */", true),
+        ("/** @phan-type Item = int */", true),
+        ("/** @psalm-import-type Row from Known as Item */", true),
+        ("/** @psalm-import-type Item from Known as Row */", false),
+        // A template is its own declaration's.
+        ("/** @template Item */\nclass B {}", false),
+        ("/** @template Item */\nfunction f() {}", false),
+        ("/** @template Item */\n$x = 1;", false),
+        // Psalm keeps an alias for the rest of the file.
+        ("/** @psalm-type Item = int */\nclass B {}", true),
+        ("/** @psalm-type Item = int */\n$x = 1;", true),
+        ("class B { /** @psalm-type Item = int */ public $q; }", true),
+    ] {
+        let expected: &[&str] = if shadowed { &[] } else { &["Item"] };
+        assert_eq!(judged(&format!("{before}\n{used}")), expected, "{before}");
+    }
+    assert_eq!(judged(&format!("{used}\n/** @psalm-type Item = int */\nclass B {{}}")), ["Item"]);
 }
 
 #[test]
@@ -193,6 +298,7 @@ fn an_alias_of_the_docblock_is_silent() {
     rows(&[
         ("@phpstan-type Missing array{a: int}\n * @property Missing $p", &[]),
         ("@psalm-type Missing = int\n * @method Missing m(Missing $x)", &[]),
+        ("@phan-type Missing = int\n * @property Missing $p", &[]),
         ("@phpstan-import-type Missing from Known\n * @property Missing $p", &[]),
         ("@phpstan-import-type Row from Known as Missing\n * @property Missing $p", &[]),
         ("@psalm-import-type Missing from Known\n * @property list<Missing> $p", &[]),
@@ -265,7 +371,7 @@ fn only_the_docblock_of_a_class_like_is_read() {
     }
     // PHP keeps a docblock across ordinary comments.
     for between in [
-        " // c", "\n# c", " /* c */", " /**/", "\n// one\n// two\n/* c */\n#[Attr]", " // c\r",
+        " // c", "\n# c", " /* c */", " /**/", "\n/**@mixin Other */", "\n/*** Banner. ***/", "\n// one\n// two\n/* c */\n#[Attr]", " // c\r",
     ] {
         let src = format!("<?php\n/** @mixin Missing */{between}\nfinal class A {{}}\n");
         assert_eq!(names(&src), ["Missing"], "{between:?}");
@@ -287,6 +393,10 @@ fn only_the_docblock_of_a_class_like_is_read() {
         "/** @mixin Missing */ // c\nfunction f() {}",
         "/** @mixin Missing */ // c ?>\nclass A {}\n<?php",
         "/** @mixin Missing */ /* class A {}",
+        // PHP takes a comment for a docblock only where white space follows the `/**`.
+        "/**@mixin Missing */\nclass A {}",
+        "/*** @mixin Missing */\nclass A {}",
+        "/**@mixin Missing\n * @property Missing $p\n */\nclass A {}",
         "/** @mixin Missing */ // class A {}",
     ] {
         assert!(names(&format!("<?php\n{src}\n")).is_empty(), "{src}");

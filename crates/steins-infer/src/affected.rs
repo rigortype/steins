@@ -881,13 +881,13 @@ fn footprint(tree: &SourceTree, sink: &mut dyn FnMut(&str)) {
     // reference, so the bare spelling, the trailing segment and the
     // namespace-qualified form all go in.
     let mut qualified = String::with_capacity(64);
+    // The class-likes `phpdoc.undefined-class` judges, as it resolves them (issue #542): the
+    // texts below are not read against the file's imports, so a `@mixin Foo` under
+    // `use App\Foo;` has its edge from here alone.
+    for named in docblock_class_names(tree) {
+        emit("c:", &named.fqn.to_ascii_lowercase(), sink);
+    }
     for comment in tree.comments() {
-        // The class-likes `phpdoc.undefined-class` judges, as it resolves them (issue
-        // #542): the texts below are not read against the file's imports, so a
-        // `@mixin Foo` under `use App\Foo;` has its edge from here alone.
-        for named in docblock_class_names(tree, comment) {
-            emit("c:", &named.fqn.to_ascii_lowercase(), sink);
-        }
         let types = docblock_type_texts(&comment.text);
         if types.is_empty() {
             continue;
