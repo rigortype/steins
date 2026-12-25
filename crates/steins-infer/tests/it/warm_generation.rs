@@ -949,7 +949,8 @@ fn a_trait_property_that_moves_walks_the_file_composing_it() {
             row("a hook", (0, 1), &[C, ("src/a.php", "trait A { public int $p; }"), B], &[to("src/a.php", "trait A { public int $p { get => 1; } }")]),
             row("second trait of the list", (0, 1), &[("src/ask.php", "final class C { use A; }"), A, B], &[to("src/ask.php", C.1)]),
             row("own declaration", (0, 1), &[("src/ask.php", "final class C { use A; }"), A], &[to("src/ask.php", "final class C { use A; public int $p; }")]),
-            row("trait file deleted", (1, 0), &[C, A, B], &[("src/b.php", None)]),
+            // `class.undefined` takes its place.
+            row("trait file deleted", (1, 1), &[C, A, B], &[("src/b.php", None)]),
             row("trait declared twice", (1, 0), &[C, A, B], &[to("src/b2.php", "trait B {}")]),
             row("a trait of a trait: type", (1, 0), &[through, m, A, B], &[to("src/a.php", "trait A { public int $p; }")]),
             row("a trait of a trait: its use", (1, 0), &[through, m, A, B], &[to("src/m.php", "trait M {}")]),
