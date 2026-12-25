@@ -11,7 +11,7 @@ use steins_syntax::{ArgValue, CallExpr, Callee, NamedArg, Receiver, StaticClass,
 use crate::by_value::arg_is_by_value;
 use crate::contract::IsA;
 use crate::cx::Cx;
-use crate::dispatch::resolve_call_target;
+use crate::dispatch::{resolve_call_target, runs_nothing};
 use crate::env::{HeapObj, Known, Store};
 use crate::heap_alias::{escape_stored_objects, may_carry_unnamed_object};
 use crate::walk::WalkCx;
@@ -471,6 +471,7 @@ fn call_is_resolved(w: &WalkCx, call: &CallExpr, store: &Store) -> bool {
                 w.cx, &call.receiver, store, w.this_exact, w.enclosing_class, w.scope.poisoned,
             )
             .is_some()
+                || runs_nothing(w.cx, &call.receiver, w.enclosing_class)
         }
         Callee::DynamicVar(_) | Callee::Dynamic => false,
     }

@@ -1957,6 +1957,17 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// The declaration of a method of a class of this file, by the names a scope's owner
+    /// spells.
+    pub(crate) fn own_method(&self, class: &str, method: &str) -> Option<&'a MethodDecl> {
+        let named = |c: &&'a ClassDecl| c.fqn.eq_ignore_ascii_case(class);
+        let cd = match self.find_class(class).filter(|(file, cd)| *file == self.cur && named(cd)) {
+            Some((_, cd)) => cd,
+            None => self.tree().classes().iter().find(named)?,
+        };
+        cd.methods.iter().find(|m| m.name.eq_ignore_ascii_case(method))
+    }
+
     /// What the effect lane reads a scope's sites against (ADR-0099 §2): the class
     /// the body belongs to, its parameter list and every [`SiteOrigin`] of the body,
     /// the three a [`Frame`] is built from.

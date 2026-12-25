@@ -475,10 +475,10 @@ pub(crate) fn check_inaccessible_method(
         return;
     };
     // The `private` leg IS the resolver's predicate, called here for the finding
-    // instead of for the suppression; the `protected` leg is this check's own (the
-    // resolver deliberately keeps resolving protected members — a protected call is
-    // still a dispatch target for arity and effects), judged against the method's
-    // root class (`member_root`), which the redeclaring class is not.
+    // instead of for the suppression; the `protected` leg is this check's own, judged
+    // against the method's root class (`member_root`), which the redeclaring class is
+    // not. It fires on a proven violation, where the resolver declines on anything but
+    // proven access.
     let vis = match r.method.visibility {
         Visibility::Private => private_blocked(&r, scope).then_some("private"),
         v => {

@@ -546,7 +546,8 @@ function f(Foo $foo): void {
 /// The private-shadow rule: from inside `P`, which declares a private `m`, `$c->m()`
 /// on a `C extends P` calls `P::m` — a private method is not virtual — whatever `C`
 /// declares under the name. The declared chain would find `C::m(): ?string` and
-/// manufacture a possibly-grade mismatch on an `int` that is really there.
+/// manufacture a possibly-grade mismatch on an `int` that is really there. The dispatch
+/// resolver finds the same method, so the body says which `int`.
 #[test]
 fn a_private_method_in_the_enclosing_class_shadows_the_declared_chain() {
     let src = r#"<?php
@@ -561,7 +562,7 @@ function takesInt(int $i): void {}
 "#;
     let ids: Vec<String> = findings(src).into_iter().map(|d| d.id.to_owned()).collect();
     assert!(!ids.iter().any(|i| i.contains("maybe-argument-mismatch")), "P::m() returns int: {ids:?}");
-    assert_eq!(one_type(src), "int");
+    assert_eq!(one_type(src), "1");
 }
 
 /// `P::i()` on an instance method with no enclosing class is a PHP 8 `Error`, so

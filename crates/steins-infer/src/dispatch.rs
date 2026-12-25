@@ -4,13 +4,17 @@
 
 use std::collections::HashSet;
 
-use steins_syntax::{Callee, ClassDecl, MethodDecl, Receiver, StaticClass, Visibility};
+use steins_syntax::{
+    Callee, ClassDecl, MethodDecl, Receiver, Scope, ScopeOwner, StaticClass, Visibility,
+};
 
 use crate::contract::{GenericCarry, IsA};
 use crate::cx::Cx;
 use crate::declared_receiver::declared_receiver_conjuncts;
+use crate::descent::summary_only;
 use crate::env::{Store, Stratum, arms_stratum};
 use crate::inaccessible::private_invisible;
+use crate::walk::{FrameClass, frame_class, frame_is_unknown, note_unproven};
 
 // ---------------------------------------------------------------------------
 // Class-world method resolution (ADR-0001 sound dispatch), project-wide.
@@ -21,6 +25,9 @@ pub(crate) struct ResolvedMethod<'a> {
     pub(crate) method: &'a MethodDecl,
     pub(crate) declaring_class: &'a ClassDecl,
     class_file: usize,
+    /// The class of the chain that holds it and its file: `declaring_class`, or the class
+    /// that imports it where that is a trait.
+    holder: (usize, &'a ClassDecl),
 }
 
 /// The outcome of walking a class's inheritance chain for a method.
@@ -88,6 +95,7 @@ pub(crate) fn resolve_in_chain_mode<'a>(
                         method: m.decl,
                         declaring_class: m.owner,
                         class_file: m.file,
+                        holder: (cfile, cd),
                     })
                 };
             }
@@ -188,11 +196,12 @@ pub(crate) fn resolve_call_target<'a>(
     match receiver {
         Callee::Construct { class } => {
             let fqn = cx.class_fqn(class);
-            resolve_exact(cx, &fqn, "__construct", enclosing_class, Some(fqn.clone()))
+            let exact = Some(fqn.clone());
+            resolve_exact(cx, &fqn, "__construct", CallForm::Construct, enclosing_class, exact)
         }
         Callee::Method { receiver: Receiver::New { class, .. }, method, .. } => {
             let fqn = cx.class_fqn(class);
-            resolve_exact(cx, &fqn, method, enclosing_class, Some(fqn.clone()))
+            resolve_exact(cx, &fqn, method, CallForm::Instance, enclosing_class, Some(fqn.clone()))
         }
         Callee::Method { receiver: Receiver::Var(v), method, .. } => {
             if poisoned {
@@ -209,8 +218,9 @@ pub(crate) fn resolve_call_target<'a>(
                 // value carries it is about to read, and the read must see the state
                 // the call was made against.
                 let carries = obj.targs.clone();
-                let mut target =
-                    resolve_exact(cx, &class, method, enclosing_class, Some(class.clone()))?;
+                let mut target = resolve_exact(
+                    cx, &class, method, CallForm::Instance, enclosing_class, Some(class.clone()),
+                )?;
                 target.receiver_carries = carries;
                 // And the object itself, for the descent's `$this` seed (ADR-0086
                 // §3): the receiver is the zeroth argument, so the same exactness
@@ -223,7 +233,8 @@ pub(crate) fn resolve_call_target<'a>(
                 // exact (audit G1): fall back to the same final/private override guard
                 // `Receiver::This` uses, so an overridable method on it never resolves
                 // to the enclosing declaration.
-                let mut target = resolve_guarded(cx, &class, method, enclosing_class)?;
+                let mut target =
+                    resolve_guarded(cx, &class, method, CallForm::Instance, enclosing_class)?;
                 // Its **declared** carries still read (issue #388). A carry names the
                 // class that declares the templates, not the runtime class, so a
                 // `@param Helper<Model> $h` says exactly as much about a descendant of
@@ -240,13 +251,15 @@ pub(crate) fn resolve_call_target<'a>(
         Callee::Method { receiver: Receiver::This, method, .. } => {
             let enclosing = enclosing_class?;
             match this_exact {
-                Some(exact) => resolve_exact(cx, exact, method, enclosing_class, Some(exact.to_owned())),
-                None => resolve_guarded(cx, enclosing, method, enclosing_class),
+                Some(exact) => resolve_exact(
+                    cx, exact, method, CallForm::Instance, enclosing_class, Some(exact.to_owned()),
+                ),
+                None => resolve_guarded(cx, enclosing, method, CallForm::Instance, enclosing_class),
             }
         }
         Callee::Static { class: StaticClass::SelfKw, method } => {
             let enclosing = enclosing_class?;
-            resolve_guarded(cx, enclosing, method, enclosing_class)
+            resolve_guarded(cx, enclosing, method, CallForm::Static, enclosing_class)
         }
         Callee::Static { class: StaticClass::Parent, method } => {
             let parent = cx.parent_fqn(enclosing_class?)?;
@@ -269,21 +282,220 @@ pub(crate) fn resolve_exact<'a>(
     cx: &Cx<'a>,
     class: &str,
     method: &str,
+    form: CallForm,
     enclosing_class: Option<&str>,
     this_exact: Option<String>,
 ) -> Option<CallTarget<'a>> {
-    match resolve_in_chain(cx, class, method) {
-        Resolution::Found(r) if !private_blocked(&r, enclosing_class) => Some(CallTarget {
-            method: r.method,
-            declaring_class: r.declaring_class,
-            class_file: r.class_file,
-            this_exact,
-            receiver_carries: Vec::new(),
-            receiver_var: None,
-            declaration_only: false,
-        }),
-        _ => None,
+    let r = method_php_runs(cx, class, method, form, enclosing_class, ChainMode::Dispatch)?;
+    Some(CallTarget {
+        method: r.method,
+        declaring_class: r.declaring_class,
+        class_file: r.class_file,
+        this_exact,
+        receiver_carries: Vec::new(),
+        receiver_var: None,
+        declaration_only: false,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Which method the runtime runs.
+// ---------------------------------------------------------------------------
+
+/// How a call is written, as far as PHP's method lookup asks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallForm {
+    /// `$o->m()`.
+    Instance,
+    /// `C::m()`, `self::m()`, `parent::m()`.
+    Static,
+    /// `new C()`.
+    Construct,
+}
+
+/// The method PHP runs for a call of `method` on `class` written in the class scope
+/// `scope`, or `None` where it runs another or raises an `Error`.
+/// Every resolver below answers through this, so a body it does not name is never walked
+/// and a return type it does not name is never read.
+///
+/// ```text
+/// the declaration found      $o->m()                        C::m()
+/// -------------------------- ------------------------------ ---------------------------
+/// public                     runs                           runs
+/// protected, scope related   runs                           runs
+///   to its root class
+/// protected, otherwise       __call, else Error             __callStatic (__call where
+///                                                           $this is a C), else Error
+/// private, scope holds it    runs                           runs
+/// private, otherwise         __call, else Error             as protected, otherwise
+/// any, and scope declares    the scope's private one runs   no such rule
+///   a private m that $o is-a
+/// not static                 runs                           runs from an instance method of
+///                                                           a class that is-a C, else Error
+/// ```
+///
+/// `new C()` follows the first column without its magic and without the private rule. The
+/// rows are run on PHP by `tests/it/method_php_runs.rs`.
+///
+/// A scope of `None` is what the caller has in hand, and the frame being walked says which
+/// of three it is. A **named** class's is read from the frame and hides what the table
+/// hides. The **global** one (the script, a function) sees no method that is not public. An
+/// **unknown** one is a closure's or a trait method's, whose class the walk cannot name.
+/// There the answer for a protected method depends on who asks (a private one is not
+/// resolved, and a public one is as ever):
+///
+/// | Who asks | A protected method in an unknown scope |
+/// | --- | --- |
+/// | a check or a descent the walk made before issue #1174 | is resolved, magic method or not |
+/// | the walk of a call that hands its callee nothing, and all inside it | is not |
+/// | an object a call returned, judged at a parameter | is not, nor is one read after it ([`crate::walk::read_unproven`]) |
+///
+/// The split is there only because the scope is unknown. The first row is wrong both ways: a
+/// closure in another class has `__call` answer where the walk reads the method, and one in
+/// the class itself is read right. Reading the body in the class it is written in, a
+/// rebound closure told apart, would replace all three rows.
+fn method_php_runs<'a>(
+    cx: &Cx<'a>,
+    class: &str,
+    method: &str,
+    form: CallForm,
+    scope: Option<&str>,
+    mode: ChainMode,
+) -> Option<ResolvedMethod<'a>> {
+    // The rule is about another class than the scope's own, whose line below answers with
+    // that same private method.
+    let own_line = scope.is_some_and(|s| s.eq_ignore_ascii_case(class));
+    if form == CallForm::Instance
+        && !(own_line && mode == ChainMode::Dispatch)
+        && let Some(shadow) = scope.and_then(|scope| scope_private(cx, class, method, scope))
+    {
+        return shadow.filter(|r| mode == ChainMode::Declaration || !r.method.is_abstract);
     }
+    let Resolution::Found(r) = resolve_in_chain_mode(cx, class, method, mode) else { return None };
+    let hidden = match r.method.visibility {
+        Visibility::Public => false,
+        Visibility::Private => private_blocked(&r, scope),
+        // Its declaration is in the line of the class it was found from.
+        Visibility::Protected if own_line => false,
+        Visibility::Protected => match scope {
+            Some(scope) => !protected_visible(cx, &r, scope),
+            None => match frame_class() {
+                FrameClass::Named { class, .. } => !protected_visible(cx, &r, &class),
+                FrameClass::Global => true,
+                FrameClass::Unknown if summary_only() => true,
+                FrameClass::Unknown => {
+                    note_unproven();
+                    false
+                }
+            },
+        },
+    };
+    if hidden {
+        return None;
+    }
+    // PHP forwards the caller's `$this` to `C::m()` only where it is a `C`.
+    let no_this = form == CallForm::Static
+        && !r.method.is_static
+        && (frame_is_static(cx) || !scope.is_some_and(|s| cx.is_a(s, class) == IsA::Yes));
+    (!no_this).then_some(r)
+}
+
+/// Whether the frame being walked is a static method's, which has no `$this` for a `C::m()`
+/// it writes to carry on.
+fn frame_is_static(cx: &Cx) -> bool {
+    let FrameClass::Named { class, method: Some(method) } = frame_class() else { return false };
+    cx.own_method(&class, &method).is_some_and(|m| m.is_static)
+}
+
+/// Whether `receiver` is `C::m()` on a public instance method from a class that is proven no
+/// `C`: PHP has no `$this` to run it with and raises an `Error`, so the call resolves to
+/// nothing and yet runs no code that could write what the caller holds.
+pub(crate) fn runs_nothing(cx: &Cx, receiver: &Callee, scope: Option<&str>) -> bool {
+    let Callee::Static { class: StaticClass::Named(name), method } = receiver else { return false };
+    let class = cx.class_fqn(name);
+    matches!(resolve_in_chain(cx, &class, method), Resolution::Found(r)
+        if !r.method.is_static && r.method.visibility == Visibility::Public)
+        && scope.is_some_and(|s| cx.is_a(s, &class) == IsA::No)
+}
+
+/// The private-shadow rule (`ZEND_ACC_CHANGED`): from inside a class that declares a
+/// PRIVATE `m`, `$c->m()` on any `$c` that is-a that class calls the private one, whatever
+/// a subclass declares under the same name — a private method is not virtual, so the
+/// declared chain's answer would be the wrong declaration. `None` where the rule does not
+/// apply; `Some(None)` where it is undecided, since the is-a question must be proven and an
+/// undecided hierarchy answers nothing rather than either declaration.
+///
+/// A private method the enclosing class imports from a trait is its own private method
+/// (ADR-0105), and a composition that declines leaves the rule undecided.
+fn scope_private<'a>(
+    cx: &Cx<'a>,
+    class: &str,
+    method: &str,
+    scope: &str,
+) -> Option<Option<ResolvedMethod<'a>>> {
+    let (file, cd) = cx.find_class(scope)?;
+    let held = match cx.held_method(file, cd, method) {
+        Ok(held) => held?,
+        Err(_) => return Some(None),
+    };
+    if held.decl.visibility != Visibility::Private {
+        return None;
+    }
+    match cx.is_a(class, scope) {
+        IsA::Yes if !held.imported() => Some(Some(ResolvedMethod {
+            method: held.decl,
+            declaring_class: cd,
+            class_file: file,
+            holder: (file, cd),
+        })),
+        IsA::No => None,
+        _ => Some(None),
+    }
+}
+
+/// Whether `scope`, called from the frame being walked, is a method the frame may not see:
+/// it is not public, and the frame's class is unknown. A walk that is only for the summary
+/// does not enter one ([`method_php_runs`]).
+pub(crate) fn runs_unproven(cx: &Cx, scope: &Scope) -> bool {
+    let ScopeOwner::Method { class, method } = &scope.owner else { return false };
+    frame_is_unknown()
+        && cx.own_method(class, method).is_none_or(|m| m.visibility != Visibility::Public)
+}
+
+/// Whether PHP lets `scope` call the protected method `r`: `scope` is in the line of the
+/// class that first declared it, above or below. An override is judged against the class
+/// it overrides, so a sibling that shares that ancestor sees it; a constructor is, only
+/// where the ancestor's is abstract (`crate::inaccessible::member_root` has the witnesses).
+/// A relation that is not proven is not one.
+fn protected_visible(cx: &Cx, r: &ResolvedMethod, scope: &str) -> bool {
+    let related = |fqn: &str| {
+        scope.eq_ignore_ascii_case(fqn)
+            || cx.is_a(scope, fqn) == IsA::Yes
+            || cx.is_a(fqn, scope) == IsA::Yes
+    };
+    let (mut file, mut cd) = r.holder;
+    if related(&cd.fqn) {
+        return true;
+    }
+    let mut seen: HashSet<String> = HashSet::from([cd.fqn.to_ascii_lowercase()]);
+    while let Some(parent) = &cd.parent {
+        let Some(next) = cx.find_class(&cx.units[file].tree.resolve_class_fqn(parent)) else {
+            return false;
+        };
+        (file, cd) = next;
+        if !seen.insert(cd.fqn.to_ascii_lowercase()) {
+            return false;
+        }
+        match cx.held_method(file, cd, &r.method.name) {
+            Err(_) => return false,
+            Ok(Some(m)) if m.decl.visibility == Visibility::Private => return false,
+            Ok(Some(m)) if (!r.method.is_constructor || m.decl.is_abstract) && related(&cd.fqn) => {
+                return true;
+            }
+            Ok(_) => {}
+        }
+    }
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -384,55 +596,12 @@ pub(crate) fn resolve_declaration_target<'a>(
         | Callee::DynamicVar(_)
         | Callee::Dynamic => return None,
     };
-    // The private-shadow rule (`ZEND_ACC_CHANGED`): from inside a class that
-    // declares a PRIVATE `m`, `$c->m()` on any `$c` that is-a that class calls the
-    // private one, whatever a subclass declares under the same name — a private
-    // method is not virtual, so the declared chain's answer would be the wrong
-    // declaration. The is-a question must be proven; an undecided hierarchy
-    // answers nothing rather than either declaration.
-    // A private method the enclosing class imports from a trait is its own private
-    // method (ADR-0105), and a composition that declines leaves the rule undecided.
-    let shadow = enclosing_class.and_then(|enc| {
-        let (efile, ecd) = cx.find_class(enc)?;
-        let held = match cx.held_method(efile, ecd, &method) {
-            Ok(held) => held?,
-            Err(_) => return Some(None),
-        };
-        if held.decl.visibility != Visibility::Private {
-            return None;
-        }
-        Some(match cx.is_a(&class, enc) {
-            IsA::Yes if !held.imported() => {
-                Some(ResolvedMethod { method: held.decl, declaring_class: ecd, class_file: efile })
-            }
-            IsA::No => None,
-            _ => return Some(None),
-        })
-    });
-    let r = match shadow {
-        Some(Some(r)) => r,
-        Some(None) => return None,
-        None => {
-            let Resolution::Found(r) =
-                resolve_in_chain_mode(cx, &class, &method, ChainMode::Declaration)
-            else {
-                return None;
-            };
-            r
-        }
+    let form = match receiver {
+        Callee::Construct { .. } => CallForm::Construct,
+        Callee::Static { .. } => CallForm::Static,
+        _ => CallForm::Instance,
     };
-    if private_blocked(&r, enclosing_class) {
-        return None;
-    }
-    // Parity with `resolve_static_named`: `P::m()` on an instance method with no
-    // enclosing class is a PHP 8 `Error`, so the call never returns and there is
-    // no envelope to hand the statement after it.
-    if matches!(receiver, Callee::Static { class: StaticClass::Named(_), .. })
-        && !r.method.is_static
-        && enclosing_class.is_none()
-    {
-        return None;
-    }
+    let r = method_php_runs(cx, &class, &method, form, enclosing_class, ChainMode::Declaration)?;
     // A19: `static`/`self`/`parent` return bounds are deferred with the reason.
     if r.method.ret_bound_keyword.is_some() {
         return None;
@@ -640,12 +809,10 @@ fn resolve_guarded<'a>(
     cx: &Cx<'a>,
     class: &str,
     method: &str,
+    form: CallForm,
     enclosing_class: Option<&str>,
 ) -> Option<CallTarget<'a>> {
-    let Resolution::Found(r) = resolve_in_chain(cx, class, method) else { return None };
-    if private_blocked(&r, enclosing_class) {
-        return None;
-    }
+    let r = method_php_runs(cx, class, method, form, enclosing_class, ChainMode::Dispatch)?;
     let declaring_final = r.declaring_class.is_final;
     let final_or_private =
         r.method.is_final || r.method.visibility == Visibility::Private || declaring_final;
@@ -670,13 +837,9 @@ fn resolve_static_named<'a>(
     method: &str,
     enclosing_class: Option<&str>,
 ) -> Option<CallTarget<'a>> {
-    let Resolution::Found(r) = resolve_in_chain(cx, class, method) else { return None };
-    if private_blocked(&r, enclosing_class) {
-        return None;
-    }
-    if !r.method.is_static && enclosing_class.is_none() {
-        return None;
-    }
+    let r = method_php_runs(
+        cx, class, method, CallForm::Static, enclosing_class, ChainMode::Dispatch,
+    )?;
     Some(CallTarget {
         method: r.method,
         declaring_class: r.declaring_class,
@@ -688,15 +851,8 @@ fn resolve_static_named<'a>(
     })
 }
 
-/// Whether a resolved `private` method is invisible at the call site.
-///
-/// **Resolution semantics, unchanged (issue #185).** The three resolver callers use
-/// this to *suppress*: a blocked method is not a callable target, so they return
-/// `None` and every downstream consumer (arity, effects, summaries, dispatch) keeps
-/// seeing "no target" rather than a target it must not bind. The visibility
-/// *finding* is emitted by [`check_inaccessible_method`], which is this predicate's
-/// one additional caller — it asks the same question for the opposite purpose, so
-/// the two can never disagree about what "blocked" means.
+/// Whether a resolved `private` method is invisible at the call site: [`method_php_runs`]'s
+/// private row, and what [`check_inaccessible_method`] reports, so the two never disagree.
 ///
 /// [`check_inaccessible_method`]: crate::inaccessible::check_inaccessible_method
 pub(crate) fn private_blocked(r: &ResolvedMethod, enclosing_class: Option<&str>) -> bool {
