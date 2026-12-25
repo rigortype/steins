@@ -273,7 +273,7 @@ finding is definite at a call that is not made:
 | a docblock with another token between it and the declaration, which PHP's reflection may still give it: before `if (…) {` around a function or a class, before `$o =` of a `new class`, before a member such as `use T;`, after an abstract method's `)`, before a stray `;`; and one before an anonymous class's `extends` or `{` | a docblock is taken from the declaration's own tokens, or from right before them |
 | `/** @var callable(): never $f */ $f = function () { throw …; };`, or `$f = 'leave';`, and then `$f()` | the callable held is the one asked, and it declares nothing; an inline `@var` is not a declaration this reading asks |
 | `never` in a spelling the type reading does not take for it: `never\|never`, `never\|no-return`, `never&never`, `\never`; and a tag the scanner does not read: its type on the next line, `@Return` or `@Mixin` in another case, `@phan-return`, `@method never m` without parentheses, `@method never &m()` | the parser and the scanner are the ones every docblock goes through |
-| `@return R` on a function that returns something else | the declared class is the arm; a wrong docblock is believed here as anywhere |
+| `@return R` on a function that returns something else, in a body the walk cannot say so of | the declared class is the arm; a wrong docblock is believed here as anywhere |
 | `array_map('f', $a)`, `usort`, `array_reduce`, `iterator_apply`, a closure handed to any function but the four above, `ReflectionMethod::invoke`, `Fiber::start` | who calls it, and whether, is the callee's |
 | `$o->p` through `__get` or a hook, `$o['k']` through `offsetGet`, `__toString`, an iterator's methods, any method the engine calls | not a call in the source |
 | `foreach (g() as $_)`, `$g->send(1)`: a generator's body; `new K` in a parameter's default | it runs at a place that does not spell it |
@@ -530,8 +530,11 @@ exception when it covers a call receiver (#945).
 
 ## 6. Decision 5: feeders (PENDING ratification; lands with S3, S4a and S4b)
 
-- **A summary walk needs no binding** (S3). A call with no argument to propagate still walks the
-  callee's body for its summary, which ratifies ADR-0057 §3 T2 as built.
+- **A summary walk needs no binding** (S3a, #1174). A call with no argument to propagate still
+  walks the callee's body for its summary, once, and its findings are discarded. This ratifies
+  ADR-0057 §3 T2 as built; what was built is that ADR's 2026-12-25 amendment. An object of proven
+  class that a call returns is judged at a declared parameter as the `new` it stands for, whether
+  or not the call has arguments. A call's result as the receiver itself (`mk()->m()`) is §5's.
 - **The pipe operator is judged as the call it is, and changes no flow** (S4a, D23). `e |> f(...)`
   is judged as `f(e)`, from a second reading of the statement or header that stands beside the
   one the lowering keeps. The walk takes from it the findings that point inside a pipe and the

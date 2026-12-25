@@ -343,7 +343,8 @@ T1's summaries and is designed under ADR-0036's queue when scheduled.
 - Provenance rendering: how `annotate`/dump spell a rebound fact's
   origin ("bound at createFoo(...) return" vs the descent's existing
   provenance string) — presentational, decided in T1.
-- Whether the summary-only walk (T2) should ever be admitted for
+- **Settled for T2** (E1 below; the receiver guard is the descent's own).
+  Whether the summary-only walk (T2) should ever be admitted for
   membership-final receivers once the ADR-0052 §3 final-Member unlock
   lands — deferred with that unlock.
 
@@ -1743,3 +1744,141 @@ wrong about how much of the population this lane can reach.
   one; nothing about #603 created that precedence, but #603 is the first
   slice to put two informative answers in front of it often enough to
   notice.
+
+## Amendment (2026-12-25, issue #1174): T2 lands — the summary-only walk
+
+**Status: PENDING ratification**, with ADR-0109 §6. §3 committed the walk in one paragraph;
+this is what it became. The predicate, row by row, is the module comment of
+`crates/steins-infer/src/descent/summary_walk.rs`, and `tests/it/zero_binding_walk.rs` runs it.
+
+### E1. Which calls walk
+
+Every call that reaches the binding descent with no argument, no capture and no seeded `$this`.
+A call whose arguments merely fail to resolve is left as it was. Its parameter would be read as
+its declared type, and that names arms the argument may not have: `mk($x)` with `string $x` over
+`function mk(?string $a) { if ($a === null) { return null; } return 5; }` never returns `null`.
+Walking it needs the parameter seeded from what the caller knows of the argument, which the
+binding descent does not do either once another argument binds.
+
+Four more calls are declined. A parameter without a default, wherever it stands in the list: every
+one before it is required too, and PHP never enters the body. A default the lowering keeps no value
+of (a constant, an enum case, `new`), and a body that asks for its argument count: unknown, either
+would name both arms of a test PHP decides. A callee declared `: void` or `: never`: there is no
+result.
+
+Resolution answers with the method PHP runs and with no other (`method_php_runs` in
+`crates/steins-infer/src/dispatch.rs`, `tests/it/method_php_runs.rs`). A protected method the call
+cannot see used to resolve, for calls with an argument as well, although `__call` or `__callStatic`
+answers it. A method that may be overridden still has no body to walk.
+
+A closure's body, an arrow function's and a trait method's run in a class the walk cannot name.
+That scope is unknown, which is not the global one, and there the answer for a protected method
+depends on who asks. The checks and descents older than T2 resolve it as they did, magic method or
+not. What T2 adds does not: the walk of a call that passes nothing enters no such method, and
+resolves none in anything it walks; and once a walk has read one, no returned object it holds is
+judged at a parameter. The split exists only because the scope is unknown. The older lanes are
+wrong there in both directions: a closure in another class has `__call` answer where the walk reads
+the protected method, and declining the method would lose the true findings of a closure in the
+class itself. The next step replaces both columns: read such a body in the class it is written in,
+telling a closure bound to another class from one that is not. It would close the first error, add
+T2's findings in those bodies, and add those of a private method, which no lane resolves there.
+
+**Each parameter holds its default**, a literal or an array of them (a variadic one, the empty
+array), and the defaults are in the key. `get()` over `function get($key = null) { if ($key === null)
+{ return 5; } return 's'; }` always returns `5`; walked under the seed, it would be a `5|'s'` that no
+call returns. A call that binds one of its arguments still leaves the others' defaults unread.
+
+### E2. The memo, and what bounds the walk
+
+§3 said "once per callee per run", because the entry state is just the seeds (and now the defaults, which the key names). The answer also
+depends on where the walk was cut, by `MAX_BINDING_DEPTH` or by a callee already open, so it is
+kept only for the calls that would meet the same cut; one that met none is kept for every depth
+it fits under. The answers live for **one file's walk**, not the run: a file is judged on its own
+wherever it is replayed, and nothing of another file's walk may decide what it reports.
+
+On a warm run a caller one descent from the edited body is right. A second descent is not
+(issue #1317): a chain `t() -> a() -> b()` with `b` edited in another file, or a constructor the
+factory calls. That gap was there for calls with an argument; these calls now share it.
+
+A fold's argument and a returned expression resolve their calls with no descent threaded to
+them, so each used to start again at depth 1 with an empty stack, and a function that recursed
+through one (`return strtoupper(g($x));`) overflowed the analyzer's own. Such a call now begins
+at the depth of what is open, and a callee that is open is not entered again.
+
+Several roads read one such call and each asked again when none answered, so a chain through folds
+cost a power of its links. A tree begun inside another is now answered once for its binding site,
+key and depth, and its findings are replayed with its answer. One call tree therefore makes at most
+`d(d+1)/2` descents over a chain of `d` links, `d` at most `MAX_BINDING_DEPTH`, however many folds
+a link has: 36 where the walk before this amendment made 8,111 to 8,591 for twelve links
+(`crates/steins-infer/src/descent/descent_count.rs`). The price is that a chain or a recursion
+that only folds carry is cut at that depth too; it used to go on, exponentially.
+
+A discarded walk has a descent memo of its own. A hit in the caller's memo means "already
+reported", and a walk whose findings are discarded has reported nothing.
+
+ADR-0110's liveness gate applies as in any walk. An answer is kept by whether the gate was on,
+and a replay says again that a fact was forgotten.
+
+### E3. What crosses
+
+The same summary, rebound by the same rungs, with one rule more. An object the callee also handed
+elsewhere crosses with its class and its `readonly` properties alone, and one whose class is only
+a lower bound there (a parameter's object, or `$this`) does not cross: the caller holds it under
+another name, and a copy would go on answering for a property written through that name.
+
+**B4 and §2.6, amended: the native return type is read for the heap too.** A conflict with a
+docblock still edits no proof, but the native type is not a claim: PHP converts at it or throws.
+`function make(): string { $id = new Id(); return $id; }` hands the caller the string its
+`__toString()` gives, and under `strict_types=1` in the callee's file it hands back nothing. So an
+object crosses only where the native type leaves it as it is, a scalar only in its own type (an
+int into `float` as the float), and the caller keeps the declared arms for the rest. A2 dropped a
+value PHP converts as if it had thrown, so `if ($c) { return 5; } return 'a';` under `: string`
+was `'a'`; such an exit now contributes the type's own range. This holds for calls with an argument,
+which had both errors before T2. Two neighbours had the same hole and are closed with it, since
+T2's lanes read through both: an object passed to a parameter that converts it, and a function
+whose body is one `return` of a literal, read without a walk. The rows are the table of
+`crates/steins-infer/src/descent/return_boundary.rs`, run on PHP by `tests/it/return_boundary.rs`.
+Such a literal is known, so there the conversion itself is modelled, and its caller gets the
+`'5'` PHP makes of `return 5;` under `: array|string` (`tests/it/returned_literal.rs`).
+Whether a string a `callable` type is given names a function of the project is not asked: nothing
+records that the caller read it, so a warm run would keep the old answer. The price is the caller of
+`return 'mine';` under `: callable|bool`, which is told neither the string nor the `true`.
+
+### E4. B5, amended: a returned object is judged at an argument
+
+B5 left a heap summary unread at an argument position. There, an object of **proven** class is now
+the `new` it stands for, in the check of a declared parameter only: `takesBool(load())` is judged
+by the rows that judge `takesBool(new Query())`. This holds for a call with arguments too. A
+method's argument is resolved by the function check's own resolver now; it used to read a
+function call there only where the call folded. The position still rebinds nothing.
+
+A receiver that is a call (`makeUser()->missing()`, ADR-0109 §5) is bound as an assignment binds it,
+so it reads the same summary under the same rows, with nothing of its own.
+
+A call that passes fewer arguments than its callee requires throws before the body runs, so
+nothing it returns reaches a parameter: `takesBool((new K)->mk())` over `mk($q)` is the call's own
+finding and no `TypeError`. What this amendment reads refuses such a call, and any call whose walk
+made one: the object at an argument, the function call at a method's argument, and the summary of a
+walk that binds nothing. A scalar or an assignment that read one before still does
+(`crates/steins-infer/src/descent/short_call.rs`).
+
+Only a short call of positional arguments is noted. A callee that raises for another reason before
+its `return` still hands its value on, and the finding then names an error PHP does not reach: a
+required argument missing beside a named one, a builtin called short, a constructor short inside the
+body, a function or method that does not exist, a division by zero, `new` of an abstract class, or a
+return type that itself refuses the object (one of an open class under `static`, called through a
+subclass). For a scalar out of a call with arguments that is how such calls were always read; for an
+object, and for the summary of a call without arguments, it is new with this amendment.
+
+### E5. What changes id
+
+A summary is the value floor above the declared arms (A1), and that now holds for these calls: what
+was judged from the declaration is judged from the body. Under `@return array<string, int>` on a
+`g()` that returns `['a' => 1]`, `$m = g(); $m[0]` was `offset.undeclared` and is `offset.missing`.
+Where the value the body returns is known at `Asserted` only, it displaces arms that were
+`Verified`, so a `type.maybe-*` finding becomes the `phpdoc.maybe-*` one. A finding a wrong
+docblock made goes away. A one-argument call has always answered so.
+
+One true finding is lost with it. `call.on-non-object` names one type, so where the paths of a body
+under `: string|int` return `5` and `'a'`, or under `: ?int` return `null` and `5`, the value that
+displaces the declared arms names none, and `$v->m()` is silent as after a one-argument call.

@@ -239,11 +239,22 @@ bound to it. So `$f = createFoo(123);` gives `$f->n` the value `123`, S2 and the
 arity family their exactness premise, and `readonly.reassigned` its first write —
 and an `escaped = false` rebind survives a later unknown call exactly as a local
 `new` does. Value and argument position rebind nothing: they have no store, and
-an object is not a value (ADR-0035) — ADR-0057 B5's fence, which is what keeps
-the method carrier above from reading the heap component too.
+an object is not a value (ADR-0035) — ADR-0057 B5's fence. The check of a declared
+parameter does read an object of proven class there, as the `new` it stands for
+(E4).
 
 The two components live and die independently, and a summary exists whenever
 either does.
+
+**A call that passes nothing walks for the summary alone** (ADR-0057's 2026-12-25
+amendment, issue #1174). `descend` hands it to `descent/summary_walk.rs`: the body
+is walked under its defaults, the findings are discarded (the callee's own
+scope pass reports them), and the answer is kept in `Cx::summary_walks` for the
+rest of the file's walk, by callee, gate state and the depths it holds for. The
+same structure lists every descent in progress, which is what bounds the calls a
+fold or a returned expression resolves with no descent threaded to them, and keeps
+the answer and the findings of each until the outermost tree ends. Which
+calls walk, and what crosses, is the module's own table.
 
 **`new C(args)` is the constructor descent's `$this` snapshot** (ADR-0057's
 2026-08-16 constructor-summary amendment, the successor to T1). The descent that
