@@ -27,6 +27,7 @@ use crate::lower_expr::{
     effect_recv_of_object_declared,
     lower_int_literal, method_name_of, prop_fetch_of, trace_static_class,
 };
+use crate::lower_pipe;
 use crate::names::name_ref;
 use crate::{bytes_to_string, children, strip_dollar};
 
@@ -81,6 +82,7 @@ pub(crate) fn arg_shape(expr: &Expression<'_>, cx: &EffectScanCx) -> ArgShape {
         Expression::Variable(Variable::Direct(dv)) => {
             cx.bindings.shape(&strip_dollar(bytes_to_string(dv.name)))
         }
+        Expression::Pipe(p) => lower_pipe::with_call(p, |e| arg_shape(e, cx)),
         Expression::Call(call) => call_shape(call, cx),
         // `Foo::class` is a string and an object-free form; every other class constant is not
         // shown, but only an enum case among them is an object.
@@ -570,6 +572,7 @@ pub(crate) fn float_evidence(
         Expression::Variable(Variable::Direct(dv)) => {
             cx?.bindings.float_shape(&strip_dollar(bytes_to_string(dv.name)))
         }
+        Expression::Pipe(p) => lower_pipe::with_call(p, |e| float_evidence(e, cx)),
         Expression::Call(call) => {
             let called = match cx {
                 Some(cx) => call_shape(call, cx),

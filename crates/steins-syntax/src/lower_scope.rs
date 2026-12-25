@@ -25,6 +25,7 @@ use crate::lower_expr::lower_arg_value;
 use crate::lower_globals::{GlobalsKey, globals_fetch};
 use crate::lower_guards::scan_guard_regions;
 use crate::lower_read::read_positions_of_expr;
+use crate::lower_pipe;
 use crate::lower_presence::{
     InfoMap, Refinement, binary_info, elvis_info, maybe_undefined_reads, push_guard_root, span_key,
     subtree_has_goto,
@@ -587,8 +588,11 @@ fn build_hook_expr_scope(
                 writes_through: None,
                 read_positions: reads,
                 uses: uses_of(&[node]),
+                piped: None,
             };
-            with_heap_fill(stmt, &node, &[expr])
+            let mut stmt = with_heap_fill(stmt, &node, &[expr]);
+            lower_pipe::beside(&mut stmt, &[expr], |base| lower_pipe::returned(expr, base));
+            stmt
         }
         HookKind::Set => {
             let base = lower_expr_stmt(expr);
@@ -606,7 +610,9 @@ fn build_hook_expr_scope(
                 uses: statement_uses(expr),
                 ..base
             };
-            with_heap_fill(stmt, &node, &[expr])
+            let mut stmt = with_heap_fill(stmt, &node, &[expr]);
+            lower_pipe::beside(&mut stmt, &[expr], |_| lower_expr_stmt(expr).kind);
+            stmt
         }
     };
     Scope {
@@ -1942,8 +1948,10 @@ fn build_closure_scope_from_arrow(
         writes_through: None,
         read_positions: reads,
         uses: uses_of(&[Node::Expression(af.expression)]),
+        piped: None,
     };
-    let ret = with_heap_fill(ret, &Node::Expression(af.expression), &[af.expression]);
+    let mut ret = with_heap_fill(ret, &Node::Expression(af.expression), &[af.expression]);
+    lower_pipe::beside(&mut ret, &[af.expression], |base| lower_pipe::returned(af.expression, base));
     let mut opaque = Vec::new();
     scan_opaque(&Node::Expression(af.expression), &mut opaque, false);
     let poisoned = !opaque.is_empty();

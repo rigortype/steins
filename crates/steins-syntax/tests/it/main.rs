@@ -24,6 +24,7 @@ mod null_default;
 mod operator_sites;
 mod operator_value;
 mod partial_lowering;
+mod pipe_lowering;
 mod read_positions;
 mod relative_names;
 mod short_open_tag;

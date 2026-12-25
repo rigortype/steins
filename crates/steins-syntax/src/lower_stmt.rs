@@ -13,6 +13,7 @@ use mago_syntax::cst::{
 };
 
 use crate::ast::{
+    ReadSet,
     AppendStmt, ArgValue, ArmLanding, ArrayKey, ArrayLiteralElement, ArrayLiteralSite,
     BinaryOperandOp, BodyEnd, CallExpr, Callee, ClosureRef, CondExpr, CondOperand, ForeachBodyShape,
     ForeachSite, Header, InvalidatedVar, LocalUses, MatchArmT, NameRef, NamedArg, OpaqueConstruct,
@@ -32,6 +33,7 @@ use crate::lower_globals::{
     push_globals_writes,
 };
 use crate::lower_guards::{guard_regions_of, scan_guard_regions};
+use crate::lower_pipe;
 use crate::lower_presence::subtree_has_goto;
 use crate::lower_read::{read_positions_of, read_positions_of_expr, read_positions_of_exprs};
 use crate::lower_pure::{is_pure_expr, is_pure_statement};
@@ -195,10 +197,34 @@ pub(crate) fn lower_stmt(s: &Statement<'_>, out: &mut Vec<Stmt>) {
         stmt.writes_through = (!writes.is_empty()).then(|| Box::new(writes));
     }
     fill_statement_uses(&mut stmt, s);
+    if matches!(
+        s,
+        Statement::Expression(_) | Statement::Return(_) | Statement::Echo(_) | Statement::EchoTag(_)
+    ) {
+        lower_pipe::beside(&mut stmt, &own_expressions(s), |base| read_kind(s, base));
+    }
     // A `match` hoisted out of this statement runs its arms among the statement's own
     // reads and writes, so it is entered under the statement's record (ADR-0110).
     hand_uses(&mut out[hoisted..], stmt.uses.as_deref());
     out.push(stmt);
+}
+
+/// The kind of a statement that evaluates a pipe as [`crate::lower_pipe`] reads it: the
+/// kind [`lower_stmt`] builds, lowered again with the pipes read.
+fn read_kind(s: &Statement<'_>, base: &StmtKind) -> StmtKind {
+    match (s, base) {
+        (Statement::Expression(es), _) if !is_pure_statement(es.expression) => {
+            lower_expr_stmt(es.expression).kind
+        }
+        (Statement::Return(r), _) => match r.value {
+            Some(e) => lower_pipe::returned(e, base),
+            None => base.clone(),
+        },
+        (Statement::Echo(e), _) => {
+            StmtKind::Echo(e.values.iter().filter_map(|v| named_call(v)).collect())
+        }
+        _ => base.clone(),
+    }
 }
 
 /// Give every entry hoisted out of a statement that statement's [`Stmt::uses`].
@@ -1082,6 +1108,7 @@ pub(crate) fn scan_string_contexts(node: &Node<'_, '_>, out: &mut Vec<StringCont
 /// resolve, so they are dropped rather than tracked).
 pub(crate) fn named_call(expr: &Expression<'_>) -> Option<CallExpr> {
     match expr.unparenthesized() {
+        Expression::Pipe(p) if lower_pipe::reading() => lower_pipe::with_call(p, named_call),
         Expression::Call(Call::Function(fc)) => {
             let call = lower_call(fc);
             // A named function (`f(...)`) or a variable call (`$fn(...)`) is
@@ -1153,6 +1180,8 @@ pub(crate) fn header_of(exprs: &[&Expression<'_>]) -> Header {
         has_terminator,
         ..Stmt::lowered(kind, invalidated)
     };
+    let mut stmt = stmt;
+    lower_pipe::beside(&mut stmt, exprs, StmtKind::clone);
     Header { span, eval: Some(Box::new(stmt)) }
 }
 
@@ -1160,8 +1189,8 @@ pub(crate) fn header_of(exprs: &[&Expression<'_>]) -> Header {
 /// `lower_read`'s module doc): every position is recorded `Conditional`.
 pub(crate) fn conditional_header_of(exprs: &[&Expression<'_>]) -> Header {
     let mut head = header_of(exprs);
-    if let Some(set) = head.eval.as_mut().and_then(|st| st.read_positions.as_mut()) {
-        set.conditional();
+    if let Some(st) = head.eval.as_mut() {
+        st.read_sets_mut().for_each(ReadSet::conditional);
     }
     head
 }
@@ -1173,10 +1202,9 @@ pub(crate) fn conditional_header_of(exprs: &[&Expression<'_>]) -> Header {
 /// evaluates each of them.
 pub(crate) fn alternatives_header_of(exprs: &[&Expression<'_>]) -> Header {
     let mut head = header_of(exprs);
-    if let (Some(second), Some(set)) =
-        (exprs.get(1), head.eval.as_mut().and_then(|st| st.read_positions.as_mut()))
-    {
-        set.conditional_from(second.span().start.offset);
+    if let (Some(second), Some(st)) = (exprs.get(1), head.eval.as_mut()) {
+        let from = second.span().start.offset;
+        st.read_sets_mut().for_each(|set| set.conditional_from(from));
     }
     head
 }
@@ -1488,7 +1516,11 @@ fn lower_expr_position(expr: &Expression<'_>) -> Vec<Stmt> {
     let uses = if st.kind.is_structured() { None } else { statement_uses(expr) };
     hand_uses(&mut out, uses.as_deref());
     let st = Stmt { read_positions: read_positions_of_expr(expr, &st.kind), uses, ..st };
-    out.push(with_heap_fill(st, &Node::Expression(expr), &[expr]));
+    let mut st = with_heap_fill(st, &Node::Expression(expr), &[expr]);
+    if !st.kind.is_structured() {
+        lower_pipe::beside(&mut st, &[expr], |_| lower_expr_stmt(expr).kind);
+    }
+    out.push(st);
     out
 }
 
@@ -1598,8 +1630,8 @@ fn hoisted_heads(kind: &mut StmtKind) {
         _ => Vec::new(),
     };
     for head in heads {
-        if let Some(set) = head.eval.as_mut().and_then(|st| st.read_positions.as_mut()) {
-            set.conditional();
+        if let Some(st) = head.eval.as_mut() {
+            st.read_sets_mut().for_each(ReadSet::conditional);
         }
     }
 }
@@ -2194,6 +2226,7 @@ pub(crate) fn lower_expr_stmt(expr: &Expression<'_>) -> Stmt {
                 Stmt::lowered(StmtKind::Barrier, Vec::new())
             }
         }
+        Expression::Pipe(p) if lower_pipe::reading() => lower_pipe::with_call(p, lower_expr_stmt),
         Expression::Call(Call::Function(fc)) => {
             // `assert(<expr>)` — a statement-position assert whose argument lowers to
             // a condition (ADR-0052 §5). `assert` is a pure by-value builtin (it never

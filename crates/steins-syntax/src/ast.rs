@@ -3980,6 +3980,10 @@ pub struct Stmt {
     /// runs no call. A structured construct's headers carry theirs ([`Header::eval`]), so
     /// it has one only where it was hoisted out of a statement: that statement's record.
     pub uses: Option<Box<LocalUses>>,
+    /// What a statement or header that evaluates a pipe `|>` is judged by (issue #1178),
+    /// boxed because almost none does. Every other field is what it is where the pipe is
+    /// not read.
+    pub piped: Option<Box<Piped>>,
 }
 
 /// What evaluating a statement does to the frame's locals, as the fact-liveness gate reads
@@ -4307,6 +4311,7 @@ impl Stmt {
             writes_through: None,
             read_positions: None,
             uses: None,
+            piped: None,
         }
     }
 
@@ -4323,6 +4328,12 @@ impl Stmt {
     #[must_use]
     pub fn read_calls(&self) -> &[CallExpr] {
         self.read_positions.as_deref().map_or(&[], |r| r.calls.as_slice())
+    }
+
+    /// The read sets of this statement and of the one beside it ([`Self::piped`]).
+    pub(crate) fn read_sets_mut(&mut self) -> impl Iterator<Item = &mut ReadSet> {
+        let beside = self.piped.as_mut().and_then(|p| p.read.read_positions.as_deref_mut());
+        self.read_positions.as_deref_mut().into_iter().chain(beside)
     }
 
     /// The names in [`Self::writes_through`], empty where there are none.
@@ -4426,6 +4437,18 @@ impl Header {
 pub struct ReadSet {
     pub positions: Vec<ReadPosition>,
     pub calls: Vec<CallExpr>,
+}
+
+/// A statement or header that evaluates a pipe `|>`, read the second time: each pipe as the
+/// call it is ([`Stmt::piped`], issue #1178). The walk judges the calls of `read` and takes
+/// the value a plain `$x = …` binds from it. It takes nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct Piped {
+    /// The statement with the `kind` and the read positions it has when the pipes are read.
+    pub read: Stmt,
+    /// The pipe expressions the statement evaluates.
+    pub spans: Vec<Span>,
 }
 
 /// What a [`ReadPosition`] reads.
