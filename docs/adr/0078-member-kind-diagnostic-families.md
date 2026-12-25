@@ -698,6 +698,8 @@ every row but the `self` ones.
 | types not each a subtype of the other (`string`, `int`; `int`, `?int`; `K`, `S` with `S extends K`) | fatal | fire |
 | one type in two spellings: `?int` and `int\|null`, members in another order, `iterable` and `Traversable\|array`, an imported alias, another case, a `class_alias` | loads | silent |
 | equivalent unions and intersections: `K` and `K\|S`, `I&J` and `J` with `J implements I` | loads | silent |
+| a class member beside `object`, which only `iterable` can bring (its `Traversable`): `iterable\|object` and `array\|object` | loads | silent |
+| `iterable\|object` against `object`, `iterable`, `array`, `iterable\|Iterator`, `array\|object\|null` or `mixed` | fatal | fire |
 | a class nothing declares, in both under one name | loads | silent |
 | the same, against a hint that differs in a built-in member (`int`, `?Nope`) | fatal | fire |
 | defaults not identical under `===` (`1` and `2`, `'1'` and `1`, `[1, 2]` and `[1, 3]`, another key order) | fatal | fire |
@@ -722,13 +724,19 @@ that expression runs, as for `class.extends-final`.
 
 | shape | why silent |
 | --- | --- |
-| two class names of which one is not declared in the project or the catalogue | they may be one class through an alias nothing here shows |
+| two class names of which one is not declared in the project or the catalogue, or is a `class_alias` of an engine class | they may be one class through an alias nothing here shows |
 | a type with `self` or `parent` against a class name or another `self` | `self` in a trait and in its importer is one type up to 8.4 and two from 8.5; `self\|X` and `X\|self` in two traits are refused on all |
+| `C&Stringable` against `C`, where `C` is the composing class and takes `__toString` from a trait | PHP compares before `C` is `Stringable`, and refuses; the ancestry read here is the finished class's. For a class composed earlier, or a `__toString` of `C`'s own, PHP loads it |
 | a default that is not a literal (`1 + 1`, `X`, `self::X`, `E::A`, `Foo::class`) against another default | the value needs evaluation, in the composing class's scope |
 | one hooked declaration, or one `self\|X` hint or `NAN` default, reached through two traits | PHP compares the declaration with itself and refuses it; "one declaration is one property" is kept whole |
 | a trait's property against one the class inherits from its parent | another rule from 8.5 (the inheritance rule: a default may differ), and this one up to 8.4 |
 | a readonly class whose first trait gives a property that is not readonly | another fatal: "Readonly class C cannot use trait with a non-readonly property" |
-| a used name that is no unique, unconditional trait (ADR-0105 C7), a trait that reaches itself, a trait in a file that does not parse | that trait is left out; a pair the others make is still judged |
+| a used name that no trait or several traits declare, or one declared under a condition (ADR-0105 C7), a trait that reaches itself, a trait in a file that does not parse | that trait is left out; a pair the others make is still judged |
+
+**Known over-reach.** A `class_alias` is read without the condition it stands under, so
+`if (!trait_exists('A')) class_alias('T1', 'A');` makes `A` the trait `T1`, and a `use A`
+that meets another `A` at run time is judged by `T1`'s declarations: the finding is false
+there. `class.extends-final` reads an alias the same way; the posture is the family's.
 
 **Reading.** A property's lowered type drops the hints its value checks do not read
 (`array`, `mixed`, `self`), so the declaration also carries the hint split as the engine
