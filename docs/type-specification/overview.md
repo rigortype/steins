@@ -110,6 +110,7 @@ Emitting ids, by layer (the registry is the source of truth —
   `offset.missing`, `offset.on-unsupported`.
 - **contract** — `phpdoc.param-mismatch`, `phpdoc.return-mismatch`,
   `phpdoc.property-mismatch`, `phpdoc.undefined-method`,
+  `phpdoc.undefined-class`,
   `phpdoc.maybe-undefined` (a read of a top-level `@var T|unset $x` the
   declaration says may not be bound — ADR-0087 §4), `throw.undeclared`,
   `throw.liskov-widened`, `effect.envelope-exceeded`, `effect.liskov-widened`,

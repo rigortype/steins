@@ -197,6 +197,12 @@
 //! count` hands its trailing description along with its type — and that is the
 //! right side to err on.
 //!
+//! Those texts are not read against the file's imports. The names
+//! `phpdoc.undefined-class` judges in a class-like's `@mixin`, `@property` and
+//! `@method` types are emitted as it resolves them, imports included
+//! ([`docblock_class_names`], issue #542): its answer moves with the declaration
+//! of exactly that name, there or gone.
+//!
 //! It replaces a tokenizer that ran over every identifier of every comment,
 //! whose cost the measurement in issue #513 finally priced: the word `param`
 //! appears in 164 of `nikic/PHP-Parser`'s files, and one comment's `gettype`
@@ -426,6 +432,7 @@ use crate::facts::{FileFacts, key_hash};
 use crate::hierarchy::{CatalogView, obstruction_moved};
 
 use crate::MAX_BINDING_DEPTH;
+use crate::phpdoc_undefined_class::docblock_class_names;
 
 /// What the affected-set computation needs about this run.
 pub(crate) struct AffectedInputs<'a> {
@@ -875,6 +882,12 @@ fn footprint(tree: &SourceTree, sink: &mut dyn FnMut(&str)) {
     // namespace-qualified form all go in.
     let mut qualified = String::with_capacity(64);
     for comment in tree.comments() {
+        // The class-likes `phpdoc.undefined-class` judges, as it resolves them (issue
+        // #542): the texts below are not read against the file's imports, so a
+        // `@mixin Foo` under `use App\Foo;` has its edge from here alone.
+        for named in docblock_class_names(tree, comment) {
+            emit("c:", &named.fqn.to_ascii_lowercase(), sink);
+        }
         let types = docblock_type_texts(&comment.text);
         if types.is_empty() {
             continue;

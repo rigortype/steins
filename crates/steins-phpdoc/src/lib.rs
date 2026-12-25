@@ -45,12 +45,14 @@ pub mod parser;
 
 pub use ast::{Type, TypeKind};
 pub use docblock::{
-    AliasDialect, AssertKind, DocTag, EnvelopeTag, MagicMemberTag, MagicTagKind, PurityCondition,
-    TagKind, TemplateDecl, TypeAliasBody, TypeAliasDecl, Variance, scan_docblock,
-    scan_inheritance_args, scan_magic_member_tags, scan_template_decls, scan_template_names,
-    scan_type_aliases,
+    AliasDialect, AssertKind, DocTag, EnvelopeTag, MagicMemberTag, MagicTagKind, MemberTagTypes,
+    PurityCondition, TagKind, TemplateDecl, TypeAliasBody, TypeAliasDecl, Variance, scan_docblock,
+    scan_inheritance_args, scan_magic_member_tags, scan_member_tag_types, scan_template_decls,
+    scan_template_names, scan_type_aliases,
 };
-pub use parser::{ParseError, TypeParse, parse_template_list, parse_type};
+pub use parser::{
+    MethodTag, ParseError, TypeParse, parse_method_tag, parse_template_list, parse_type,
+};
 
 #[cfg(test)]
 mod tests {

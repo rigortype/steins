@@ -120,6 +120,13 @@ pub const RETURN_MISMATCH_ID: &str = "phpdoc.return-mismatch";
 /// every value as `Maybe`.
 pub const PHPDOC_UNKNOWN_VOCABULARY_ID: &str = "phpdoc.unknown-vocabulary";
 
+/// The registry id for the **undefined docblock class** check (ADR-0078, issue #542): a
+/// class-like a phpdoc type names, provably absent by the ladder of
+/// [`CLASS_UNDEFINED_ID`], whose contract twin this is. A comment breaks nothing at run
+/// time, so the layer is contract whatever the evidence. The id is for every docblock
+/// type position; which ones are read today is `phpdoc_undefined_class`'s module doc.
+pub const PHPDOC_UNDEFINED_CLASS_ID: &str = "phpdoc.undefined-class";
+
 /// The registry id for the **discarded-call** check (ADR-0096, issue #320, proof
 /// layer): a statement-position call whose result is unused, whose callee is a
 /// catalogued builtin coloured wholly inside the discardable set with no
@@ -1342,6 +1349,8 @@ pub const ALL_EMITTABLE_IDS: &[&str] = &[
     NEVER_PARAM_REACHABLE_ID,
     // the hyphen reservation's diagnostic (ADR-0091 §6, issue #479).
     PHPDOC_UNKNOWN_VOCABULARY_ID,
+    // a class-like a phpdoc type names that does not exist (issue #542).
+    PHPDOC_UNDEFINED_CLASS_ID,
     // the discarded-call family (ADR-0096, issue #320).
     STATEMENT_NO_EFFECT_ID,
     // a discarded `#[\NoDiscard]` result (issue #1185).

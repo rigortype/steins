@@ -777,6 +777,14 @@ impl SourceTree {
         }
     }
 
+    /// Where the code after a docblock ending at `doc_end` starts: the first byte past the
+    /// white space, which is where the statement the docblock stands above begins.
+    #[must_use]
+    pub fn code_after_docblock(&self, doc_end: u32) -> u32 {
+        let rest = self.text.get(doc_end as usize..).unwrap_or_default();
+        doc_end + (rest.len() - rest.trim_start().len()) as u32
+    }
+
     /// Whether `$name` occurs anywhere in the file before `offset` — a deliberately crude
     /// textual probe, used by `phpdoc.stale-var` to ask whether a named variable plausibly
     /// exists at all (issue #186). Counts every occurrence alike (parameter, assignment

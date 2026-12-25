@@ -38,7 +38,7 @@ use steins_infer::CONSTANT_UNDEFINED_ID;
 // untyped surface (ADR-0078, issue #200)
 use steins_infer::UNTYPED_CLASS_CONSTANT_ID;
 // the hyphen reservation's diagnostic (ADR-0091 §6, issue #479)
-use steins_infer::PHPDOC_UNKNOWN_VOCABULARY_ID;
+use steins_infer::{PHPDOC_UNDEFINED_CLASS_ID, PHPDOC_UNKNOWN_VOCABULARY_ID};
 // the strict floor of the two envelope checks (ADR-0100, issue #800)
 use steins_infer::{EFFECT_MAYBE_ENVELOPE_EXCEEDED_ID, THROW_MAYBE_UNDECLARED_ID};
 
@@ -393,6 +393,16 @@ fn the_unknown_vocabulary_id_sits_on_the_measured_family_floor() {
     // the hygiene family's mechanics: the premise is a docblock's own spelling
     // and nothing about the run is rotten, so it must never be red-on-sight.
     assert_ne!(layer(PHPDOC_UNKNOWN_VOCABULARY_ID), Some(Layer::Mechanics));
+}
+
+/// The contract twin of `class.undefined` (ADR-0078, issue #542) is on the contract
+/// family's own floor: the ladder is a proof, the premise is a comment.
+#[test]
+fn the_undefined_docblock_class_id_is_the_contract_twin() {
+    assert_eq!(PHPDOC_UNDEFINED_CLASS_ID, "phpdoc.undefined-class");
+    assert_eq!(layer(PHPDOC_UNDEFINED_CLASS_ID), Some(Layer::Contract));
+    assert_eq!(surface_floor(PHPDOC_UNDEFINED_CLASS_ID), Some(Floor::Contracts));
+    assert!(ALL_EMITTABLE_IDS.contains(&PHPDOC_UNDEFINED_CLASS_ID));
 }
 
 /// The registered-ahead-of-emission list is empty since the last one, the

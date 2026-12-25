@@ -717,7 +717,10 @@ family is silent on it, exactly as for `__call`. Reading them as **member
 sources** — resolving `$model->scopeActive()` or `$model->created_at` to a type
 — remains deferred, as does the subject-granular discharge channel that would
 re-enable the absence proof for a class-like's *undeclared* remainder
-(ADR-0039's to design). Their types are never parsed: only the subject is. The
+(ADR-0039's to design). Their types are read for one thing: a class-like named
+there that does not exist is `phpdoc.undefined-class` (contract layer, issue #542).
+A tag wrapped across lines is not read for it, and no type of these tags is
+checked against anything else. The
 `@phpstan-type` / `@phpstan-import-type` pair left this set with issue #471 (it
 declares no member) and stopped being unread with issue #472, below.
 
@@ -794,8 +797,10 @@ that resolves to no alias: a name no alias, template or class answers, an
 import of a name the owner does not declare, and a generic alias applied with
 the wrong number of arguments or outside a bound all floor to `Opaque` in
 silence. Upstream reports each (`class.notFound`, `typeAlias.notFound`, an
-unresolvable-type error); Steins has no phpdoc unknown-class surface to report
-them on, and a new default-surface id is a separate, measured decision.
+unresolvable-type error). Steins reports the first alone and only where a
+class-like's `@mixin`, `@property` or `@method` type names it
+(`phpdoc.undefined-class`, ADR-0078's 2026-12-26 amendment); `@param`, `@return`,
+`@var`, `@throws` and `@template` bounds are not read for it yet.
 
 A name the vocabulary already owns binds nothing: `@phpstan-type integer …`
 leaves `@param integer` reading `int`. The predicate is

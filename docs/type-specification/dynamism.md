@@ -107,6 +107,7 @@ present, no absence claim holds.
 | `call.on-non-object` (declared-receiver half) | proof | a narrowed declared receiver with **no class arm** left (`?int $v`), every arm `Verified`; no `null` arm under `?->` | **emits** |
 | `call.undefined-function` | proof | the dam clear, no candidate FQN, sidecar not-found | **emitting** (ADR-0049 S4, landed) |
 | `class.undefined` | proof | the same, at a position that breaks (`new`, static call, class-const fetch, `extends`/`implements`/`use <Trait>`, `catch`, a native type declaration) | **emitting** (S4 + ADR-0049 A15, landed) |
+| `phpdoc.undefined-class` | contract | the same, at a class-like's `@mixin`, `@property` or `@method` type (ADR-0078) | **emits** |
 | `call.too-many-arguments` | proof | an **internal** non-variadic target | **emitting** (ADR-0049 2026-10-14 amendment, from the analysing PHP's reflection) |
 
 In both declared-receiver halves an arm that is never an object **fails** the call, so
