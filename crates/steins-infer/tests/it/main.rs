@@ -143,6 +143,7 @@ mod maybe_return_mismatch;
 mod member_absence;
 mod member_read_positions;
 mod method_effects;
+mod method_php_runs;
 mod method_summary;
 mod methods;
 mod namespaced_engine_classes;

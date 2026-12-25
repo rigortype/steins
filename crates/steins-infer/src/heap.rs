@@ -26,7 +26,7 @@ use crate::contract::{
 };
 use crate::cx::Cx;
 use crate::descent::{ThisSeed, descend};
-use crate::dispatch::resolve_exact;
+use crate::dispatch::{CallForm, resolve_exact};
 use crate::heap_alias::{escape_stored_objects, sweep_for_unresolved_write};
 use crate::env::{
     AllocId, ClosureTarget, ClosureVal, Descent, HandleState, HeapObj, HeapSummary, Known,
@@ -753,12 +753,19 @@ fn ctor_heap_summary(
     // the chain runs for this class, walked under `$this` proven exactly `class`.
     // No constructor, an abstract one, or a chain that leaves the project — decline.
     //
-    // `enclosing_class` is `None`: the argument-position mint runs inside `descend`,
+    // The class scope is not in hand: the argument-position mint runs inside `descend`,
     // which knows the caller's file and not its class-like, so a **private**
     // constructor declines here where the statement rung would resolve it. Losing a
     // walk costs knowledge; the shape it loses (`f(new C())` on a private `C`) does
     // not compile.
-    let target = resolve_exact(cx, class, "__construct", None, Some(class.to_owned()))?;
+    let target = resolve_exact(
+        cx,
+        class,
+        "__construct",
+        CallForm::Construct,
+        None,
+        Some(class.to_owned()),
+    )?;
     let callee_scope =
         cx.method_scope(target.class_file, &target.declaring_class.fqn, &target.method.name)?;
     let summary = descend(

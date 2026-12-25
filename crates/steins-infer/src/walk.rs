@@ -197,6 +197,9 @@ pub(crate) fn analyze_scope(
         remember: RememberCache::default(),
         labelled: liveness::holds_a_label(scope),
     };
+    if descent.is_none() {
+        READ_UNPROVEN.set(false);
+    }
     let _frame = FrameGuard::enter(scope);
     liveness::enter_scope(&w, &mut store);
     // A nested walk's escapes name its own allocations (issue #1048).
@@ -261,22 +264,84 @@ thread_local! {
     /// review); set for the length of [`analyze_scope`]'s walk and restored
     /// after, so a descent into a callee reads its own frame.
     static FRAME_TOP_LEVEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+
+    /// The class scope the walk is in, and its method (`crate::dispatch`). Set and restored
+    /// as above.
+    static FRAME_CLASS: std::cell::RefCell<FrameClass> =
+        const { std::cell::RefCell::new(FrameClass::Unknown) };
+
+    /// Whether this walk, or one it descended to, read a method that is not public from a
+    /// class it cannot name (`crate::dispatch`). Cleared where a scope's own walk begins.
+    static READ_UNPROVEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// RAII for [`FRAME_TOP_LEVEL`]: the previous value comes back on drop.
-struct FrameGuard(bool);
+/// The class PHP judges a call's visibility from.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum FrameClass {
+    /// None: the script or a function.
+    Global,
+    /// A method's or a property hook's (whose `method` is `None`).
+    Named { class: String, method: Option<String> },
+    /// A closure's, an arrow function's, a trait's or an anonymous class's method, whose
+    /// class the walk cannot name; and wherever nothing is walked.
+    Unknown,
+}
+
+impl FrameClass {
+    fn of(scope: &Scope) -> Self {
+        match &scope.owner {
+            ScopeOwner::TopLevel | ScopeOwner::Function { .. } => Self::Global,
+            ScopeOwner::Method { class, method } => {
+                Self::Named { class: class.clone(), method: Some(method.clone()) }
+            }
+            ScopeOwner::PropertyHook { class, .. } => {
+                Self::Named { class: class.clone(), method: None }
+            }
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// RAII for the frame above: the previous one comes back on drop.
+struct FrameGuard {
+    top_level: bool,
+    class: FrameClass,
+}
 
 impl FrameGuard {
     fn enter(scope: &Scope) -> Self {
-        let prev = FRAME_TOP_LEVEL.replace(matches!(scope.owner, ScopeOwner::TopLevel));
-        Self(prev)
+        Self {
+            top_level: FRAME_TOP_LEVEL.replace(matches!(scope.owner, ScopeOwner::TopLevel)),
+            class: FRAME_CLASS.replace(FrameClass::of(scope)),
+        }
     }
 }
 
 impl Drop for FrameGuard {
     fn drop(&mut self) {
-        FRAME_TOP_LEVEL.set(self.0);
+        FRAME_TOP_LEVEL.set(self.top_level);
+        FRAME_CLASS.replace(std::mem::replace(&mut self.class, FrameClass::Unknown));
     }
+}
+
+/// The class scope the walk is in.
+pub(crate) fn frame_class() -> FrameClass {
+    FRAME_CLASS.with_borrow(FrameClass::clone)
+}
+
+/// Whether the walk is in a class it cannot name.
+pub(crate) fn frame_is_unknown() -> bool {
+    FRAME_CLASS.with_borrow(|frame| *frame == FrameClass::Unknown)
+}
+
+/// Whether this walk read a method that PHP may not run. See [`READ_UNPROVEN`].
+pub(crate) fn read_unproven() -> bool {
+    READ_UNPROVEN.get()
+}
+
+/// Record that it did.
+pub(crate) fn note_unproven() {
+    READ_UNPROVEN.set(true);
 }
 
 /// Whether the frame being walked is the top-level one, whose locals ARE the

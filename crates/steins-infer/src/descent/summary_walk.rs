@@ -20,6 +20,7 @@
 //! | an argument that does not resolve | none, as before: its parameter would be read as its declared type, which names arms the argument may not have |
 //! | a parameter without a default, wherever it stands in the list | none: PHP never enters the body |
 //! | a default the lowering keeps no value of: a constant, an enum case, `new` | none: read as unknown, it would name both arms of a test PHP decides |
+//! | a method that is not public, from a closure or a trait method, whose class the walk cannot name; and inside a walk, from there | none: a magic method may answer instead (`crate::dispatch`) |
 //! | a callee declared `: void` or `: never` | none, and no walk: there is no result to read |
 //! | named or unpacked arguments | none, as for any call that carries them |
 //!
@@ -75,7 +76,7 @@
 //! [`descend`]: super::descend
 //! [`Descent`]: crate::env::Descent
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use steins_syntax::{ArgValue, Param, RetHint, RetHintKind, Scope, Span};
@@ -90,7 +91,32 @@ use crate::env::{
 use crate::fold::Folder;
 use crate::liveness;
 use crate::project::Diagnostic;
-use crate::walk::analyze_scope;
+use crate::walk::{analyze_scope, note_unproven, read_unproven};
+
+thread_local! {
+    /// Whether the walk in progress is inside one that binds nothing.
+    static SUMMARY_ONLY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the walk in progress is only for a summary ([`summary_walk`]), at any depth.
+pub(crate) fn summary_only() -> bool {
+    SUMMARY_ONLY.get()
+}
+
+/// Restores [`SUMMARY_ONLY`] on drop, a panic's unwind included.
+struct SummaryOnly(bool);
+
+impl SummaryOnly {
+    fn enter() -> Self {
+        Self(SUMMARY_ONLY.replace(true))
+    }
+}
+
+impl Drop for SummaryOnly {
+    fn drop(&mut self) {
+        SUMMARY_ONLY.set(self.0);
+    }
+}
 
 /// A callee a descent is inside of: its file (a closure's name is its offset, which two
 /// files share) and its binding key.
@@ -105,6 +131,19 @@ struct Question {
     gate_off: bool,
     /// What a fresh tree has beyond its key; `None` for a walk that binds nothing.
     entry: Option<Entry>,
+    /// Whether a walk that binds nothing asks, and whether what asks had read a method PHP
+    /// may not run: both change what the walk says (`crate::dispatch`).
+    unproven: (bool, bool),
+}
+
+impl Question {
+    fn new(callee: Frame, entry: Option<Entry>) -> Self {
+        let unproven = match entry {
+            Some(_) => (summary_only(), read_unproven()),
+            None => (true, false),
+        };
+        Self { callee, gate_off: liveness::gate_is_off(), entry, unproven }
+    }
 }
 
 /// What the findings and the store of a fresh tree say that its key does not.
@@ -124,7 +163,10 @@ pub(crate) struct SummaryWalks(RefCell<Walks>);
 struct Walks {
     /// Every descent in progress, outermost first.
     open: Vec<Frame>,
+    /// The answers of the walks that bind nothing, good for the file.
     kept: HashMap<Question, Vec<Kept>>,
+    /// Those of fresh trees, good until the outermost tree ends.
+    fresh: HashMap<Question, Vec<Kept>>,
     /// The answers an outer open descent cut, good only until the tree ends.
     tree: HashMap<Question, Answer>,
     reach: Reach,
@@ -137,6 +179,8 @@ struct Answer {
     findings: Vec<Diagnostic>,
     /// Whether the gate forgot a fact in the walk, which a replay has to say again.
     forgot: bool,
+    /// Whether the walk had read a method PHP may not run.
+    read_unproven: bool,
 }
 
 struct Kept {
@@ -188,7 +232,7 @@ impl SummaryWalks {
         let mut walks = self.0.borrow_mut();
         if walks.open.is_empty() {
             walks.tree.clear();
-            walks.kept.retain(|question, _| question.entry.is_none());
+            walks.fresh.clear();
             walks.reach = Reach::default();
         }
         if depth > MAX_BINDING_DEPTH {
@@ -226,9 +270,7 @@ impl SummaryWalks {
         out: &mut Vec<Diagnostic>,
         walk: impl FnOnce(&mut Vec<Diagnostic>) -> Option<ReturnSummary>,
     ) -> Option<ReturnSummary> {
-        let question =
-            Question { callee, gate_off: liveness::gate_is_off(), entry: Some(entry) };
-        self.answer(question, depth, out, walk)
+        self.answer(Question::new(callee, Some(entry)), depth, out, walk)
     }
 
     /// Recall the answer to `question`, or make it with `walk` and keep it. The findings are
@@ -246,12 +288,17 @@ impl SummaryWalks {
             let (summary, forgot) = self.within(question.callee.clone(), || {
                 liveness::watched(|| walk(&mut findings))
             });
-            let answer = Answer { summary, findings, forgot };
+            // A walk that binds nothing reads none; what is noted there is the asker's.
+            let read_unproven = question.entry.is_some() && read_unproven();
+            let answer = Answer { summary, findings, forgot, read_unproven };
             self.leave(question, outer, depth, position, answer.clone());
             answer
         });
         if answer.forgot {
             liveness::note_forgot();
+        }
+        if answer.read_unproven {
+            note_unproven();
         }
         out.extend(answer.findings);
         answer.summary
@@ -259,8 +306,8 @@ impl SummaryWalks {
 
     fn recall(&self, question: &Question, depth: usize) -> Option<Answer> {
         let mut walks = self.0.borrow_mut();
-        let Walks { kept, tree, reach, .. } = &mut *walks;
-        let found = kept
+        let Walks { kept, fresh, tree, reach, .. } = &mut *walks;
+        let found = (if question.entry.is_none() { kept } else { fresh })
             .get(question)
             .and_then(|all| all.iter().find(|k| (k.from..=k.to).contains(&depth)));
         if let Some(k) = found {
@@ -292,7 +339,9 @@ impl SummaryWalks {
         }
         let height = own.deepest.max(depth) - depth;
         let (from, to) = if own.cut { (depth, depth) } else { (1, MAX_BINDING_DEPTH - height) };
-        walks.kept.entry(question).or_default().push(Kept { from, to, height, cut: own.cut, answer });
+        let Walks { kept, fresh, .. } = &mut *walks;
+        let all = if question.entry.is_none() { kept } else { fresh };
+        all.entry(question).or_default().push(Kept { from, to, height, cut: own.cut, answer });
     }
 }
 
@@ -379,12 +428,13 @@ pub(super) fn summary_walk(
     depth: usize,
     descent: Option<&mut Descent<'_>>,
 ) -> Option<ReturnSummary> {
-    let question = Question { callee, gate_off: liveness::gate_is_off(), entry: None };
+    let question = Question::new(callee, None);
     let key = question.callee.1.clone();
     walks.answer(question, depth, &mut Vec::new(), |_| {
         if counts_its_arguments(cx, callee_scope) {
             return None;
         }
+        let _only = SummaryOnly::enter();
         let mut own_stack = Vec::new();
         let stack = descent.map_or(&mut own_stack, |d| &mut *d.stack);
         stack.push(key);

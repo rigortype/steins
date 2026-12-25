@@ -35,7 +35,7 @@ use crate::arg_check::{
 use crate::coerce::coerce_into_param;
 use crate::value_tops::{check_top_argument, resolve_native_value};
 use crate::cx::Cx;
-use crate::dispatch::resolve_call_target;
+use crate::dispatch::{resolve_call_target, runs_unproven};
 use crate::env::{
     AllocId, BindingKey, ClosureTarget, ContractArm, Descent, ExitContribution, HeapObj, Known,
     ReturnSummary, Store, Stratum, arg_of_fact_key, arg_of_val, singleton_fact,
@@ -55,6 +55,7 @@ pub(crate) use call_sweep::{
 pub(crate) use exit_facts::{return_heap_object, return_value_fact, summary_binds};
 use summary_join::join_summary;
 pub(crate) use summary_walk::SummaryWalks;
+pub(crate) use summary_walk::summary_only;
 use summary_walk::{Entry, defaults, summary_walk};
 
 /// The class FQN that lexically owns a method scope; `None` for function/top.
@@ -924,6 +925,9 @@ pub(crate) fn descend(
         bound.is_empty() && captures.is_empty() && seed_keys.is_empty() && seeded_this.is_none();
     if enters_nothing {
         cx.summary_walks?;
+        if runs_unproven(&cx.at(callee_file), callee_scope) {
+            return None;
+        }
         bound = defaults(&cx.at(callee_file), callee_scope, params, args.len())?;
     }
 

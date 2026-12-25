@@ -18,6 +18,7 @@ use crate::env::{Known, ReturnSummary, Store, Stratum, SummaryValue, arg_of_val}
 use crate::generics::{check_named_phpdoc_params, check_phpdoc_param};
 use crate::heap::simple_class;
 use crate::project::Diagnostic;
+use crate::walk::read_unproven;
 use crate::value_tops::{check_top_argument, top_needs_branch_store};
 use crate::walk::WalkCx;
 
@@ -144,10 +145,14 @@ pub(crate) fn propagated_arg_value(
 /// The one value a call's summary proves it returns, as the argument it is written for
 /// receives it: a `Singleton`, or an object of proven class. The object is spelled as the
 /// `new` it is (issue #1174), so `takesBool(load())` is judged by the rows that judge
-/// `takesBool(new Query())`; a class that is only a lower bound is no value.
+/// `takesBool(new Query())`; a class that is only a lower bound is no value, and neither is
+/// one in a walk that read a method PHP may not run ([`read_unproven`]).
 fn returned_argument(summary: &ReturnSummary) -> Option<(ArgValue, Stratum)> {
     if let Some(SummaryValue { fact: Fact::Singleton(v), stratum }) = &summary.value {
         return Some((arg_of_val(v), *stratum));
+    }
+    if read_unproven() {
+        return None;
     }
     let obj = &summary.heap.as_ref()?.obj;
     let class = NameRef { raw: obj.class.clone(), kind: RefKind::FullyQualified, offset: 0 };
