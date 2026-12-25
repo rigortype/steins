@@ -22,6 +22,7 @@
 //! | types that are not each a subtype of the other | fatal | report |
 //! | the same type spelled otherwise (`?int`, `int\|null`; another order; `iterable`, `Traversable\|array`; an imported alias; a `class_alias`) | loads | silent |
 //! | `B` and `B\|S` where `S extends B` | loads | silent |
+//! | `iterable\|object` and `array\|object`: `object` holds every class member beside it | loads | silent |
 //! | a class name nothing declares, against another class name | fatal unless they turn out one class | silent |
 //! | a class name nothing declares, against no class at all (`int`, `?Nope`) | fatal | report |
 //! | `self` or `parent` in either, against a class name or another relative one | depends on the pair and on the PHP version | silent |
@@ -367,6 +368,11 @@ fn types_differ(
     // members decide alone where they differ, and so does a union with no class at all.
     if left.builtins != right.builtins {
         return true;
+    }
+    // `object` holds every class, so the class members beside it add nothing. PHP refuses to
+    // write one there, and `iterable` still brings its `Traversable`.
+    if left.builtins & HintShape::OBJECT != 0 {
+        return false;
     }
     if left.classes.is_empty() || right.classes.is_empty() {
         return left.classes.len() != right.classes.len();
