@@ -84,7 +84,7 @@ struct ArityTarget<'a> {
 /// required" shape (`f($a = 1, $b)` ⇒ 2, `php -r`-verified). A variadic is never
 /// required; by-ref and promoted parameters are required exactly like any other
 /// (both `php -r`-verified).
-fn required_param_count(params: &[Param]) -> usize {
+pub(crate) fn required_param_count(params: &[Param]) -> usize {
     let mut required = 0;
     for (i, p) in params.iter().enumerate() {
         if !p.variadic && !p.has_default {
