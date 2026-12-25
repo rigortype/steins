@@ -55,7 +55,7 @@ pub(crate) use call_sweep::{
 pub(crate) use exit_facts::{return_heap_object, return_value_fact, summary_binds};
 use summary_join::join_summary;
 pub(crate) use summary_walk::SummaryWalks;
-use summary_walk::{defaults, summary_walk};
+use summary_walk::{Entry, defaults, summary_walk};
 
 /// The class FQN that lexically owns a method scope; `None` for function/top.
 pub(crate) fn scope_class(scope: &Scope) -> Option<&str> {
@@ -1101,12 +1101,14 @@ pub(crate) fn descend(
             summary
         }
         None => {
-            let mut stack: Vec<BindingKey> = vec![key.clone()];
-            let mut memo: HashMap<BindingKey, Option<ReturnSummary>> = HashMap::new();
-            let child = Descent { provenance, depth: next_depth, stack: &mut stack, memo: &mut memo };
-            let mut exits: Vec<ExitContribution> = Vec::new();
-            let mut this_exits: Vec<ExitContribution> = Vec::new();
-            let walk = || {
+            let this_escaped = seeded_this.map(|id| seed_store.heap[&id].escaped);
+            let walk = |out: &mut Vec<Diagnostic>| {
+                let mut stack: Vec<BindingKey> = vec![key];
+                let mut memo: HashMap<BindingKey, Option<ReturnSummary>> = HashMap::new();
+                let child =
+                    Descent { provenance, depth: next_depth, stack: &mut stack, memo: &mut memo };
+                let mut exits: Vec<ExitContribution> = Vec::new();
+                let mut this_exits: Vec<ExitContribution> = Vec::new();
                 analyze_scope(
                     &child_cx,
                     folder,
@@ -1122,12 +1124,16 @@ pub(crate) fn descend(
                     seeded_this.map(|_| &mut this_exits),
                     out,
                 );
+                join_summary(&child_cx, callee_scope, &exits, &this_exits)
             };
             match cx.summary_walks {
-                Some(walks) => walks.within(callee, walk),
-                None => walk(),
+                Some(walks) if walks.in_a_tree() => {
+                    let entry = Entry { provenance: provenance.to_owned(), this_escaped };
+                    walks.fresh(callee, entry, next_depth, out, walk)
+                }
+                Some(walks) => walks.within(callee, || walk(out)),
+                None => walk(out),
             }
-            join_summary(&child_cx, callee_scope, &exits, &this_exits)
         }
     }
 }
