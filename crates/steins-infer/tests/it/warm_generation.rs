@@ -2268,7 +2268,7 @@ fn a_replay_follows_the_class_a_member_tag_names() {
     let asks = [
         ("src/ask0.php", "<?php\nnamespace Lib;\n/** @mixin Named */\nclass A0 {}\n"),
         ("src/ask1.php", "<?php\nnamespace App;\nuse Lib\\Named;\n/** @mixin Named */\nclass A1 {}\n"),
-        ("src/ask2.php", "<?php\nnamespace App;\nuse Lib\\Named as N;\n/** @property list<N> $p */\nclass A2 {}\n"),
+        ("src/ask2.php", "<?php\nnamespace App;\nuse Lib\\Named as Same;\n/** @property list<Same> $p */\nclass A2 {}\n"),
         ("src/ask3.php", "<?php\nnamespace App;\n/** @method int m(?\\Lib\\Named $x) */\ninterface A3 {}\n"),
         ("src/ask4.php", "<?php\nnamespace App;\nuse Lib;\n/** @property Lib\\Named::KEY_* $p */\ntrait A4 {}\n"),
     ];

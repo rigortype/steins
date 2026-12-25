@@ -719,8 +719,10 @@ sources** — resolving `$model->scopeActive()` or `$model->created_at` to a typ
 re-enable the absence proof for a class-like's *undeclared* remainder
 (ADR-0039's to design). Their types are read for one thing: a class-like named
 there that does not exist is `phpdoc.undefined-class` (contract layer, issue #542).
-A tag wrapped across lines is not read for it, and no type of these tags is
-checked against anything else. The
+A tag wrapped across lines is not read for it, a name in all capitals is taken for
+a global constant and not judged (`@property PDF $p`, though `@mixin PDF` is), and
+no type of these tags is checked against anything else. A class of a PECL extension
+the analysing PHP lacks is reported, as `class.undefined` reports it. The
 `@phpstan-type` / `@phpstan-import-type` pair left this set with issue #471 (it
 declares no member) and stopped being unread with issue #472, below.
 

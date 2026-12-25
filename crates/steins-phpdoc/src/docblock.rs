@@ -982,6 +982,69 @@ fn member_tag_types_line(text: &str, line_start: usize, line_end: usize) -> Opti
     Some(MemberTagTypes { kind, at_offset: at_offset as u32, template_names, types })
 }
 
+/// The names one docblock declares that hide a class of the same name (issue #542).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShadowingNames {
+    pub templates: Vec<String>,
+    /// Aliases, an import under the name it is imported as.
+    pub aliases: Vec<String>,
+}
+
+/// Scan a docblock for the names PHPStan or Psalm reads as a template or a type alias,
+/// under every tag spelling either of them reads.
+///
+/// Wider than [`scan_template_names`] and [`scan_type_aliases`], and for shadowing only:
+/// PHPStan also honours `@phan-template` and `@phan-type`, and Psalm declares templates with
+/// `@psalm-purity-template`. No other `@phan-` spelling declares a name to either tool.
+#[must_use]
+pub fn scan_shadowing_names(text: &str) -> ShadowingNames {
+    let mut names = ShadowingNames::default();
+    if !text.contains("template") && !text.contains("-type") {
+        return names;
+    }
+    let bytes = text.as_bytes();
+    let mut line_start = 0usize;
+    while line_start <= bytes.len() {
+        let line_end = memchr(bytes, line_start, b'\n').unwrap_or(bytes.len());
+        shadowing_names_line(text, line_start, line_end, &mut names);
+        line_start = line_end + 1;
+    }
+    names
+}
+
+fn shadowing_names_line(text: &str, line_start: usize, line_end: usize, out: &mut ShadowingNames) {
+    if let Some(decl) = scan_template_line(text, line_start, line_end) {
+        out.templates.push(decl.name);
+        return;
+    }
+    if let Some(decl) = scan_type_alias_line(text, line_start, line_end) {
+        out.aliases.push(decl.name);
+        return;
+    }
+    let bytes = text.as_bytes();
+    let at = skip_gutter(bytes, line_start, line_end);
+    if at >= line_end || bytes[at] != b'@' {
+        return;
+    }
+    let end = tag_name_end(bytes, at + 1, line_end);
+    let tail = &text[end..line_end];
+    let name_of = |part: &str| {
+        let part = part.trim_start();
+        let name = read_identifier(part, part.as_bytes(), 0, part.len());
+        (!name.is_empty()).then_some(name)
+    };
+    match &text[at + 1..end] {
+        "phan-template" => out.templates.extend(name_of(tail)),
+        "phan-type" => out.aliases.extend(name_of(tail)),
+        // `lower <= Name(default) <= upper, …`: the bounds are capability words, so taking
+        // every side hides nothing else.
+        "psalm-purity-template" => {
+            out.templates.extend(tail.split(',').flat_map(|e| e.split("<=")).filter_map(name_of));
+        }
+        _ => {}
+    }
+}
+
 /// What one type-alias declaration binds its name to, as the tag spells it.
 /// Raw text throughout: this scanner recovers the declaration, it does not parse
 /// the type (that is the consumer's job, at the position the alias is used).
@@ -2196,6 +2259,48 @@ mod tests {
     }
 
     // ---- The types of the member tags (issue #542) --------------------------
+
+    #[test]
+    fn shadowing_names_take_every_spelling_either_tool_reads() {
+        let read = |doc: &str| {
+            let ShadowingNames { templates, aliases } = scan_shadowing_names(doc);
+            (templates.join(" "), aliases.join(" "))
+        };
+        let pair = |t: &str, a: &str| (t.to_owned(), a.to_owned());
+        // PHPStan `PhpDocNodeResolver::resolveTemplateTags`, Psalm `DocblockParser::COMBINED_TAGS`.
+        for tag in [
+            "template", "phpstan-template", "psalm-template", "phan-template",
+            "template-covariant", "phpstan-template-covariant", "psalm-template-covariant",
+            "template-contravariant", "phpstan-template-contravariant",
+            "psalm-template-contravariant",
+        ] {
+            assert_eq!(read(&format!("/** @{tag} T of Foo */")), pair("T", ""), "{tag}");
+        }
+        assert_eq!(read("/** @psalm-purity-template P */"), pair("P", ""));
+        assert_eq!(
+            read("/** @psalm-purity-template io <= P(pure) <= impure, Q */"),
+            pair("io P impure Q", "")
+        );
+        // PHPStan `resolveTypeAliasTags` and `resolveTypeAliasImportTags`, Psalm
+        // `getTypeAliasesFromComment` and `getImportedTypeAliases`.
+        for tag in ["phpstan-type", "psalm-type", "phan-type"] {
+            for body in ["R = int", "R int", "R=int", "R"] {
+                assert_eq!(read(&format!("/** @{tag} {body} */")), pair("", "R"), "{tag} {body}");
+            }
+        }
+        for tag in ["phpstan-import-type", "psalm-import-type"] {
+            assert_eq!(read(&format!("/** @{tag} R from Foo */")), pair("", "R"), "{tag}");
+            assert_eq!(read(&format!("/** @{tag} R from Foo as S */")), pair("", "S"), "{tag}");
+        }
+        for tag in [
+            "phan-template-covariant", "phan-import-type", "type", "import-type",
+            "template-extends", "template-implements", "template-use",
+        ] {
+            assert_eq!(read(&format!("/** @{tag} T */")), pair("", ""), "{tag}");
+        }
+        let doc = "/**\n * @phan-template T\n * @phan-type R = int\n * @template U\n */";
+        assert_eq!(read(doc), pair("T U", "R"));
+    }
 
     #[test]
     fn scans_the_types_of_the_member_tags() {

@@ -880,11 +880,14 @@ It asks what [`class.undefined`](#class--a-class-name-that-resolves-to-nothing)
 asks, and goes quiet where that does: without the sidecar, under a dynamic
 `include`, or in a branch a `class_exists` guard proves dead. A name is resolved
 in the file's namespace and imports, so `@property DateTime $at` in a namespace
-without `use DateTime;` is reported. A `@template` name, a `@phpstan-type` or
-`@phpstan-import-type` alias of the same docblock, and every type keyword are not
-class names, and a tag that does not parse is skipped. An alias declared in
-another tool's configuration file is unknown to Steins: declare it in the
-docblock, or carry the finding in the baseline.
+without `use DateTime;` is reported. A `@template` name, a type alias this or an
+earlier docblock of the file declares or imports, and every type keyword are not
+class names, and a tag that does not parse is skipped. A name in all capitals may
+be a constant (`int<0, PHP_INT_MAX>`), so it is reported only as the target of
+`@mixin`, before `<…>`, or before `::`. A class of an extension the analysing PHP
+lacks is reported unless Steins' own catalog has it. An alias declared in another
+tool's configuration file is unknown to Steins: declare it in the docblock, or
+carry the finding in the baseline.
 
 The tag keeps its other effect either way: a class with any of these tags may
 have members Steins cannot see, so calls on it are not reported as undefined.
