@@ -482,6 +482,12 @@ cleanly.
 - What reads the value does not matter, so there is no list of tests to keep complete: a
   condition, an assignment, an argument, a `return`, an operand. A chain with a `?->` in it
   counts even as a statement, since the `?->` decides what runs.
+- **A chain a statement prints whole is dropped too** (D27, #1345, 2026-12-26, PENDING
+  ratification): a whole operand of `echo` or `<?= ?>`, or of a `print` that is itself a
+  statement, parentheses or not. No later code reads what is printed, unless the program
+  reads its own output back (below), so `echo e->a(); echo e->b();` judges both. A larger
+  operand (`echo e->a() ? 1 : 2;`, `echo 'x' . e->a();`, `echo f(e->a());`), a `?->` in the
+  chain, `echo e;` and a `print` used as a value are still read.
 - A use does not test itself. `e->a(); e->b();` judges both; `$x = e->a(); e->b();` judges `a`
   alone; two uses that are read judge neither.
 - The same `e` is the same source text, up to spacing, comments, case and quote style. The body
@@ -502,6 +508,10 @@ PHP never runs, until #1324:
   dead code. A `never` method called on a variable ends the path; one called on a call's result
   does not. The commoner form is a method that throws without saying so, an assertion written as
   a statement: after `e()->assertHas('m');`, `e()->m();` is reported, as its written twin is.
+  Printing may not return either: it may run a `__toString` that throws or exits, or throw on a
+  value that has no string form.
+- Output read back (D27). `ob_start(); echo e()->has('m'); if (ob_get_clean()) { e()->m(); }` tests
+  `e()` through what it printed, and `e()->m();` is reported, as its written twin is.
 
 Two more exceptions to the invariant, both silence:
 
@@ -510,7 +520,12 @@ Two more exceptions to the invariant, both silence:
   before both, so `$r = $o->b($o->set()); $r->m();` can report `null` where PHP holds an object.
   The binding of a call receiver forgets the heap first and does not inherit that. Any expression
   that may run code counts, a pipe, a property hook, a string conversion or an anonymous class
-  among them, and so does one left of `e` in the same statement.
+  among them, and so does one left of `e` in the same statement. An `echo` prints each operand
+  before it evaluates the next, and printing an object runs its `__toString`, so there any
+  operand counts but a literal, a signed number, a magic constant and `X::class` on a written
+  name. That is read off the syntax alone, so findings stay lost behind an operand that holds
+  no object: `echo $i, $o->b()->m();` and `echo PHP_EOL, $o->b()->m();` do not report a `null`
+  that `$o` is known to hold, though `$i` is an integer.
 - **A receiver nested in the arguments of more than 16 others is not judged**, which keeps the
   cost of `f(f(…)->m())->m()` in proportion to its length.
 

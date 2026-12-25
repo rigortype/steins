@@ -115,6 +115,16 @@ fn a_receiver_another_use_reads_is_not_kept() {
         ("if (f(1)) { new class { function n() { f(1)->m(); } }; }", 0),
         // A `?->` tests its receiver for the other calls, not for its own.
         ("f(1)?->m();", 1),
+        ("echo f(1); f(1)->m();", 0),
+        ("echo 1 |> f(1)->n(...); f(1)->m();", 1),
+        ("echo (f(1)); f(1)->m();", 0),
+        ("print f(1); f(1)->m();", 0),
+        ("echo f(1)->a(), f(1)->m();", 2),
+        ("echo f(1)->a(), f(1);", 0),
+        ("echo f(1)?->a(); f(1)->m();", 1),
+        ("echo f(1)->a()?->b(); f(1)->m();", 2),
+        ("print f(1)?->a(); f(1)->m();", 1),
+        ("if (f(1)->a()) { echo f(1)->m(); }", 1),
         ("f(1)?->a(); f(1)->m();", 1),
         ("f(1)?->a(); f(1)?->m();", 0),
         // `b` keeps `f(1)->a()`, and `a` keeps `f(1)`, which `m` does not test.
@@ -131,9 +141,19 @@ fn a_receiver_another_use_reads_is_not_kept() {
 /// where every other use is a `D`.
 #[test]
 fn a_receiver_is_kept_beside_dropped_chains_alone() {
-    let dropped = ["f(1)->a();", "f(1)->a(2);", "(f(1))->a();", "{ f(1)->a(); }"];
+    let dropped = [
+        "f(1)->a();", "f(1)->a(2);", "(f(1))->a();", "{ f(1)->a(); }",
+        "echo f(1)->a();", "echo (f(1)->a());", "echo 1, f(1)->a(), 2;", "print f(1)->a();",
+        "print(f(1)->a());", "(print f(1)->a());", "?><?= f(1)->a() ?><?php ",
+        "?><?= 1, f(1)->a(); ?><?php ", "if ($c) { echo f(1)->a(); }",
+        "while (g()) { echo f(1)->a(); }", "$g = function () { echo f(1)->a(); };",
+    ];
     let read = [
-        "$q = f(1)->a();", "g(f(1)->a());", "if (f(1)->a()) {}", "@f(1)->a();", "echo f(1)->a();",
+        "$q = f(1)->a();", "g(f(1)->a());", "if (f(1)->a()) {}", "@f(1)->a();",
+        "echo 'a' . f(1)->a();", "echo \"a{$o->x(f(1)->a())}\";", "echo @f(1)->a();", "echo !f(1)->a();",
+        "echo f(1)->a() ?: 1;", "echo f(1)->a() ? 1 : 2;", "echo f(1)->a()->p;", "echo g(f(1)->a());", "echo (string) f(1)->a();",
+        "$q = print f(1)->a();", "echo print f(1)->a();", "print print f(1)->a();",
+        "print f(1)->a() . 'a';", "@print f(1)->a();", "g() and print f(1)->a();", "if (print f(1)->a()) {}",
         "for (f(1)->a(); 0;) {}", "$g = fn () => f(1)->a();", "f(1)->a() or g();", "+f(1)->a();",
         "return f(1)->a();",
     ];

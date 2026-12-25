@@ -321,6 +321,13 @@ fn a_receiver_the_body_also_tests_is_not_judged() {
         "$q = match (makeUserFrom(1)->is()) { true => makeUserFrom(1)->nope(), false => 1 };",
         "makeUserFrom(1)->is() && makeUserFrom(1)->nope();",
         "makeUserFrom(1)->nl(1)?->take(makeUserFrom(1)->nope());",
+        // Printing the test's value beside it changes nothing.
+        "echo makeUserFrom(1)->name(); if (makeUserFrom(1)->is()) { echo makeUserFrom(1)->nope(); }",
+        "echo makeUserFrom(1)->is() ? makeUserFrom(1)->nope() : 1;",
+        "echo makeUserFrom(1)->is() && makeUserFrom(1)->nope();",
+        "echo 'a' . (makeUserFrom(1)->is() ? makeUserFrom(1)->nope() : 1);",
+        "echo makeUserFrom(1)->nl(1)?->take(makeUserFrom(1)->nope());",
+        "if (print makeUserFrom(1)->is()) {} elseif (makeUserFrom(1)->is()) { makeUserFrom(1)->nope(); }",
         "$r = new Repo(); if ($r->me() instanceof Magic) { $r->me()->fin()->nope(); }",
     ] {
         assert_eq!(ids(body), Vec::<&str>::new(), "{body}");
@@ -331,6 +338,25 @@ fn a_receiver_the_body_also_tests_is_not_judged() {
         ("makeUserFrom(1)->missing(); makeUserFrom(1)->name();", "call.undefined-method"),
         ("makeUserFrom(1)->self()->name(); makeUserFrom(1)->missing();", "call.undefined-method"),
         ("makeUserFrom(1)->name(); $q = makeUserFrom(1)->missing();", "call.undefined-method"),
+        // Neither is one a statement prints whole (D27).
+        ("echo makeUserFrom(1)->name(); echo makeUserFrom(1)->missing();", "call.undefined-method"),
+        ("echo makeUserFrom(1)->missing(); echo makeUserFrom(1)->name();", "call.undefined-method"),
+        ("echo makeUserFrom(1)->name(), makeUserFrom(1)->missing();", "call.undefined-method"),
+        ("echo makeUserFrom(1)->missing(), makeUserFrom(1)->name();", "call.undefined-method"),
+        ("echo (makeUserFrom(1)->name()); makeUserFrom(1)->missing();", "call.undefined-method"),
+        ("print makeUserFrom(1)->name(); makeUserFrom(1)->missing();", "call.undefined-method"),
+        (
+            "?><?= makeUserFrom(1)->name() ?><p><?= makeUserFrom(1)->missing() ?></p><?php ",
+            "call.undefined-method",
+        ),
+        (
+            "foreach ([1, 2] as $i) { echo makeUserFrom(1)->name(); } echo makeUserFrom(1)->missing();",
+            "call.undefined-method",
+        ),
+        (
+            "$g = function () { echo makeUserFrom(1)->name(); }; $g(); makeUserFrom(1)->missing();",
+            "call.undefined-method",
+        ),
         ("all(makeUserFrom(1)->missing());", "call.undefined-method"),
         ("if (makeUserFrom(2)) { makeUserFrom(1)->missing(); }", "call.undefined-method"),
     ] {
@@ -369,6 +395,40 @@ fn a_receiver_is_judged_in_the_order_php_evaluates() {
             let body = with(writer);
             assert_eq!(ids(&body), Vec::<&str>::new(), "{body}");
         }
+    }
+}
+
+/// `echo a, b` prints `a` before it evaluates `b`, and printing an object converts it.
+#[test]
+fn an_echo_operand_is_printed_before_the_next_is_evaluated() {
+    for (operands, found) in [
+        ("1, $a->get()->name()", true),
+        ("$a->get()->name(), $a", true),
+        ("$a, $a->get()->name()", false),
+        ("($a), $a->get()->name()", false),
+        ("$a->set(), $a->get()->name()", false),
+        ("1, $a->hook, $a->get()->name()", false),
+        // Printing these runs nothing, read off the syntax alone.
+        ("'a', $a->get()->name()", true),
+        ("(1), $a->get()->name()", true),
+        ("-1, +1.5, (-1), $a->get()->name()", true),
+        ("Acc::class, \\Acc::CLASS, (Acc::class), $a->get()->name()", true),
+        ("__LINE__, __FUNCTION__, (__DIR__), $a->get()->name()", true),
+        ("true, FALSE, null, (null), $a->get()->name()", true),
+        ("-1, $a, $a->get()->name()", false),
+        ("(string) $a, $a->get()->name()", false),
+        ("\"$a\", $a->get()->name()", false),
+    ] {
+        for (before, after) in [("echo ", ";"), ("?><?= ", " ?><?php ")] {
+            let body = format!("$a = new Acc(); $a->u = null; {before}{operands}{after}");
+            let expected: &[&str] = if found { &["call.on-null"] } else { &[] };
+            assert_eq!(ids(&body), expected, "{body}");
+        }
+    }
+    // Lost, though PHP throws: a variable or a constant may hold an object with a `__toString`.
+    for operand in ["$i", "PHP_EOL"] {
+        let body = format!("$a = new Acc(); $a->u = null; $i = 1; echo {operand}, $a->get()->name();");
+        assert_eq!(ids(&body), Vec::<&str>::new(), "{body}");
     }
 }
 
