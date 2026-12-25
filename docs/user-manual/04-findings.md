@@ -492,7 +492,7 @@ with too few arguments (`array_map(fn($a, $b) => 1, [1])`).
 
 ### `class.*` — a class name that resolves to nothing
 
-One id, proof layer, default surface. It fires wherever a missing class-like
+`class.undefined`, proof layer, default surface, fires wherever a missing class-like
 actually breaks the program: `new`, a static call, a class-constant or
 static-property fetch (fatal `Error`); `extends`, `implements` and `use
 <Trait>` (fatal at class load); `catch (X $e)` (the handler is silently
@@ -518,6 +518,36 @@ $client = new QueueClient();
 $ steins check src/Queue.php
 src/Queue.php:7:15: error[class.undefined]: reference to undefined class App\QueueClient — not defined in the project, not on PHP 8.5.8 (70 extensions)
 ```
+
+The family also holds three ids for a class PHP refuses to load:
+`class.abstract-unimplemented`, `class.extends-final` and
+`class.trait-property-conflict`. They need no sidecar for the classes your
+project declares. The last one reports a property that a class takes from two
+traits, or from a trait and its own body, whose declarations do not agree:
+
+```php
+<?php
+
+namespace App;
+
+trait HasId { protected int $id; }
+trait HasUuid { protected string $id; }
+
+final class User
+{
+    use HasId;
+    use HasUuid;
+}
+```
+
+```
+$ steins check src/User.php
+src/User.php:8:13: error[class.trait-property-conflict]: class App\User takes property $id from trait App\HasId and from trait App\HasUuid, and their types differ (int, string) — fatal when the class is loaded
+```
+
+PHP compares the visibility, `static`, `readonly`, the type and the default
+value, so give the two the same declaration, or keep the property in one of
+them. `insteadof` does not help: it chooses between methods only.
 
 ### `offset.*` — array reads that do not land
 
