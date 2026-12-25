@@ -1,0 +1,1 @@
+- **A warm run no longer replays a file past an edit of the class behind `C::m(...)`.** A file whose only mention of `C` was a static first-class callable, `$f = C::m(...);`, had no edge to the file declaring it, so after `C::m` was deleted the warm run missed the findings a `--no-cache` run reports.
