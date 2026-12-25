@@ -231,6 +231,13 @@ pub(crate) fn walk(
                 out.hard_class_refs.push(r);
             }
         }
+        // The callee of a static first-class callable or partial application: read, but no
+        // hard reference.
+        Node::StaticMethodPartialApplication(spa) => {
+            if let Some(StaticClass::Named(r)) = trace_static_class(spa.class) {
+                out.callable_class_refs.push(r);
+            }
+        }
         Node::ClassConstantAccess(cc) => {
             // `X::class` is a plain string since PHP 8.0 — never a hard-error site.
             let is_class_const =

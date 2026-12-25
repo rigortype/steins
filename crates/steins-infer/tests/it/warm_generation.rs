@@ -2022,3 +2022,188 @@ fn a_declared_floor_change_between_runs_equals_a_fresh_cold_run() {
         assert_eq!(reported, [1, 0, 1], "the window floor reports, a floor below it does not");
     }
 }
+
+/// How the asker reaches the callee of [`pipe_form`]'s rows.
+struct Form {
+    name: &'static str,
+    /// The callee: `ff` the function, `st` the static method or `go` the instance method.
+    callee: &'static str,
+    /// What `ask` runs ahead of the call.
+    before: &'static str,
+    /// The written call and the pipe that is the same call.
+    written: &'static str,
+    pipe: &'static str,
+}
+
+const FORMS: &[Form] = &[
+    Form { name: "function", callee: "ff", before: "", written: "ff('a')", pipe: "'a' |> ff(...)" },
+    Form { name: "static", callee: "st", before: "", written: "Lib::st('a')", pipe: "'a' |> Lib::st(...)" },
+    Form { name: "new", callee: "go", before: "", written: "(new Lib)->go('a')", pipe: "'a' |> (new Lib)->go(...)" },
+    Form { name: "local", callee: "go", before: "$o = new Lib; ", written: "$o->go('a')", pipe: "'a' |> $o->go(...)" },
+    Form { name: "parameter", callee: "go", before: "", written: "$o->go('a')", pipe: "'a' |> $o->go(...)" },
+    Form { name: "function result", callee: "go", before: "", written: "mk()->go('a')", pipe: "'a' |> mk()->go(...)" },
+    Form { name: "static result", callee: "go", before: "", written: "Made::mk()->go('a')", pipe: "'a' |> Made::mk()->go(...)" },
+    Form { name: "parent", callee: "st", before: "", written: "parent::st('a')", pipe: "'a' |> parent::st(...)" },
+    Form { name: "callable value", callee: "st", before: "$f = Lib::st(...); ", written: "$f('a')", pipe: "'a' |> $f" },
+];
+
+/// What an edit leaves of the callee: its signature, return type, throws, or nothing.
+const DECLARED: &[(&str, Option<&str>)] = &[
+    ("signature", Some("(int $s): int { return 1; }")),
+    ("return type", Some("(string $s): string { return 'a'; }")),
+    ("throws", Some("(string $s): int { throw new \\Exception(); }")),
+    ("deleted, and added back", None),
+    // The signature moves to another file.
+    ("moved", Some("(int $s): int { return 1; }")),
+];
+
+const BEFORE_EDIT: &str = "(string $s): int { return 1; }";
+
+
+/// A declaration file of one form's: the callee as `sig`, on `Lib` or on the class it
+/// inherits from.
+fn declare(form: &Form, inherited: bool, sig: Option<&str>) -> String {
+    if form.callee == "ff" {
+        return sig.map_or(String::new(), |sig| format!("function ff{sig}"));
+    }
+    let stat = if form.callee == "st" { "static " } else { "" };
+    let member =
+        sig.map_or(String::new(), |sig| format!("public {stat}function {}{sig}", form.callee));
+    format!("class {} {{ {member} }}", if inherited { "Base" } else { "Lib" })
+}
+
+/// One project holding every form, each in a namespace of its own, so none names another's
+/// callee: `ask<i>w.php` writes the call and `ask<i>p.php` pipes it, the callee declared in
+/// `lib<i>.php` (`moved<i>.php` once it moves). The forms with no method to inherit are
+/// left out where `inherited`.
+fn pipe_project(inherited: bool, edit: &str, sig: Option<&str>) -> Tree {
+    let mut tree: Tree = [("composer.json", COMPOSER_JSON), ("composer.lock", COMPOSER_LOCK)].into();
+    tree.insert("src/leaf.php", SKIP_LEAF);
+    for (i, form) in FORMS.iter().enumerate() {
+        if inherited && form.callee == "ff" {
+            continue;
+        }
+        let file = |name: &str, body: &str| {
+            let path: &'static str = format!("src/{name}.php").leak();
+            let source: &'static str =
+                format!("<?php\ndeclare(strict_types=1);\nnamespace App\\F{i};\n{body}\n").leak();
+            (path, source)
+        };
+        let moved = edit == "moved";
+        let decl = declare(form, inherited, sig);
+        tree.extend([file(&format!("{}{i}", if moved { "moved" } else { "lib" }), &decl)]);
+        if inherited {
+            tree.extend([file(&format!("sub{i}"), "class Lib extends Base {}")]);
+        }
+        if form.name == "function result" {
+            tree.extend([file(&format!("mk{i}"), "function mk(): Lib { return new Lib; }")]);
+        }
+        if form.name == "static result" {
+            let made = "class Made { static function mk(): Lib { return new Lib; } }";
+            tree.extend([file(&format!("mk{i}"), made)]);
+        }
+        tree.extend([file(&format!("sq{i}"), "function sq(int $x): void {}")]);
+        for (side, call) in [("w", form.written), ("p", form.pipe)] {
+            let body = format!("{}$r = {call}; sq($r);", form.before);
+            let param = if form.name == "parameter" { "Lib $o" } else { "" };
+            let name = format!("ask{i}{side}");
+            let function =
+                format!("/** @throws void */ function {name}({param}): void {{ {body} }}");
+            let asker = if form.name == "parent" {
+                format!("final class K{side} extends Lib {{ public {function} }}")
+            } else {
+                function
+            };
+            tree.extend([file(&format!("ask{i}{side}"), &asker)]);
+        }
+    }
+    tree
+}
+
+/// A pipe's call is followed by a replay as the written call is: for each form of right
+/// operand and each edit of its callee, there and back, the warm run reports what a fresh
+/// one does, with some file replayed, and each pipe reports as many findings as the written
+/// call. `C::m(...)` named its class to nothing, so a file whose only mention of `C` it was
+/// replayed, piped or not.
+#[test]
+fn a_replay_follows_a_pipes_call_as_it_follows_the_written_one() {
+    if !spawn_or_skip("a_replay_follows_a_pipes_call_as_it_follows_the_written_one") {
+        return;
+    }
+    let mut failed: Vec<String> = Vec::new();
+    let mut moved: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for inherited in [false, true] {
+        for (edit, sig) in DECLARED {
+            let (before, after) =
+                (pipe_project(inherited, "", Some(BEFORE_EDIT)), pipe_project(inherited, edit, *sig));
+            for (way, from, to) in [("there", &before, &after), ("back", &after, &before)] {
+                let name = format!("inherited={inherited} {edit} {way}");
+                let counts = replayed(&name, from, to, &mut failed);
+                for (i, form) in FORMS.iter().enumerate() {
+                    let of = |side: &str| counts.get(&format!("ask{i}{side}.php")).copied();
+                    let (written, pipe) = (of("w"), of("p"));
+                    if written.is_some_and(|(a, b)| a != b) {
+                        moved.insert(edit);
+                    }
+                    if written != pipe {
+                        failed.push(format!(
+                            "{name} {}: written {written:?}, pipe {pipe:?}",
+                            form.name
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    // No edit is vacuous: each moves what some asker reports.
+    assert_eq!(moved.len(), DECLARED.len(), "{moved:?}");
+}
+
+/// A cold run over `from`, the edit, a warm run over `to`: how many findings each asking
+/// file has on each side. A warm run that differs from a fresh one, or replays nothing, is
+/// pushed onto `failed`.
+fn replayed(
+    name: &str,
+    from: &Tree,
+    to: &Tree,
+    failed: &mut Vec<String>,
+) -> std::collections::BTreeMap<String, (usize, usize)> {
+    let tmp = TempDir::new("pipe-row");
+    let write = |tree: &Tree| -> Vec<PathBuf> {
+        for (path, body) in tree {
+            let path = tmp.dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            rewrite(&path, body);
+        }
+        tree.keys().filter(|path| path.ends_with(".php")).map(|p| tmp.dir.join(p)).collect()
+    };
+    let cold = run(&tmp.dir, &tmp.dir, &write(from));
+    for path in from.keys().filter(|path| !to.contains_key(*path)) {
+        std::fs::remove_file(tmp.dir.join(path)).unwrap();
+    }
+    let files = write(to);
+    let warm = run(&tmp.dir, &tmp.dir, &files);
+    let store = TempDir::new("pipe-row-fresh");
+    let fresh = run(&tmp.dir, &store.dir, &files);
+    let mut counts = std::collections::BTreeMap::new();
+    for path in from.keys().filter(|path| path.starts_with("src/ask")) {
+        let at = |findings: &[Diagnostic]| {
+            // An escaping throw is reported at its origin, naming the asker.
+            let asker = format!("{}()", &path["src/".len()..path.len() - ".php".len()]);
+            let of = |d: &&Diagnostic| {
+                (d.path.ends_with(*path) || d.message.contains(&asker))
+                    && !d.id.starts_with("untyped.")
+            };
+            findings.iter().filter(of).count()
+        };
+        counts.insert(path["src/".len()..].to_owned(), (at(&cold.findings), at(&fresh.findings)));
+    }
+    if warm.report.walk.replayed == 0 {
+        failed.push(format!("{name}: nothing replayed"));
+    }
+    if canon(warm.findings) != canon(fresh.findings) {
+        failed.push(format!("{name}: STALE, fresh {counts:?}"));
+    }
+    counts
+}

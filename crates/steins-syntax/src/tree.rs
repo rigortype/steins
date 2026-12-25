@@ -85,6 +85,8 @@ pub struct SourceTree {
     /// Class references at the positions that break at run time (ADR-0049 §5 / S4,
     /// widened by issue #182), read by the `class.undefined` per-file pass.
     hard_class_refs: Vec<NameRef>,
+    /// See [`Self::callable_class_refs`].
+    callable_class_refs: Vec<NameRef>,
     // member absence (ADR-0078, issue #197)
     /// Every property name written anywhere in this file, and whether any write
     /// went through a computed name. See [`SourceTree::property_write_names`].
@@ -355,6 +357,7 @@ impl SourceTree {
             array_literal_sites,
             operand_sites,
             hard_class_refs: lowered.hard_class_refs,
+            callable_class_refs: lowered.callable_class_refs,
             // member absence (ADR-0078, issue #197)
             property_writes: lowered.property_writes,
             // end member absence (ADR-0078, issue #197)
@@ -465,6 +468,15 @@ impl SourceTree {
     #[must_use]
     pub fn hard_class_refs(&self) -> &[NameRef] {
         &self.hard_class_refs
+    }
+
+    /// The classes named by a static method taken as a value, `C::m(...)` or a partial
+    /// application `C::m(?)`, a pipe's right operand included. What the file reads of them,
+    /// as for [`Self::hard_class_refs`], which does not list them: taking the callable is
+    /// no `class.undefined` position.
+    #[must_use]
+    pub fn callable_class_refs(&self) -> &[NameRef] {
+        &self.callable_class_refs
     }
 
     /// Every global constant declaration the file makes (ADR-0078, issue #198): `const FOO`
@@ -897,6 +909,8 @@ pub(crate) struct Lowered {
     pub(crate) preg_flag_const_aliased: bool,
     /// Issue #182 / ADR-0049 §5/S4: see [`SourceTree::hard_class_refs`].
     pub(crate) hard_class_refs: Vec<NameRef>,
+    /// See [`SourceTree::callable_class_refs`].
+    pub(crate) callable_class_refs: Vec<NameRef>,
     // member absence (ADR-0078, issue #197)
     pub(crate) property_writes: PropertyWrites,
     // end member absence (ADR-0078, issue #197)

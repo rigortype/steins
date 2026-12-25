@@ -164,6 +164,7 @@
 //!
 //! `footprint(F)` is a projection of F's loaded trace IR — never a walk, and no
 //! new persistence: statically-named function references, `hard_class_refs`,
+//! `callable_class_refs` (the `C` of `C::m(...)`),
 //! `const_refs`, the `class_alias` ends, and the **type expressions** of F's
 //! comments. Names are normalized the way the index keys them, and every
 //! spelling a resolution *could* take is emitted, not just the one it takes
@@ -847,7 +848,8 @@ fn footprint(tree: &SourceTree, sink: &mut dyn FnMut(&str)) {
             emit("s:", &name.to_ascii_lowercase(), sink);
         }
     }
-    for r in tree.hard_class_refs() {
+    // `X::m(...)` names its class as `X::m()` does and is no hard reference.
+    for r in tree.hard_class_refs().iter().chain(tree.callable_class_refs()) {
         emit("c:", &tree.resolve_class_fqn(r).to_ascii_lowercase(), sink);
     }
     // A literal `class_alias('target', 'alias')` names both ends in string
