@@ -59,6 +59,7 @@ pub(crate) fn creation_call(cref: &ClosureRef, span: Span) -> Option<CallExpr> {
         span,
         arg_conds: Vec::new(),
         dynamic_callee: None,
+        receiver_call: None,
     })
 }
 

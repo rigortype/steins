@@ -1182,6 +1182,8 @@ pub(crate) fn header_of(exprs: &[&Expression<'_>]) -> Header {
     };
     let mut stmt = stmt;
     lower_pipe::beside(&mut stmt, exprs, StmtKind::clone);
+    // A header's kind spells no call, so none of its calls is one it would have spelled.
+    stmt.read_sets_mut().for_each(|r| r.own.clear());
     Header { span, eval: Some(Box::new(stmt)) }
 }
 
@@ -2134,7 +2136,7 @@ fn offset_write_invalidation(
 /// increment as an opaque entry — `$x = ($s = 'bar')`, `$x = $s++`,
 /// `strlen($s = 'zz')`. The walk applies no nested assignment expression, so a
 /// name missing here keeps its pre-statement value past the statement.
-fn expr_invalidation(e: &Expression<'_>) -> Vec<InvalidatedVar> {
+pub(crate) fn expr_invalidation(e: &Expression<'_>) -> Vec<InvalidatedVar> {
     let mut invalidated = call_invalidation(&Node::Expression(e));
     note_embedded_writes(&Node::Expression(e), &mut invalidated);
     invalidated

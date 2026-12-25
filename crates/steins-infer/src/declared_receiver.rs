@@ -17,7 +17,7 @@ use crate::fold::Folder;
 use crate::{
     CALL_ON_NON_OBJECT_ID, CALL_UNDEFINED_METHOD_ID, PHPDOC_UNDEFINED_METHOD_ID,
 };
-use crate::absence::{ChainWalk, magic_obstacles_in_reach, walk_method_chain};
+use crate::absence::{ChainWalk, magic_obstacle_in_reach, walk_method_chain};
 
 // ---------------------------------------------------------------------------
 // The declared-receiver lane (ADR-0049 §8 / S6), routed by minimum stratum
@@ -233,7 +233,7 @@ fn candidate_walk(
     method: &str,
     magic: Option<&str>,
 ) -> ChainWalk {
-    if !magic_obstacles_in_reach(cx, name).is_empty() {
+    if magic_obstacle_in_reach(cx, name) {
         return ChainWalk::Unknown;
     }
     walk_method_chain(cx, file, cd, name, method, magic, None)

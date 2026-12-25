@@ -26,7 +26,7 @@ use steins_syntax::{Header, ReadKind, Span, Stmt, StmtKind};
 
 use crate::declared_never::{any_declared_never, declared_never, unlowered_declared_never};
 use crate::env::{Known, Store};
-use crate::stmt_calls::call_at;
+use crate::stmt_calls::call_of;
 use crate::walk::WalkCx;
 
 /// Where a statement may be left, on a condition or a declaration the walk did not decide.
@@ -92,7 +92,7 @@ fn never_calls<'a>(
     calls()
         .filter(move |p| {
             // A `new` the statement's kind spells is in no list.
-            call_at(w, stmt, p)
+            call_of(w, stmt, p)
                 .or_else(|| stmt.kind.own_calls().into_iter().find(|c| c.span == p.span))
                 .map_or_else(
                     || unlowered_declared_never(w, p.span, env, store),

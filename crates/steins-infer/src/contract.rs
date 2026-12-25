@@ -163,6 +163,7 @@ pub(crate) enum CArg {
 }
 
 /// The `@param`/`@return` phpdoc envelopes parsed off one declaration's docblock.
+#[derive(Clone)]
 pub(crate) struct Envelopes {
     /// Parameter name (no `$`) → declared phpdoc type.
     pub(crate) params: Vec<(String, PType)>,
@@ -181,6 +182,7 @@ pub(crate) struct Envelopes {
 }
 
 /// One `@phpstan-assert[-if-true|-if-false] [!]<type> $param` spec (Feature D).
+#[derive(Clone)]
 pub(crate) struct AssertSpec {
     /// Target parameter name (no `$`).
     pub(crate) param: String,
@@ -1006,7 +1008,46 @@ fn parse_envelopes_under(
     docblock: Option<&str>,
     view: &dyn Fn(TemplateShadow) -> TemplateShadow,
 ) -> Option<Envelopes> {
-    let text = docblock?;
+    let parsed = parsed_envelopes(docblock?);
+    let (env, templates) = parsed.as_deref()?;
+    let mut env = env.clone();
+    // Shadow this declaration's own `@template` names (issue #5); a member-check
+    // site additionally applies the enclosing class-like's class-level templates
+    // (idempotent second stage).
+    if !templates.is_empty() {
+        env.shadow_templates(&view(templates.clone()));
+    }
+    Some(env)
+}
+
+/// The envelopes a docblock's tags write and its `@template` names, `None` for a docblock that
+/// writes no envelope. A function of the text alone, asked at every call of what it documents,
+/// so it is memoized as [`alias_decls_of`] is, by the text's address, length and a copy.
+type ParsedEnvelopes = Option<std::rc::Rc<(Envelopes, TemplateShadow)>>;
+
+fn parsed_envelopes(text: &str) -> ParsedEnvelopes {
+    type Memo = HashMap<(usize, usize), (Box<str>, ParsedEnvelopes)>;
+    thread_local! {
+        static MEMO: std::cell::RefCell<Memo> = std::cell::RefCell::default();
+    }
+    let key = (text.as_ptr() as usize, text.len());
+    if let Some(hit) = MEMO.with_borrow(|m| {
+        m.get(&key).filter(|(seen, _)| &**seen == text).map(|(_, parsed)| parsed.clone())
+    }) {
+        return hit;
+    }
+    let parsed = parse_envelope_tags(text)
+        .map(|env| std::rc::Rc::new((env, template_names_of(Some(text)))));
+    MEMO.with_borrow_mut(|m| {
+        if m.len() >= 256 {
+            m.clear(); // a bound on what a long-lived thread keeps.
+        }
+        m.insert(key, (text.into(), parsed.clone()));
+    });
+    parsed
+}
+
+fn parse_envelope_tags(text: &str) -> Option<Envelopes> {
     // A `@phpstan-`/`@psalm-` prefixed tag overrides the plain one for the same
     // target (PHPStan precedence; ADR-0029): a later prefixed tag wins, a plain
     // one never displaces a prefixed one.
@@ -1078,12 +1119,7 @@ fn parse_envelopes_under(
     if !(!params.is_empty() || ret.is_some() || !assert_params.is_empty()) {
         return None;
     }
-    let mut env = Envelopes { params, ret, assert_params, asserts };
-    // Shadow this declaration's own `@template` names (issue #5); a member-check
-    // site additionally applies the enclosing class-like's class-level templates
-    // (idempotent second stage).
-    env.shadow_templates(&view(template_names_of(Some(text))));
-    Some(env)
+    Some(Envelopes { params, ret, assert_params, asserts })
 }
 
 /// Parse one tag's type text into a phpdoc [`PType`], or `None` on a parse error

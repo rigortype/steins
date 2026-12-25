@@ -207,6 +207,9 @@ impl SourceTree {
         // Where the function-like bodies are, for `$GLOBALS['lit']` (issue #902).
         let _bodies = crate::lower_globals::FunctionBodies::enter(&Node::Program(program));
 
+        // Which receivers of the member calls below their body also tests (ADR-0109 §5).
+        let _tested = crate::lower_tested::Scope::enter(program, source);
+
         // Namespace contexts (name + `use` imports) and their byte regions, so every
         // declaration/reference resolves in the right scope.
         let (contexts, regions) = build_contexts(program);

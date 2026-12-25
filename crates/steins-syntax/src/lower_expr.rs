@@ -54,6 +54,7 @@ pub(crate) fn lower_call(c: &FunctionCall<'_>) -> CallExpr {
         span: to_span(c.span()),
         arg_conds,
         dynamic_callee,
+        receiver_call: None,
     }
 }
 
@@ -112,6 +113,7 @@ pub(crate) fn first_class_function_ref(function: &Expression<'_>, span: Span) ->
         span,
         arg_conds: Vec::new(),
         dynamic_callee: None,
+        receiver_call: None,
     }
 }
 
@@ -561,7 +563,7 @@ pub(crate) fn lower_method_call(object: &Expression<'_>, selector: &ClassLikeMem
     let receiver = trace_method_callee(object, selector, nullsafe);
     let LoweredArgs { args, named_args, has_spread, positional_only, arg_conds } =
         lower_argument_list(list);
-    CallExpr { callee: None, callee_ref: None, receiver, args, named_args, has_spread, positional_only, span, arg_conds, dynamic_callee: None }
+    CallExpr { callee: None, callee_ref: None, receiver, args, named_args, has_spread, positional_only, span, arg_conds, dynamic_callee: None, receiver_call: None }
 }
 
 /// Lower a static method call into a [`CallExpr`].
@@ -569,7 +571,7 @@ pub(crate) fn lower_static_call(class: &Expression<'_>, selector: &ClassLikeMemb
     let receiver = trace_static_callee(class, selector);
     let LoweredArgs { args, named_args, has_spread, positional_only, arg_conds } =
         lower_argument_list(list);
-    CallExpr { callee: None, callee_ref: None, receiver, args, named_args, has_spread, positional_only, span, arg_conds, dynamic_callee: None }
+    CallExpr { callee: None, callee_ref: None, receiver, args, named_args, has_spread, positional_only, span, arg_conds, dynamic_callee: None, receiver_call: None }
 }
 
 /// Lower a method/static call written in **value** position to
@@ -615,6 +617,7 @@ pub(crate) fn first_class_method_ref(
         span,
         arg_conds: Vec::new(),
         dynamic_callee: None,
+        receiver_call: None,
     }
 }
 
@@ -636,6 +639,7 @@ pub(crate) fn first_class_static_ref(
         span,
         arg_conds: Vec::new(),
         dynamic_callee: None,
+        receiver_call: None,
     }
 }
 
@@ -666,6 +670,7 @@ pub(crate) fn lower_construct_call(inst: &Instantiation<'_>) -> Option<CallExpr>
         span: to_span(inst.span()),
         arg_conds,
         dynamic_callee: None,
+        receiver_call: None,
     })
 }
 

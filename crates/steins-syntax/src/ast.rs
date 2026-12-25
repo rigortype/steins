@@ -3046,6 +3046,11 @@ pub struct CallExpr {
     /// for every other call and every other dynamic callee. The receiver stays
     /// [`Callee::Dynamic`], so each reader that treats it as opaque still does.
     pub dynamic_callee: Option<ArgValue>,
+    /// The receiver of a member call [`Self::receiver`] leaves [`Callee::Dynamic`] because
+    /// it is itself a call (ADR-0109 §5, issue #945). Filled on the calls of
+    /// [`Scope::method_calls`] and on the call a pipe is ([`ReadSet::calls`]), nowhere else;
+    /// the effect, purity and throw lanes do not read it.
+    pub receiver_call: Option<Box<ReceiverCall>>,
 }
 
 impl CallExpr {
@@ -3054,6 +3059,66 @@ impl CallExpr {
     #[must_use]
     pub fn arg_cond(&self, pos: usize) -> Option<&CondExpr> {
         self.arg_conds.get(pos)?.as_ref()
+    }
+}
+
+/// The reserved local [`ReceiverCall::bind`] assigns. A NUL never appears in a variable name
+/// the source spells, so it collides with none.
+pub const RECEIVER_SLOT: &str = "\0receiver";
+
+/// `e` in `e->m(…)` where `e` is a call: the assignment that would bind it, and what `m` is
+/// called with (ADR-0109 §5). Which calls have one is tabled on `lower_receiver`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct ReceiverCall {
+    /// The span of `e`, the call.
+    pub span: Span,
+    /// Where `e` is `d->n(…)` with `d` a call too, the span of `d`: the assignment then calls
+    /// `n` on [`RECEIVER_SLOT`], which must hold `d` first (the record of the call at `span`).
+    pub under: Option<Span>,
+    pub method: String,
+    /// The `?->` form.
+    pub nullsafe: bool,
+    /// Whether the statement runs code before `e` is entered, in what it writes left of `e` or
+    /// in `e`'s arguments (past [`Self::under`], where there is one): code that may have
+    /// written what `e` reads.
+    pub after_code: bool,
+    /// What `$slot = e;` holds beside the call, which the scope or the tree already keeps:
+    /// the fields of [`Stmt`] of the same names.
+    pub(crate) extent: Span,
+    pub(crate) value: ArgValue,
+    pub(crate) invalidated: Vec<InvalidatedVar>,
+    pub(crate) runs: Runs,
+    pub(crate) uses: Option<Box<LocalUses>>,
+    pub(crate) unspelled: Option<Vec<String>>,
+    pub(crate) writes_through: Option<Vec<String>>,
+    pub(crate) has_terminator: bool,
+    pub(crate) inner_exit: bool,
+    pub(crate) suspends: bool,
+}
+
+impl ReceiverCall {
+    /// `$slot = e;`, a [`StmtKind::Assign`]. `call` is `e`: the lowered call at
+    /// [`Self::span`], made on the slot where there is a [`Self::under`].
+    #[must_use]
+    pub fn bind(&self, call: CallExpr) -> Stmt {
+        let kind = StmtKind::Assign {
+            var: RECEIVER_SLOT.to_owned(),
+            value: self.value.clone(),
+            span: self.span,
+            call: Some(call),
+        };
+        Stmt {
+            span: self.extent,
+            runs: self.runs.clone(),
+            uses: self.uses.clone(),
+            unspelled: self.unspelled.clone().map(Box::new),
+            writes_through: self.writes_through.clone().map(Box::new),
+            has_terminator: self.has_terminator,
+            inner_exit: self.inner_exit,
+            suspends: self.suspends,
+            ..Stmt::lowered(kind, self.invalidated.clone())
+        }
     }
 }
 
@@ -4315,6 +4380,13 @@ impl Stmt {
         }
     }
 
+    /// A statement of `kind` at `span` that carries nothing beside them, for a walk that
+    /// judges a statement the source does not write.
+    #[must_use]
+    pub fn of_kind(kind: StmtKind, span: Span) -> Stmt {
+        Stmt { span, ..Stmt::lowered(kind, Vec::new()) }
+    }
+
     /// The positions in [`Self::read_positions`], empty where there are none.
     #[must_use]
     pub fn read_positions(&self) -> &[ReadPosition] {
@@ -4328,6 +4400,13 @@ impl Stmt {
     #[must_use]
     pub fn read_calls(&self) -> &[CallExpr] {
         self.read_positions.as_deref().map_or(&[], |r| r.calls.as_slice())
+    }
+
+    /// The spans of the member calls this statement's kind would spell were their receiver
+    /// not a call ([`ReadSet::own`]).
+    #[must_use]
+    pub fn own_member_calls(&self) -> &[Span] {
+        self.read_positions.as_deref().map_or(&[], |r| r.own.as_slice())
     }
 
     /// The read sets of this statement and of the one beside it ([`Self::piped`]).
@@ -4437,6 +4516,10 @@ impl Header {
 pub struct ReadSet {
     pub positions: Vec<ReadPosition>,
     pub calls: Vec<CallExpr>,
+    /// The positions that would be the kind's own call ([`StmtKind::own_calls`]) were their
+    /// receiver not a call ([`CallExpr::receiver_call`]): `f()->m();`, `$x = f()->m();`,
+    /// `return f()->m();`, an `echo` operand.
+    pub own: Vec<Span>,
 }
 
 /// A statement or header that evaluates a pipe `|>`, read the second time: each pipe as the

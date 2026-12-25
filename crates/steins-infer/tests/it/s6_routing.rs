@@ -341,16 +341,16 @@ function f(User|Guest $v): void {
 }
 
 #[test]
-fn a_return_typed_call_receiver_is_still_silent() {
-    // Deferred: `mk()->m()` has no [`Receiver`] representation — the trace lowers
-    // it to `Callee::Dynamic` — so admitting it is a syntax-crate change (a new
-    // receiver variant plus every match on it), not a widening of this lane.
+fn a_return_typed_call_receiver_is_the_variable_it_would_bind() {
+    // `mk()->m()` is judged as `$v = mk(); $v->m()` (ADR-0109 §5).
     let src = "<?php
 final class Guest { public function guestId(): int { return 1; } }
 function mk(): Guest { return new Guest(); }
 function f(): void { mk()->nope(); }
 ";
-    assert!(lane(src).is_empty(), "{:?}", lane(src));
+    let (id, d) = routed(src).expect("the declared return must fire");
+    assert_eq!(id, CALL_UNDEFINED_METHOD_ID, "{}", d.message);
+    assert!(d.message.contains("declared receiver mk()"), "{}", d.message);
 }
 
 #[test]

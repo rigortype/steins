@@ -163,10 +163,34 @@ pub(crate) enum ChainWalk {
 /// The visited set is the cycle guard: `@mixin`-into-`@mixin` cycles (and the
 /// diamond an interface list makes) terminate after one visit per class-like.
 pub(crate) fn magic_obstacles_in_reach(cx: &Cx, start_fqn: &str) -> Vec<MagicObstacle> {
-    if !cx.index.has_magic_obstacles() {
-        return Vec::new(); // a project spelling none of the tags pays nothing.
-    }
     let mut out: Vec<MagicObstacle> = Vec::new();
+    each_magic_obstacle_class(cx, start_fqn, |records| {
+        out.extend(records.iter().cloned());
+        true
+    });
+    out
+}
+
+/// Whether [`magic_obstacles_in_reach`] lists any: the walk ends at the first, and copies none
+/// (a class with hundreds of `@method` tags is asked about at every call).
+pub(crate) fn magic_obstacle_in_reach(cx: &Cx, start_fqn: &str) -> bool {
+    let mut found = false;
+    each_magic_obstacle_class(cx, start_fqn, |records| {
+        found |= !records.is_empty();
+        !found
+    });
+    found
+}
+
+/// The obstacle records of each class-like in the reach, until `visit` answers `false`.
+fn each_magic_obstacle_class(
+    cx: &Cx,
+    start_fqn: &str,
+    mut visit: impl FnMut(&[MagicObstacle]) -> bool,
+) {
+    if !cx.index.has_magic_obstacles() {
+        return; // a project spelling none of the tags pays nothing.
+    }
     let mut seen: HashSet<String> = HashSet::new();
     let mut stack: Vec<String> = vec![start_fqn.to_owned()];
     while let Some(fqn) = stack.pop() {
@@ -174,12 +198,11 @@ pub(crate) fn magic_obstacles_in_reach(cx: &Cx, start_fqn: &str) -> Vec<MagicObs
             continue;
         }
         let Some((file, cd)) = cx.find_class(&fqn) else { continue };
-        for rec in cx.index.magic_obstacles_of(&cd.fqn) {
-            if let Some(target) = &rec.mixin_target {
-                stack.push(target.clone());
-            }
-            out.push(rec.clone());
+        let records = cx.index.magic_obstacles_of(&cd.fqn);
+        if !visit(records) {
+            return;
         }
+        stack.extend(records.iter().filter_map(|r| r.mixin_target.clone()));
         let tree = cx.units[file].tree;
         for r in cd.parent.iter().chain(cd.implements.iter()) {
             stack.push(tree.resolve_class_fqn(r));
@@ -189,7 +212,6 @@ pub(crate) fn magic_obstacles_in_reach(cx: &Cx, start_fqn: &str) -> Vec<MagicObs
             stack.push(td.fqn.clone());
         }
     }
-    out
 }
 
 /// Walk `start_fqn`'s parent chain proving the method's *absence* under complete
@@ -210,7 +232,7 @@ pub(crate) fn enumerate_method_chain(cx: &Cx, start_fqn: &str, method: &str, kin
     // The records are the reified decline: nothing in this slice reports them, but
     // they are what a `doctor` posture will count and what a plugin pack will
     // discharge member by member (ADR-0049 A14).
-    if !magic_obstacles_in_reach(cx, start_fqn).is_empty() {
+    if magic_obstacle_in_reach(cx, start_fqn) {
         return ChainWalk::Unknown;
     }
     // Leg (b)/(f)/(i): the start must resolve to a UNIQUE project declaration.
@@ -684,7 +706,7 @@ fn enumerate_property_chain_outcome(
     // index cannot enumerate them. This is the leg that keeps the Eloquent shape
     // silent, and it is reused verbatim — the same records, the same reach walk, the
     // same discharge channel a plugin pack will open member by member.
-    if !magic_obstacles_in_reach(cx, start_fqn).is_empty() {
+    if magic_obstacle_in_reach(cx, start_fqn) {
         return PropertyChainOutcome::Unknown;
     }
     let Some((file, cd)) = cx.find_class(start_fqn) else {
@@ -811,7 +833,7 @@ fn descendant_property(
     cd: &ClassDecl,
     prop: &str,
 ) -> Held {
-    if !magic_obstacles_in_reach(cx, &cd.fqn).is_empty() {
+    if magic_obstacle_in_reach(cx, &cd.fqn) {
         return Held::Unknown;
     }
     let chain = match walk_property_chain(cx, file, cd, &cd.fqn, prop) {
@@ -891,7 +913,7 @@ impl MemberLadder for PropertyLadder<'_, '_> {
         matches!(outcome, PropertyChainOutcome::Declared)
     }
     fn anchor_clear(&mut self, cx: &Cx, fqn: &str) -> bool {
-        magic_obstacles_in_reach(cx, fqn).is_empty()
+        !magic_obstacle_in_reach(cx, fqn)
             && cx.find_class(fqn).is_some_and(|(_, cd)| !redammed(cx, cd.conditional))
             && self.folder.boot_surface_class_like(fqn) == Some(false)
     }
@@ -1132,7 +1154,7 @@ fn enumerate_const_reach(cx: &Cx, start_fqn: &str, name: &str) -> Option<ConstRe
     // a `@property`/`@method` tag cannot make `C::K` resolve — so this leg is pure
     // over-silence, taken for the same reason `string.non-stringable` takes it: ONE
     // enumerability rule, not a second laxer one that happens to be sound here.
-    if !magic_obstacles_in_reach(cx, start_fqn).is_empty() {
+    if magic_obstacle_in_reach(cx, start_fqn) {
         return None;
     }
     let mut reach = ConstReach { fqns: Vec::new(), width: 0, any_conditional: false };

@@ -191,6 +191,7 @@ mod property_hook_bodies;
 mod property_maybe_undefined;
 mod pure_expr_stmt;
 mod readonly_clone_window;
+mod receiver_call;
 mod receiver_non_class_arms;
 mod ref_bindings;
 mod reference_suite_pins;

@@ -564,6 +564,7 @@ fn synth_function_call(call: &CallExpr, nameref: &NameRef) -> CallExpr {
         span: call.span,
         arg_conds: call.arg_conds.clone(),
         dynamic_callee: None,
+        receiver_call: None,
     }
 }
 

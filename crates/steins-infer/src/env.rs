@@ -1665,6 +1665,15 @@ impl Store {
         }
     }
 
+    /// Sweep the non-readonly props and the carries of every object, escaped or not: code that
+    /// was handed any of them has run and the store does not say which.
+    pub(crate) fn sweep_every_object(&mut self) {
+        for o in self.heap.values_mut() {
+            o.sweep_nonreadonly();
+            o.sweep_targs();
+        }
+    }
+
     /// Sweep every escaped object's non-readonly props (an unknown call ran that may
     /// mutate any escaped object). Non-escaped objects survive (ADR-0036 payoff).
     pub(crate) fn sweep_escaped(&mut self) {
