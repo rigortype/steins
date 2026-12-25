@@ -56,7 +56,24 @@
 //! | the depth bound | the depth it began at |
 //! | a callee it was itself reached from | the rest of the call tree in progress |
 //!
+//! # A fresh tree inside a live one
+//!
+//! A fold's argument and a returned expression resolve their calls with no [`Descent`]
+//! threaded to them, so such a call starts a descent tree of its own, with an empty memo,
+//! while the tree it is written in is still open. Several roads read one such call (the
+//! fold, the transfer rung, its fact reads), and each goes on to the next as long as none
+//! answers: `return strtoupper(strtolower(a1($x)))` asks for `a1($x)` several times, and a
+//! chain of `n` such links cost that to the `n`-th power once the bound cut its end.
+//!
+//! So a tree begun inside another is answered once ([`SummaryWalks::fresh`]) for a key, a
+//! gate, a depth and a binding site, and asked again it replays its summary and its
+//! findings, which a walk from an empty memo would have made again. The answers end with
+//! the outermost tree, except those of a walk that binds nothing. A call tree therefore
+//! makes at most one such tree per binding site, key and depth, however many folds a link
+//! has; a tree makes one descent per key.
+//!
 //! [`descend`]: super::descend
+//! [`Descent`]: crate::env::Descent
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -72,15 +89,32 @@ use crate::env::{
 };
 use crate::fold::Folder;
 use crate::liveness;
+use crate::project::Diagnostic;
 use crate::walk::analyze_scope;
 
 /// A callee a descent is inside of: its file (a closure's name is its offset, which two
 /// files share) and its binding key.
 pub(super) type Frame = (usize, BindingKey);
 
-/// What a walk was asked: the callee, and whether the fact-liveness gate was off (ADR-0110
-/// §2.3), under which a body may answer more.
-type Question = (Frame, bool);
+/// What a walk was asked.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Question {
+    callee: Frame,
+    /// Whether the fact-liveness gate was off (ADR-0110 §2.3), under which a body may
+    /// answer more.
+    gate_off: bool,
+    /// What a fresh tree has beyond its key; `None` for a walk that binds nothing.
+    entry: Option<Entry>,
+}
+
+/// What the findings and the store of a fresh tree say that its key does not.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct Entry {
+    /// The binding site its findings name.
+    pub(super) provenance: String,
+    /// Whether the seeded `$this` is reachable from elsewhere.
+    pub(super) this_escaped: Option<bool>,
+}
 
 /// The answers of the summary-only walks one file's walk has made.
 #[derive(Default)]
@@ -99,6 +133,8 @@ struct Walks {
 #[derive(Clone)]
 struct Answer {
     summary: Option<ReturnSummary>,
+    /// What a fresh tree reported. A walk that binds nothing reports nothing.
+    findings: Vec<Diagnostic>,
     /// Whether the gate forgot a fact in the walk, which a replay has to say again.
     forgot: bool,
 }
@@ -152,6 +188,7 @@ impl SummaryWalks {
         let mut walks = self.0.borrow_mut();
         if walks.open.is_empty() {
             walks.tree.clear();
+            walks.kept.retain(|question, _| question.entry.is_none());
             walks.reach = Reach::default();
         }
         if depth > MAX_BINDING_DEPTH {
@@ -172,6 +209,52 @@ impl SummaryWalks {
         let answer = walk();
         self.0.borrow_mut().open.pop();
         answer
+    }
+
+    /// Whether a tree is in progress, so that one begun now is inside it.
+    pub(super) fn in_a_tree(&self) -> bool {
+        !self.0.borrow().open.is_empty()
+    }
+
+    /// The answer of a fresh tree inside a live one: `walk` made once, with a sink of its
+    /// own, and replayed into `out` whenever it is asked again.
+    pub(super) fn fresh(
+        &self,
+        callee: Frame,
+        entry: Entry,
+        depth: usize,
+        out: &mut Vec<Diagnostic>,
+        walk: impl FnOnce(&mut Vec<Diagnostic>) -> Option<ReturnSummary>,
+    ) -> Option<ReturnSummary> {
+        let question =
+            Question { callee, gate_off: liveness::gate_is_off(), entry: Some(entry) };
+        self.answer(question, depth, out, walk)
+    }
+
+    /// Recall the answer to `question`, or make it with `walk` and keep it. The findings are
+    /// `out`'s either way.
+    fn answer(
+        &self,
+        question: Question,
+        depth: usize,
+        out: &mut Vec<Diagnostic>,
+        walk: impl FnOnce(&mut Vec<Diagnostic>) -> Option<ReturnSummary>,
+    ) -> Option<ReturnSummary> {
+        let answer = self.recall(&question, depth).unwrap_or_else(|| {
+            let (outer, position) = self.enter();
+            let mut findings = Vec::new();
+            let (summary, forgot) = self.within(question.callee.clone(), || {
+                liveness::watched(|| walk(&mut findings))
+            });
+            let answer = Answer { summary, findings, forgot };
+            self.leave(question, outer, depth, position, answer.clone());
+            answer
+        });
+        if answer.forgot {
+            liveness::note_forgot();
+        }
+        out.extend(answer.findings);
+        answer.summary
     }
 
     fn recall(&self, question: &Question, depth: usize) -> Option<Answer> {
@@ -296,26 +379,20 @@ pub(super) fn summary_walk(
     depth: usize,
     descent: Option<&mut Descent<'_>>,
 ) -> Option<ReturnSummary> {
-    let question = (callee, liveness::gate_is_off());
-    if let Some(answer) = walks.recall(&question, depth) {
-        if answer.forgot {
-            liveness::note_forgot();
+    let question = Question { callee, gate_off: liveness::gate_is_off(), entry: None };
+    let key = question.callee.1.clone();
+    walks.answer(question, depth, &mut Vec::new(), |_| {
+        if counts_its_arguments(cx, callee_scope) {
+            return None;
         }
-        return answer.summary;
-    }
-    if counts_its_arguments(cx, callee_scope) {
-        return None;
-    }
-    let mut own_stack = Vec::new();
-    let stack = descent.map_or(&mut own_stack, |d| &mut *d.stack);
-    stack.push(question.0.1.clone());
-    let (outer, position) = walks.enter();
-    // A memo of its own: a descent made here reports nothing, so it must not stand for one
-    // the caller's walk makes, whose findings a hit would not raise again.
-    let mut memo = HashMap::new();
-    let (mut exits, mut discarded): (Vec<ExitContribution>, _) = (Vec::new(), Vec::new());
-    let child = Descent { provenance, depth, stack: &mut *stack, memo: &mut memo };
-    let walk = || {
+        let mut own_stack = Vec::new();
+        let stack = descent.map_or(&mut own_stack, |d| &mut *d.stack);
+        stack.push(key);
+        // A memo of its own: a descent made here reports nothing, so it must not stand for
+        // one the caller's walk makes, whose findings a hit would not raise again.
+        let mut memo = HashMap::new();
+        let (mut exits, mut discarded): (Vec<ExitContribution>, _) = (Vec::new(), Vec::new());
+        let child = Descent { provenance, depth, stack: &mut *stack, memo: &mut memo };
         analyze_scope(
             cx,
             folder,
@@ -331,13 +408,7 @@ pub(super) fn summary_walk(
             None,
             &mut discarded,
         );
-    };
-    let ((), forgot) = walks.within(question.0.clone(), || liveness::watched(walk));
-    stack.pop();
-    if forgot {
-        liveness::note_forgot();
-    }
-    let summary = join_summary(cx, callee_scope, &exits, &[]).and_then(without_shared_object);
-    walks.leave(question, outer, depth, position, Answer { summary: summary.clone(), forgot });
-    summary
+        stack.pop();
+        join_summary(cx, callee_scope, &exits, &[]).and_then(without_shared_object)
+    })
 }
