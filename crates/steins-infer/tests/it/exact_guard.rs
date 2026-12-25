@@ -98,7 +98,7 @@ const ROOTS: &[(&str, &str, &str)] = &[
 
 const ROOT_HELPERS: &str = "const KI = 5;
 class P { public int $n = 1; public int|string $p = 'a'; }
-function gu(): int|string { return 'a' . random_int(0, 9); }
+function gu(): int|string { return $GLOBALS['gu'] ?? 'a' . random_int(0, 9); }
 function boom(): void { throw new \\Exception; }
 ";
 

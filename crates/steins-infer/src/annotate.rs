@@ -291,7 +291,12 @@ fn annotate_units(
     // 2. Value / exact-class facts from the propagation walk of the target file,
     // under the postures step 3 checks with: an `os` pin narrows `PHP_EOL` here
     // exactly as it does in the findings.
-    let cx = Cx { postures, ..Cx::new(units, index, target, floor) };
+    let summary_walks = crate::descent::SummaryWalks::default();
+    let cx = Cx {
+        postures,
+        summary_walks: Some(&summary_walks),
+        ..Cx::new(units, index, target, floor)
+    };
     let mut sink: Vec<Diagnostic> = Vec::new();
     for scope in cx.tree().scopes() {
         analyze_scope(

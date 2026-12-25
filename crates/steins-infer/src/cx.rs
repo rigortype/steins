@@ -128,6 +128,10 @@ pub(crate) struct Cx<'a> {
     /// The names a declaration of the run says `never` under ([`crate::declared_never`]).
     /// `None` outside the file walk, which is the only one that marks a path.
     pub(crate) declared_never: Option<&'a crate::declared_never::NeverNames>,
+    /// The summary-only walks this file walk has made ([`crate::descent::SummaryWalks`]).
+    /// `None` outside a walk that keeps them, where a call that binds nothing does not
+    /// descend.
+    pub(crate) summary_walks: Option<&'a crate::descent::SummaryWalks>,
 }
 
 /// The one allowlisted name whose folded array can keep its input's next append
@@ -164,6 +168,7 @@ impl<'a> Cx<'a> {
             guard_seeds: None,
             guard_scans: None,
             declared_never: None,
+            summary_walks: None,
         }
     }
 
@@ -198,6 +203,7 @@ impl<'a> Cx<'a> {
             guard_seeds: None,
             guard_scans: None,
             declared_never: None,
+            summary_walks: None,
         }
     }
 
@@ -220,6 +226,7 @@ impl<'a> Cx<'a> {
             guard_seeds: self.guard_seeds,
             guard_scans: self.guard_scans,
             declared_never: self.declared_never,
+            summary_walks: self.summary_walks,
         }
     }
 

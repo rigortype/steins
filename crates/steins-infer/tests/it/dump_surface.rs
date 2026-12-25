@@ -553,7 +553,7 @@ fn declared_union_return_narrows_under_instanceof() {
     // subtracts `User` on the else-branch (N4 narrowing over return arms), leaving
     // `Guest` — the narrowing shape, but at a CALL SITE.
     let src = "<?php\nclass User {}\nclass Guest {}\n\
-               function who(): User|Guest { return new User(); }\n\
+               function who(): User|Guest { return $GLOBALS['u'] ?? new User(); }\n\
                function g() { $u = who(); if ($u instanceof User) {} else { \\PHPStan\\dumpType($u); } }\n";
     assert_eq!(one_type(src), "dumped type: Guest");
 }

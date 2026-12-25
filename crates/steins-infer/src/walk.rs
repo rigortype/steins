@@ -133,6 +133,10 @@ pub(crate) fn analyze_scope(
     this_exits: Option<&mut Vec<ExitContribution>>,
     out: &mut Vec<Diagnostic>,
 ) {
+    #[cfg(test)]
+    if descent.is_some() {
+        crate::descent::descent_count::note();
+    }
     let enclosing_class = scope_class(scope);
     // The class scope this walk's property reads see through (issue #1159): a
     // descent's store arrives with its caller's reader, and reads here are the

@@ -833,6 +833,10 @@ const MATRIX: &[Alone] = &[
     ("P!", "function a(): never { exit; }", "", "call_user_func('call_user_func', 'a')"),
     ("P!", "function a(): never { exit; }", "", "$f = 'call_user_func';; $f('a')"),
     ("P!", "function a(): never { exit; }", "", "$f = call_user_func(...);; $f('a')"),
+    // A docblock that is wrong about the class of what a function returns, whose body the
+    // walk reads for its summary (issue #1174); and where the body says nothing either.
+    ("P!", "class R { function m() {} } class N { function m(): never { exit; } } /** @return R */ function mk() { return new N; }", "", "$o = mk();; $o->m()"),
+    ("D!", "class R { function m() {} } class N { function m(): never { exit; } } /** @return R */ function mk() { return $GLOBALS['n']; }", "", "$o = mk();; $o->m()"),
 ];
 
 #[test]
@@ -854,8 +858,6 @@ const ALONE_LIMITS: &[Alone] = &[
     ("D!", "function a(): never { exit; }", "", "$q = [1, 2];; $x = usort($q, 'a')"),
     ("D!", "class S { function __toString(): never { exit; } }", "S $s = new S", "$x = 'x' . $s"),
     ("D!", "class It implements IteratorAggregate { function getIterator(): never { exit; } }", "It $i = new It", "$x = [...$i]"),
-    // A docblock that is wrong about the class of what a function returns.
-    ("D!", "class R { function m() {} } class N { function m(): never { exit; } } /** @return R */ function mk() { return new N; }", "", "$o = mk();; $o->m()"),
     // A callee held as a value that is the engine's, with no `never` in the project.
     ("D!", "", "", "$f = (new EmptyIterator)->current(...);; $f()"),
     // A body that runs for another reason than a call: a default, a generator's, a property hook.

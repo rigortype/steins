@@ -342,10 +342,11 @@ function f(User|Guest $v): void {
 
 #[test]
 fn a_return_typed_call_receiver_is_the_variable_it_would_bind() {
-    // `mk()->m()` is judged as `$v = mk(); $v->m()` (ADR-0109 §5).
+    // `mk()->m()` is judged as `$v = mk(); $v->m()` (ADR-0109 §5). The body says nothing of
+    // the object: one it makes itself is exact, and another lane's (issue #1174).
     let src = "<?php
 final class Guest { public function guestId(): int { return 1; } }
-function mk(): Guest { return new Guest(); }
+function mk(): Guest { return $GLOBALS['g']; }
 function f(): void { mk()->nope(); }
 ";
     let (id, d) = routed(src).expect("the declared return must fire");

@@ -297,7 +297,7 @@ const HELPER: &str = "<?php\n\
         /** @param T $model */\n\
         public function __construct(public object $model) {}\n\
         /** @return template-type<T, ModelInterface, 'TChild'> */\n\
-        public function getFirstChildren() { return null; }\n\
+        public function getFirstChildren() { return $GLOBALS['c'] ?? null; }\n\
     }\n";
 
 #[test]

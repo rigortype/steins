@@ -535,15 +535,15 @@ function f(mixed $v): void {}
 
 #[test]
 fn the_caught_variable_is_a_receiver_of_the_caught_class() {
-    // The method's declared return reaches the dump only through a receiver whose
-    // class is known; the parameter of the same type is the control.
+    // What the method returns reaches the dump only through a receiver whose class is
+    // known; the parameter of the same type is the control.
     let src = "<?php
 final class MyEx extends Exception { public function code(): int { return 1; } }
 function a(): void { try { f(); } catch (MyEx $e) { \\PHPStan\\dumpType($e->code()); } }
 function control(MyEx $e): void { \\PHPStan\\dumpType($e->code()); }
 function f(): void {}
 ";
-    assert_eq!(dumps(src), vec!["3: int", "4: int"]);
+    assert_eq!(dumps(src), vec!["3: 1", "4: 1"]);
 }
 
 #[test]

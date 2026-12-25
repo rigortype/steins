@@ -47,6 +47,8 @@ class Repo {
     public static function sfind(): User { return new User(); }
     public function me(): static { return $this; }
     public function make(int $i) { return new User(); }
+    public function bare() { return new User(); }
+    public static function smake() { return new User(); }
 }
 final class Acc {
     public ?User $u = null;
@@ -60,6 +62,8 @@ final class Need {
     public function s(string $s): string { return $s; }
 }
 function makeUserFrom(int $x) { return new User(); }
+function makeUser($q = null) { if ($q === null) { return new User(); } return 3; }
+function makeNul() { return null; }
 function makeOpen(): Base { return new Open(); }
 function makeMagic(): Magic { return new Magic(); }
 function typed(int $x): User { return new User(); }
@@ -104,6 +108,12 @@ type Form = (&'static str, &'static [&'static str], &'static str);
 const FORMS: &[Form] = &[
     ("", &["makeUserFrom(1)"], "makeUserFrom()"),
     ("", &["typed(1)"], "typed()"),
+    // These pass nothing, and the summary of a walk that binds nothing answers them (#1174).
+    ("", &["makeUser()"], "makeUser()"),
+    ("", &["makeUser()", "->self()"], "makeUser()->self()"),
+    ("", &["Repo::smake()"], "Repo::smake()"),
+    ("$o = new Repo();", &["$o->bare()"], "$o->bare()"),
+    ("", &["makeNul()"], "makeNul()"),
     ("", &["fin()"], "fin()"),
     ("", &["Repo::sfind()"], "Repo::sfind()"),
     ("$o = new Repo();", &["$o->find()"], "$o->find()"),
@@ -234,6 +244,10 @@ fn a_call_on_a_call_php_refuses_is_reported() {
         ("makeUserFrom(1)->take('a');", "type.argument-mismatch"),
         ("makeUserFrom(1)->two(1);", "call.too-few-arguments"),
         ("nul(1)->name();", "call.on-null"),
+        ("makeUser()->missing();", "call.undefined-method"),
+        ("makeUser()->self()->missing();", "call.undefined-method"),
+        ("Repo::smake()->missing();", "call.undefined-method"),
+        ("makeNul()->name();", "call.on-null"),
         ("maybeUser(false)->name();", "call.on-null"),
         ("num(1)->name();", "call.on-non-object"),
         ("makeUserFrom(1)->name()->x();", "call.on-non-object"),
@@ -251,6 +265,7 @@ fn a_call_on_a_call_php_refuses_is_reported() {
 fn a_call_on_a_call_php_runs_is_silent() {
     for body in [
         "makeUserFrom(1)->name();",
+        "makeUser()->self()->name();",
         "makeOpen()->extra();",
         "makeMagic()->anything();",
         "cur()->name();",

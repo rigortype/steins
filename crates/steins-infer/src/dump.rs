@@ -980,9 +980,6 @@ fn dump_union_fold(arg: &DumpArg, folder: &mut dyn Folder) -> Option<DumpRenderi
 /// pass.
 fn dump_call_summary(arg: &DumpArg, folder: &mut dyn Folder) -> Option<DumpRendering> {
     let ArgValue::Call(name, args) = arg.value else { return None };
-    if args.is_empty() {
-        return None;
-    }
     let (cx, poisoned) = (arg.w.cx, arg.w.scope.poisoned);
     let mut scratch: Vec<Diagnostic> = Vec::new();
     let summary = project_call_summary(

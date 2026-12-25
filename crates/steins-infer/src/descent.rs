@@ -7,12 +7,16 @@
 //! Around them: `call_sweep` escapes and sweeps what a statement's calls can reach,
 //! `arg_propagation` checks a propagated argument against a resolved callee,
 //! `summary_join` joins the callee's exits into its summary, and `exit_facts` reads
-//! what one returning exit hands back.
+//! what one returning exit hands back. `summary_walk` is the descent of a call that hands
+//! its callee nothing.
 
 mod arg_propagation;
 mod call_sweep;
 mod exit_facts;
 mod summary_join;
+mod summary_walk;
+#[cfg(test)]
+pub(crate) mod descent_count;
 
 use std::collections::HashMap;
 
@@ -50,6 +54,8 @@ pub(crate) use call_sweep::{
 };
 pub(crate) use exit_facts::{return_heap_object, return_value_fact, summary_binds};
 use summary_join::join_summary;
+pub(crate) use summary_walk::SummaryWalks;
+use summary_walk::{defaults, summary_walk};
 
 /// The class FQN that lexically owns a method scope; `None` for function/top.
 pub(crate) fn scope_class(scope: &Scope) -> Option<&str> {
@@ -300,11 +306,10 @@ pub(crate) fn value_lane_fn_site(cx: &Cx, folder: &mut dyn Folder, name: &str) -
 /// [`project_call_summary`] and [`project_method_summary`] narrowed to what a
 /// **binding** can consume (issue #60, extended to methods by issue #386):
 /// a `Singleton` summary as the concrete [`ArgValue`] it names, with the summary's
-/// stratum. `None` for anything else — a non-call, a zero-argument call (that is
-/// `resolve_const_fn`'s lane, already tried by `resolve_literal`), an abstract or
-/// absent summary. A non-`Singleton` fact (say `positive-int`) is real knowledge,
-/// but a bound parameter seeds from a concrete value; carrying abstract facts into
-/// bindings is a documented ceiling, not an oversight.
+/// stratum. `None` for anything else: a non-call, an abstract or absent summary. A
+/// non-`Singleton` fact (say `positive-int`) is real knowledge, but a bound parameter
+/// seeds from a concrete value; carrying abstract facts into bindings is a documented
+/// ceiling, not an oversight.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn nested_call_singleton(
     cx: &Cx,
@@ -319,9 +324,6 @@ pub(crate) fn nested_call_singleton(
 ) -> Option<(ArgValue, Stratum)> {
     let summary = match value {
         ArgValue::Call(name, cargs) => {
-            if cargs.is_empty() {
-                return None;
-            }
             project_call_summary(
                 cx, folder, name, cargs, env, store, poisoned, span_start, descent, out,
             )?
@@ -330,9 +332,7 @@ pub(crate) fn nested_call_singleton(
         // it cannot help: this seam holds no caller **frame**, only the caller's env
         // and store, so `$this->`/`self::`/`parent::` receivers decline here — the
         // `None`s below are what makes `resolve_call_target` refuse them. A
-        // `$var`/`Foo::`/`(new C())` receiver needs no frame and resolves. There is
-        // no zero-argument decline either: a receiver IS an entry state, so
-        // `f($b->get())` binds where `f(g())` cannot.
+        // `$var`/`Foo::`/`(new C())` receiver needs no frame and resolves.
         ArgValue::MethodCall { callee, args, named } => project_method_summary(
             cx, folder, callee, args, named, env, store, None, None, poisoned, span_start,
             descent, out,
@@ -909,9 +909,8 @@ pub(crate) fn descend(
     }
 
     // A closure with captures descends even with no bound args (the capture
-    // snapshot drives the body); a plain function needs at least one bound arg.
-    // Zero-argument factories do NOT descend in T0 (ADR-0057 §3 / A5, deferred to
-    // T2's emission-suppressed summary-only walk) — they take the arm floor.
+    // snapshot drives the body). A call that hands its callee nothing walks it for the
+    // summary alone, where the file walk keeps such walks (`summary_walk`).
     //
     // A **seeded object counts as a binding** (ADR-0086 §2): an object-only argument
     // list carries real entry state now, so `h(new Box(1))` walks `h` where it used
@@ -921,8 +920,11 @@ pub(crate) fn descend(
     // A seeded `$this` counts the same way (§3, the receiver being the zeroth
     // argument): `$b->get()` takes no arguments and still enters with the receiver's
     // proven props, which is exactly what makes it agree with `get($b)`.
-    if bound.is_empty() && captures.is_empty() && seed_keys.is_empty() && seeded_this.is_none() {
-        return None;
+    let enters_nothing =
+        bound.is_empty() && captures.is_empty() && seed_keys.is_empty() && seeded_this.is_none();
+    if enters_nothing {
+        cx.summary_walks?;
+        bound = defaults(&cx.at(callee_file), callee_scope, params, args.len())?;
     }
 
     // The binding key incorporates the captured snapshot so two calls of the same
@@ -1006,16 +1008,18 @@ pub(crate) fn descend(
             } else {
                 format!("bound at {render} call on line {line}")
             };
-            (&new_provenance, 1)
+            (&new_provenance, cx.summary_walks.map_or(1, SummaryWalks::next_depth))
         }
     };
 
     // Depth exhaustion widens, never lies (ADR-0057 §3 / A5): no descent ⇒ no
     // summary ⇒ the caller keeps the arm floor.
-    if next_depth > MAX_BINDING_DEPTH {
+    let callee = (callee_file, key.clone());
+    if cx.summary_walks.is_some_and(|walks| !walks.may_open(&callee, next_depth))
+        || next_depth > MAX_BINDING_DEPTH
+    {
         return None;
     }
-
     // Bound params are always resolved literals/arrays, so `singleton_fact`
     // succeeds; a value that somehow fails conversion is simply left unbound
     // (the callee param stays unknown — sound).
@@ -1038,6 +1042,20 @@ pub(crate) fn descend(
     }
 
     let child_cx = cx.at(callee_file);
+    if enters_nothing {
+        return summary_walk(
+            &child_cx,
+            cx.summary_walks?,
+            folder,
+            callee_scope,
+            callee,
+            bound_env,
+            body_this_exact,
+            provenance,
+            next_depth,
+            descent,
+        );
+    }
     match descent {
         Some(d) => {
             // Recursion (ADR-0057 §3 / A5): the key is already on the descent stack;
@@ -1056,21 +1074,27 @@ pub(crate) fn descend(
             let child = Descent { provenance, depth: next_depth, stack: d.stack, memo: d.memo };
             let mut exits: Vec<ExitContribution> = Vec::new();
             let mut this_exits: Vec<ExitContribution> = Vec::new();
-            analyze_scope(
-                &child_cx,
-                folder,
-                callee_scope,
-                bound_env,
-                seed_store,
-                body_this_exact,
-                Some(child),
-                None,
-                None,
-                None,
-                Some(&mut exits),
-                seeded_this.map(|_| &mut this_exits),
-                out,
-            );
+            let walk = || {
+                analyze_scope(
+                    &child_cx,
+                    folder,
+                    callee_scope,
+                    bound_env,
+                    seed_store,
+                    body_this_exact,
+                    Some(child),
+                    None,
+                    None,
+                    None,
+                    Some(&mut exits),
+                    seeded_this.map(|_| &mut this_exits),
+                    out,
+                );
+            };
+            match cx.summary_walks {
+                Some(walks) => walks.within(callee, walk),
+                None => walk(),
+            }
             d.stack.pop();
             let summary = join_summary(&child_cx, callee_scope, &exits, &this_exits);
             d.memo.insert(key, summary.clone());
@@ -1082,21 +1106,27 @@ pub(crate) fn descend(
             let child = Descent { provenance, depth: next_depth, stack: &mut stack, memo: &mut memo };
             let mut exits: Vec<ExitContribution> = Vec::new();
             let mut this_exits: Vec<ExitContribution> = Vec::new();
-            analyze_scope(
-                &child_cx,
-                folder,
-                callee_scope,
-                bound_env,
-                seed_store,
-                body_this_exact,
-                Some(child),
-                None,
-                None,
-                None,
-                Some(&mut exits),
-                seeded_this.map(|_| &mut this_exits),
-                out,
-            );
+            let walk = || {
+                analyze_scope(
+                    &child_cx,
+                    folder,
+                    callee_scope,
+                    bound_env,
+                    seed_store,
+                    body_this_exact,
+                    Some(child),
+                    None,
+                    None,
+                    None,
+                    Some(&mut exits),
+                    seeded_this.map(|_| &mut this_exits),
+                    out,
+                );
+            };
+            match cx.summary_walks {
+                Some(walks) => walks.within(callee, walk),
+                None => walk(),
+            }
             join_summary(&child_cx, callee_scope, &exits, &this_exits)
         }
     }

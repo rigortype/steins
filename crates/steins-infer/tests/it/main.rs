@@ -278,3 +278,4 @@ mod version_window;
 mod warm_generation;
 mod witnessed_family_wave2;
 mod witnessed_projections;
+mod zero_binding_walk;

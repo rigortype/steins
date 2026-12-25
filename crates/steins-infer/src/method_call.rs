@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use steins_domain::Fact;
 use steins_syntax::{ArgValue, CallExpr, Callee, MethodDecl, Receiver};
 
 use crate::fold::Folder;
@@ -15,10 +14,12 @@ use crate::builtin_returns::store_holds_resource;
 use crate::contract::{AliasTable, TemplateShadow, template_names_of, type_aliases_of};
 use crate::cx::Cx;
 use crate::value_tops::{check_top_argument, resolve_native_value};
-use crate::descent::{ThisSeed, ThisWriteBack, descend, project_method_summary, runs_with_same_this};
+use crate::descent::{
+    ThisSeed, ThisWriteBack, descend, propagated_arg_value, runs_with_same_this,
+};
 use crate::dispatch::resolve_call_target;
 use crate::env::{
-    ContractArm, Descent, HeapObj, HeapSummary, Known, ReturnSummary, Store, Stratum, arg_of_val,
+    ContractArm, Descent, HeapObj, HeapSummary, Known, ReturnSummary, Store, Stratum,
 };
 use crate::generics::{check_callable_arg, check_named_phpdoc_params, check_phpdoc_param};
 use crate::heap::{CtorDefaults, constructed_object, new_heap_object, simple_class};
@@ -354,83 +355,23 @@ fn check_method_args(
 
         let mut native_fired = false;
         if let Some(ty) = param.ty.as_ref() {
-            // Resolved value + provenance + trust stratum (issue #127 review): uses
-            // the stratum that arrived with the resolution, not a syntactic
-            // re-read that would launder an Asserted fold to Verified.
-            let resolved: Option<(ArgValue, Option<String>, Stratum)> = match &arg.value {
-                v if v.is_literal() => Some((v.clone(), None, Stratum::Verified)),
-                ArgValue::Var(name) if !poisoned => env.get(name).and_then(|k| {
-                    let v = k.singleton()?;
-                    let prov = match &k.bound {
-                        Some(b) => format!("from ${name}, {b}"),
-                        None => format!("from ${name}, assigned at line {}", k.line),
-                    };
-                    Some((v, Some(prov), k.stratum))
-                }),
-                ArgValue::Call(name, args) => {
-                    if args.is_empty() {
-                        cx.resolve_const_fn(name)
-                            .map(|(lit, line)| {
-                                (
-                                    lit,
-                                    Some(format!("from {name}(), defined at line {line}")),
-                                    Stratum::Verified,
-                                )
-                            })
-                            .or_else(|| {
-                                cx.try_fold_emit(name, args, env, poisoned, folder, out)
-                                    .map(|(l, p, s)| (l, Some(p), s))
-                            })
-                    } else {
-                        cx.try_fold_emit(name, args, env, poisoned, folder, out)
-                            .map(|(l, p, s)| (l, Some(p), s))
-                    }
-                }
-                // A nested method / static call (issue #386), the twin of the
-                // function-call arm the propagated check runs — same rungs, same
-                // `Verified`-only gate, same plain-pass restriction.
-                ArgValue::MethodCall { callee, args, named } if !in_descent => {
-                    project_method_summary(
-                        cx,
-                        folder,
-                        callee,
-                        args,
-                        named,
-                        env,
-                        store,
-                        this_exact,
-                        enclosing_class,
-                        poisoned,
-                        arg.span.start,
-                        None,
-                        out,
-                    )
-                    .and_then(|s| {
-                        let sv = s.value?;
-                        let Fact::Singleton(v) = &sv.fact else { return None };
-                        Some((
-                            arg_of_val(v),
-                            Some(format!("returned from {}", arg.value.render())),
-                            sv.stratum,
-                        ))
-                    })
-                }
-                // A property read `$o->p` (ADR-0036): a `Singleton` prop fact flows.
-                ArgValue::PropFetch { var, prop } if !poisoned => {
-                    store.prop_fact(cx, var, prop).and_then(|f| match f {
-                        Fact::Singleton(v) => Some((
-                            arg_of_val(v),
-                            Some(format!("from ${var}->{prop}")),
-                            store.prop_stratum(var, prop),
-                        )),
-                        _ => None,
-                    })
-                }
+            // Resolved value + provenance + trust stratum, by the resolver the function-call
+            // check runs; the stratum is the resolution's own (issue #127 review).
+            let resolved: Option<(ArgValue, Option<String>, Stratum)> = if arg.value.is_literal() {
+                Some((arg.value.clone(), None, Stratum::Verified))
+            } else {
+                propagated_arg_value(
+                    cx, folder, &arg.value, env, store, this_exact, enclosing_class, poisoned,
+                    in_descent, arg.span.start, out,
+                )
+                .map(|(v, prov, stratum)| (v, Some(prov), stratum))
                 // A proven object (`new` / enum case) or resolved class constant
                 // (ADR-0043 stage 3). Env-free; `self`/`parent` at the call site are
                 // not available here, so only a written class name resolves.
-                _ => resolve_native_value(cx, &arg.value, None)
-                    .map(|v| (v, None, Stratum::Verified)),
+                .or_else(|| {
+                    resolve_native_value(cx, &arg.value, None)
+                        .map(|v| (v, None, Stratum::Verified))
+                })
             };
             // Proof-layer consumption rule (ADR-0052 §5): silent on an `Asserted`
             // premise; the phpdoc contract check below still accepts it.
