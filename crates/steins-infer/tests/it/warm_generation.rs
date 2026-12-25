@@ -2298,3 +2298,105 @@ fn a_replay_follows_the_class_a_member_tag_names() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// What a native return type leaves of a value (`descent/return_boundary.rs`) is read from the
+/// callee, the classes it names and the engine. A string returned under `callable` names a
+/// function or a method no reference records, so the answer may not ask whether it is there.
+#[test]
+fn what_a_return_type_leaves_of_a_value_replays_nothing_stale() {
+    const ASK_ONE: (&str, &str) = (
+        "src/ask.php",
+        "<?php\nfunction int(int $i): void {}\nfunction ask(): void { int(f()); int(g()); }\n",
+    );
+    const ASK_INT: (&str, &str) = (
+        "src/ask.php",
+        "<?php\nfunction int(int $i): void {}\nfunction ask(): void { int(F::m(1)); }\n",
+    );
+    // The first crosses whoever declares the name, and the second is told neither the string
+    // nor what the rest of the type makes of it.
+    const ASK_ON: (&str, &str) = ("src/ask.php", "<?php\nfunction ask(): void { f()->missing(); }\n");
+    const FOO: (&str, &str) = (
+        "src/f.php",
+        "<?php\nfunction f(): callable { return 'foo'; }\nfunction g(): callable|bool { return 'foo'; }\n",
+    );
+    const PAIR: (&str, &str) = (
+        "src/f.php",
+        "<?php\nfunction f(): callable|false { return 'K::m'; }\nfunction g(): callable|string { return 'K::m'; }\n",
+    );
+    const DECLARED: (&str, &str) = ("src/z.php", "<?php\nfunction foo(): void {}\n");
+    const KM: (&str, &str) = ("src/z.php", "<?php\nclass K { static function m(): void {} }\n");
+    const INVOKED: (&str, &str) = (
+        "src/f.php",
+        "<?php\nclass F { static function m(int $q): callable|string { $r = new O(); return $r; } }\n",
+    );
+    const CALLED_ON: (&str, &str) = (
+        "src/f.php",
+        "<?php\nclass F { static function m(int $q): static|string { $r = new O(); return $r; } }\n",
+    );
+    warm_equals_fresh(
+        "what_a_return_type_leaves_of_a_value_replays_nothing_stale",
+        &[
+            row("function renamed", (1, 1), &[ASK_ONE, FOO, DECLARED], &[("src/z.php", Some("<?php\nfunction bar(): void {}\n"))]),
+            row("function deleted", (1, 1), &[ASK_ONE, FOO, DECLARED], &[("src/z.php", None)]),
+            row("function conditional", (1, 1), &[ASK_ONE, FOO, DECLARED], &[("src/z.php", Some("<?php\nif (rand()) { function foo(): void {} }\n"))]),
+            row("function renamed, as a receiver", (1, 1), &[ASK_ON, FOO, DECLARED], &[("src/z.php", Some("<?php\nfunction bar(): void {}\n"))]),
+            row("method renamed, as a receiver", (1, 1), &[ASK_ON, PAIR, KM], &[("src/z.php", Some("<?php\nclass K { static function n(): void {} }\n"))]),
+            row(
+                "a class of the return type gains the object, as a receiver",
+                (1, 1),
+                &[
+                    ASK_ON,
+                    ("src/f.php", "<?php\nfunction f(): I|string { $r = new O(); return $r; }\n"),
+                    ("src/z.php", "<?php\ninterface I {} final class O { function __toString(): string { return '1'; } }\n"),
+                ],
+                &[("src/z.php", Some("<?php\ninterface I {} final class O implements I {}\n"))],
+            ),
+            row(
+                "the factory of the receiver returns another class",
+                (0, 1),
+                &[
+                    ASK_ON,
+                    ("src/f.php", "<?php\nfunction f() { return new A(); }\n"),
+                    ("src/z.php", "<?php\nclass A { function missing(): void {} } class B {}\n"),
+                ],
+                &[("src/f.php", Some("<?php\nfunction f() { return new B(); }\n"))],
+            ),
+            row("method renamed", (2, 2), &[ASK_ONE, PAIR, KM], &[("src/z.php", Some("<?php\nclass K { static function n(): void {} }\n"))]),
+            row("method no longer static", (2, 2), &[ASK_ONE, PAIR, KM], &[("src/z.php", Some("<?php\nclass K { function m(): void {} }\n"))]),
+            row("class deleted", (2, 2), &[ASK_ONE, PAIR, KM], &[("src/z.php", None)]),
+            row(
+                "__invoke removed",
+                (1, 0),
+                &[ASK_INT, INVOKED, ("src/z.php", "<?php\nfinal class O { function __invoke(): void {} }\n")],
+                &[("src/z.php", Some("<?php\nfinal class O {}\n"))],
+            ),
+            row(
+                "__invoke removed from the parent",
+                (1, 0),
+                &[
+                    ASK_INT,
+                    INVOKED,
+                    ("src/o.php", "<?php\nfinal class O extends P {}\n"),
+                    ("src/z.php", "<?php\nclass P { function __invoke(): void {} }\n"),
+                ],
+                &[("src/z.php", Some("<?php\nclass P {}\n"))],
+            ),
+            row(
+                "the called class no longer the parent",
+                (0, 0),
+                &[ASK_INT, CALLED_ON, ("src/z.php", "<?php\nfinal class O extends F {}\n")],
+                &[("src/z.php", Some("<?php\nfinal class O {}\n"))],
+            ),
+            row(
+                "a class of the return type gains the object",
+                (0, 1),
+                &[
+                    ASK_INT,
+                    ("src/f.php", "<?php\nclass F { static function m(int $q): I|string { $r = new O(); return $r; } }\n"),
+                    ("src/z.php", "<?php\ninterface I {} final class O { function __toString(): string { return '1'; } }\n"),
+                ],
+                &[("src/z.php", Some("<?php\ninterface I {} final class O implements I {}\n"))],
+            ),
+        ],
+    );
+}

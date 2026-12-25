@@ -31,8 +31,8 @@ use crate::conjunct_writes::{cond_rebinds, mask_stale_conjuncts};
 use crate::const_object::judge_const_write;
 use crate::cx::Cx;
 use crate::descent::{
-    apply_call_escape_and_sweep, checkable_calls, return_heap_object, return_value_fact,
-    scope_class,
+    apply_call_escape_and_sweep, checkable_calls, refused_exit, return_heap_object,
+    return_value_fact, scope_class,
 };
 use crate::dispatch::resolve_call_target;
 use crate::dump::{adopted_trace_docblock, emit_trace_annotations};
@@ -1298,10 +1298,10 @@ fn record_return_exit(
         };
         let exit_fact = composed.or_else(|| return_value_fact(w, folder, value, env, store));
         let contrib = match exit_fact {
-            // A2 — native-envelope violation: a proven boundary `TypeError`, the
-            // value never reaches the caller. Drop the exit (record nothing); the
-            // callee's own `type.return-mismatch` is the standing record.
-            Some((fact, _)) if sc.native_violates(&fact) => None,
+            // A2 — native-envelope violation. A boundary `TypeError` drops the exit
+            // (record nothing); the callee's own `type.return-mismatch` is the standing
+            // record. A value PHP converts there is an exit all the same.
+            Some((fact, _)) if sc.native_violates(&fact) => refused_exit(w.cx, w.scope, &fact),
             // An informative exit within the envelope: it crosses with its stratum
             // (a phpdoc-only violation crosses HERE — the walk truth, A2).
             Some((fact, strat)) => Some(ExitContribution::Fact(fact, strat)),

@@ -30,7 +30,7 @@ use crate::contract::{
     type_aliases_of,
 };
 use crate::dam::DamFacts;
-use crate::descent::nested_call_singleton;
+use crate::descent::{Returned, nested_call_singleton, returned_literal};
 use crate::finite_verdict::every_value_clause;
 use crate::env::{Descent, Known, Store, Stratum, arg_of_val, singleton_fact, val_of};
 use crate::project::{Diagnostic, FileUnit, FnResolution, Index, Res, Site};
@@ -1106,8 +1106,9 @@ impl<'a> Cx<'a> {
             ArgValue::Call(name, args) => {
                 if args.is_empty()
                     && let Some((lit, _line)) = self.resolve_const_fn(name)
+                    && !lit.ambient
                 {
-                    return Some((lit, Stratum::Verified));
+                    return Some((lit.value, Stratum::Verified));
                 }
                 // Builtin fold (allowlist + project-shadow gate). Project-call
                 // arguments of the fold are resolved inside `try_fold_under`
@@ -1652,7 +1653,8 @@ impl<'a> Cx<'a> {
     /// Resolve a zero-argument constant function anywhere in the project by its
     /// simple name: unique definition, no params, body exactly `return <lit>`,
     /// scope not poisoned. Returns the literal and the definition line.
-    pub(crate) fn resolve_const_fn(&self, name: &str) -> Option<(ArgValue, u32)> {
+    /// The literal is the caller's, past the native return type.
+    pub(crate) fn resolve_const_fn(&self, name: &str) -> Option<(Returned, u32)> {
         let site = self.index.unique_fn_by_simple(name)?;
         let decl = self.fn_decl(site);
         if !decl.params.is_empty() {
@@ -1674,7 +1676,8 @@ impl<'a> Cx<'a> {
         if !value.is_literal() {
             return None;
         }
-        Some((value.clone(), tree.position(decl.span.start).line))
+        let value = returned_literal(&self.at(site.file), scope, value)?;
+        Some((value, tree.position(decl.span.start).line))
     }
 
     /// Build a `type.argument-mismatch` diagnostic (path/line from the current
