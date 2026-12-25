@@ -50,6 +50,7 @@ mod declared_property;
 mod declared_receiver;
 mod descent;
 mod dispatch;
+mod piped;
 mod docblock_hygiene;
 mod dump;
 mod early_binding;

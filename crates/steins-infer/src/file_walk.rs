@@ -565,7 +565,7 @@ fn file_passes(
 fn direct_pass(cx: &Cx, folder: &mut dyn Folder, dead_spans: &[Span], out: &mut Vec<Diagnostic>) {
     let empty_env: HashMap<String, Known> = HashMap::new();
     let empty_classes: Store = Store::default();
-    for call in cx.tree().calls() {
+    for call in cx.tree().calls().iter().chain(cx.tree().piped_calls()) {
         if in_dead(dead_spans, call.span.start) {
             continue;
         }

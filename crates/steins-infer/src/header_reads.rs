@@ -72,6 +72,9 @@ pub(crate) fn check_header(
     let mut found = Vec::new();
     check_position_calls(w, folder, stmt, env, store, &mut found);
     check_read_positions(w, folder, stmt, env, store, &mut found);
+    if let Some(piped) = &stmt.piped {
+        crate::piped::judge_header(w, folder, piped, env, store, &mut found);
+    }
     push_unseen(out, raised, found);
 }
 
