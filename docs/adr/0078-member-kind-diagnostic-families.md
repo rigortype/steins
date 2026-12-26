@@ -62,6 +62,7 @@ claim ships `php -r`-witnessed per the ADR-0049 point-10 discipline.
 | id | layer / floor | notes |
 | --- | --- | --- |
 | `property.undefined` | proof / Default, gate | undefined property **read**; `__get`/`#[AllowDynamicProperties]`/`stdClass` descent are A14 obstacles |
+| `property.uninitialized` | proof / Default | fatal; a typed property read before it holds a value (the 2026-12-26 amendment on D29) |
 | `property.maybe-undefined` | proof / Strict | declared-shape possibly leg; emitting since ADR-0081 §7 — the §8 ladder proves the property absent on some union arms and declared on the rest |
 | `property.on-non-object` | proof / Default, gate | property fetch on proven non-object |
 | `property.inaccessible` | proof / Default | fatal; visibility from the resolver that already computes it |
@@ -891,3 +892,102 @@ operand after the first is `Conditional`, and so is a plain read or an argument 
 assignment keep their carriers there, because `Conditional` claims that a callee exists and
 those do not. For the same reason a call that is both conditional and under `@` is
 `Suppressed` now: `@($q && nope())` is silent, as `@nope()` is.
+
+## Amendment (2026-12-26): a typed property read before it holds a value is `property.uninitialized` (issue #1290, D29) — PENDING ratification
+
+**Status: PENDING ratification.** A typed property with no default holds no value after
+`new`, and reading it is `Error: Typed property U::$name must not be accessed before
+initialization`. D29 is one new id, `property.uninitialized`, proof layer, `Default`
+floor, claimed at the read. It is not `property.undefined`: that property is not declared,
+warns, and is answered by `__get`. This one is declared, throws, and does not ask `__get`
+unless the slot was `unset()`.
+
+```php
+final class U { public string $name; }
+$u = new U();
+echo $u->name;
+```
+
+**The rule reads no initializer; it refuses anything that could be one.** A slot gets its
+first value in more ways than a list can hold, so the claim rests on two questions.
+
+*At the `new`: which slots does the class leave without a value?* The whole chain must be
+the project's, each class one declaration and none under a condition.
+
+| the property, or its class | PHP 8.6.1 after `new` | verdict |
+| --- | --- | --- |
+| typed, no default; `mixed`, `?T` and `readonly` included | no value | claimed |
+| untyped (`null`), or with a default, a subclass's included | a value | silent |
+| promoted, or hooked | the argument, or what the hook does | silent |
+| private to an ancestor, or not accessible from the scope | another slot, or another `Error` | silent |
+| read, written or promoted by the constructor that runs, a parent's promotion of a property the child redeclares included | may hold a value | silent |
+| the constructor does anything the list below does not hold, or is a trait's | may hold a value | silent, every property |
+| a file of the class or of its traits has a parse error | unknown | silent |
+| the class imports a trait with an adaptation, an `as` rename included (ADR-0105 declines the composition) | not read | silent |
+| an ancestor that is the engine's | it may answer the read itself (`ArrayObject`) | silent |
+
+The constructor is read off its lowered body, by an allowlist, because `$this` leaves it by
+more ways than a list can hold: `self::m()` with a comment in it, `debug_backtrace()` in
+anything it calls, a callback, a hook, a magic method, a parameter's default. It may hold:
+
+- an assignment to a local that is no parameter, or to `$this->p`, and a read of
+  `$this->p`, where `p` is declared and no class of the chain hooks it. A declared property
+  asks no `__get` or `__set` unless it was `unset()`, which is not on the list;
+- `if`, `return`, `throw` and `exit`; a literal, an array of these values, `? :`, `??`;
+- an operator that calls nothing: `===`, `!`, `&&`, `||`, `instanceof`, `isset($x)`. Those
+  that may turn an object into a string (`.`, `==`, `<`, a cast) need operands proven no
+  object, a literal or a by-value parameter whose type is scalar throughout (`array` is
+  not). In a file without `strict_types` an assignment to a `string` property needs the
+  same, and the `new` must give every `string` parameter a literal;
+- a call, as a statement or a whole right-hand side, of a builtin on the folding list that
+  takes no callable, over such operands.
+
+A `new`, a project function, `$this->m()`, `parent::__construct()`, a loop, an `echo`, a
+by-reference parameter or a parameter default that is a constant is outside it, and the
+class keeps no claim.
+
+*From there to the read: does every mention of the variable leave the slot alone?* Two
+mentions do: a read of a plain declared property's value, and an assignment statement to
+one, which ends the claim for that property only. Any other ends it for the object: a call
+on it or with it, a copy, an array, a closure, a reference, `clone`, `unset`, a computed
+name, a destructuring or `foreach` target, `++`, `.=`, `??=`, `[] =`, and a read or a
+write of a property that may run a hook, a `__get` or a `__set`. So do `isset`, `empty`
+and `??`, which ask the very question.
+
+The mentions are counted in the source text and matched by position to the reads the
+lowering recorded, so one the trace does not spell ends the claim too. A branch, a loop, a
+`switch` or a `try` is read whole before the walk enters it: a write on any path in it ends
+the claim on all of them, in whatever order they run. A local reached without its name
+(`compact`, `extract`, `$$n`, a reference, `include`) is in a scope that binds nothing, a
+statement that spells one of those or `get_defined_vars` in any case ends every claim, a
+file that imports one under an alias makes none, and a parameter is never claimed, since `func_get_args()` and a callee's `debug_backtrace()`
+hand its current value back. In a script, a call of project code ends every claim, because the locals are the globals
+(issue #762).
+
+**Where the read counts.** At the carriers the property value family judges (ADR-0104),
+which are plain reads and by-value arguments of a resolved function, and under `@`, which
+does not suppress an `Error`. A read that something else decides on (an arm, the right of
+`&&`, a later `isset` operand, what follows a `throw`) is silent, and so is a by-reference
+argument: PHP initializes a nullable slot there, and raises another `Error` on the others. For
+the same reason a function that returns by reference (`function &f()`), a property hook
+and a method of an anonymous class are not judged at all: `return $u->name` may initialize.
+
+**One finding.** The read has no value, so `property.undefined`, `property.on-non-object`
+and `property.inaccessible` are not asked, and no fact is bound for it. What follows is
+walked as before, though PHP does not reach it.
+
+**Out of scope**, each a possible missed error:
+
+| shape | why |
+| --- | --- |
+| a static property, `U::$last` | any code that ran before may have written it |
+| `$this->p` in a constructor before the write | `$this` is not an object this walk saw built, and a subclass may have written it first |
+| a constructor that calls `parent::__construct()`, a method or a project function, or builds an object | no summary says which slots a call writes |
+| an object from a factory or a `clone`, or read through a copy of the variable | the claim is about one variable and its `new` |
+| a read in a loop's condition or a `switch` subject, or after a loop that writes another property | the loop rules forget the object |
+| an argument of a method or a constructor | the parameter may be by reference (ADR-0104, D5) |
+
+**Known over-reach.** What the family already accepts: a destructor, an autoloader, an error
+handler or a tick function that finds the object through `global` or `debug_backtrace()`; a
+call in the same statement that never returns (`[nev(), $u->name]`); and `assert($u->name)`, which is
+read as if assertions ran.
