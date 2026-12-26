@@ -82,6 +82,7 @@ mod docblock_hygiene;
 mod dump_surface;
 mod dynamic_code_effects;
 mod dynamic_name;
+mod uninitialized_property;
 mod effects;
 mod embedded_writes;
 mod empty_effect_rows;

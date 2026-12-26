@@ -525,7 +525,7 @@ fn construct_writes(kind: &StmtKind) -> HashSet<String> {
 }
 
 /// Every statement of `stmts`, structured sub-traces and headers included.
-fn visit<'s>(stmts: &'s [Stmt], f: &mut dyn FnMut(&'s Stmt)) {
+pub(crate) fn visit<'s>(stmts: &'s [Stmt], f: &mut dyn FnMut(&'s Stmt)) {
     for stmt in stmts {
         f(stmt);
         for head in stmt.kind.headers() {

@@ -20,6 +20,7 @@ use crate::inaccessible::class_scope_known;
 use crate::remembered::{Remembered, join_remembered};
 use crate::shape_projection::shape_fact;
 use crate::transfers::transfer_arg_known;
+use crate::uninitialized::{Fresh, join_fresh};
 
 // ---------------------------------------------------------------------------
 // The env stores the full four-layer `steins_domain::Fact` (ADR-0035); the algebra
@@ -771,6 +772,11 @@ pub(crate) struct Store {
     /// ([`Self::release`]) and by a write into it. Read by [`crate::exact_guard`] alone. A
     /// join takes the intersection.
     pub(crate) roots: HashMap<String, Root>,
+    /// The variables bound by a `new` whose object nothing has written or handed on since,
+    /// with the slots that hold no value ([`crate::uninitialized`]). Dropped by
+    /// [`crate::uninitialized::keep_fresh`], with the binding ([`Self::release`]) and by an
+    /// escape or a sweep of the object; a join keeps what every path holds.
+    pub(crate) fresh: HashMap<String, Fresh>,
 }
 
 /// What a parameter in [`Store::roots`] is declared to hold.
@@ -1372,6 +1378,7 @@ impl Store {
         self.narrowed.remove(var);
         self.paths_capped.remove(var);
         self.suspect.remove(var);
+        self.fresh.remove(var);
         // A property or method vouch of a variable is about the binding too (issue #930).
         self.vouched.retain(|v| match v {
             Vouch::VarProperty { var: x, .. } | Vouch::VarMethod { var: x, .. } => x != var,
@@ -1449,6 +1456,7 @@ impl Store {
         self.guard_vars.clear();
         self.paths_capped.clear();
         self.suspect.clear();
+        self.fresh.clear();
     }
 
     /// Forget every remembered call result whose key names the place `var` — a
@@ -1587,6 +1595,7 @@ impl Store {
     /// Mark the heap object `var` refers to as escaped, and record it for a loop
     /// whose body this is ([`EscapeRecorder`]). A no-op where `var` refers to none.
     fn escape_object(&mut self, var: &str) {
+        self.fresh.remove(var);
         if let Some(id) = self.refs.get(var).copied()
             && let Some(o) = self.heap.get_mut(&id)
             && !o.escaped
@@ -1606,6 +1615,7 @@ impl Store {
     /// it ([`Self::escape_resource`]): what a call this walk cannot see through
     /// may have done to a handle is close it.
     pub(crate) fn sweep_object(&mut self, var: &str) {
+        self.fresh.remove(var);
         if let Some(id) = self.refs.get(var).copied()
             && let Some(o) = self.heap.get_mut(&id)
         {
@@ -2383,6 +2393,7 @@ pub(crate) fn join_stores(first: &Store, rest: &[&Store]) -> Store {
             .filter(|(v, _)| rest.iter().all(|s| s.roots.contains_key(*v)))
             .map(|(v, r)| (v.clone(), *r))
             .collect(),
+        fresh: join_fresh(&first.fresh, rest.iter().map(|s| &s.fresh)),
     }
 }
 

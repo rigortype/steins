@@ -150,6 +150,19 @@ fn a_hook_or_magic_on_the_path_declines() {
 }
 
 #[test]
+fn a_promoted_hook_an_ancestor_declares_declines() {
+    // PHP 8.6.1: the inherited `set` runs for the child's plain redeclaration (issue #1290).
+    const HOOK: &str = " { set(int|string $v) { $this->c = (int) $v; } }";
+    let src = format!(
+        "class PH {{ function __construct(public int $c = 1{HOOK}) {{}} }}\n\
+         class UH extends PH {{ public int $c; }}\n\
+         function t(): void {{ $u = new UH; $v = clone($u, ['c' => 'abc']); }}"
+    );
+    silent(&src);
+    fires(&src.replace(HOOK, ""), "UH::$c");
+}
+
+#[test]
 fn a_receiver_that_may_be_a_subclass_declines() {
     silent(&format!("{}function t(P $p): void {{ clone($p, ['x' => 'str']); }}", "class P { public int $x = 1; }\n"));
     silent("class P { public int $x = 1; }\nfunction t(): void { $p = rand(0, 1) ? new P : null; if ($p) { clone($p, ['x' => 'str']); } }");

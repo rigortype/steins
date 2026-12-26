@@ -28,6 +28,7 @@ use crate::offsets::shape_read_at;
 use crate::env::val_of;
 use crate::oneof_guard::{inherits_thinned, narrowed_fact, oneof_guards};
 use crate::project::Diagnostic;
+use crate::uninitialized::bind_new;
 use crate::walk::WalkCx;
 
 use call::{bind_call_places, bind_unfolded};
@@ -383,7 +384,7 @@ fn bind_value(
             if !w.scope.poisoned {
                 let class = cx.class_fqn(class_ref);
                 let id = build_new_object(w, folder, &class, args, named, env, store, ctor_heap);
-                store.refs.insert(var.to_owned(), id);
+                bind_new(w, store, var, id, (&class, args, named));
                 lhs.note(FactKind::ExactClass { var: var.to_owned(), class });
             }
         }

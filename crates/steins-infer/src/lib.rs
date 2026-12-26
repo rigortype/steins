@@ -137,6 +137,7 @@ mod trait_property_conflict;
 mod transfers;
 mod undecided_exit;
 mod undefined_var;
+mod uninitialized;
 mod unknown_vocabulary;
 mod untyped;
 mod value_conds;
