@@ -143,6 +143,7 @@ mod value_tops;
 mod walk;
 mod walk_fleet;
 mod walk_plan;
+mod written_arms;
 mod fact_util;
 mod file_walk;
 mod fixpoints;

@@ -1,0 +1,1 @@
+- **`foreach` over a declared array no longer gives an element a write has just put there the declared type.** After `$l[] = new Order();` over a `@param list<User> $l`, calling an `Order` method on the loop variable was reported as an undefined method of `User`. A write to one key of an array shape leaves the other keys their types (#1349).

@@ -935,6 +935,9 @@ pub(crate) struct ContractArm {
     /// [`Known::guarded`] for a lane: the walk has passed a condition point whose guard did
     /// not decide the name since the lane was seeded. A merge of arms takes the union.
     pub(crate) guarded: bool,
+    /// The lane stands beside the shape a walk of the called body returned, which has no
+    /// word for the objects in it ([`crate::assign`]). A merge takes the union.
+    pub(crate) walked: bool,
 }
 
 /// The two records of a [`ContractArm`].
@@ -968,6 +971,7 @@ impl ContractArm {
             off_lane: None,
             open: stratum == Stratum::Asserted,
             guarded: false,
+            walked: false,
         }
     }
 
@@ -1035,6 +1039,7 @@ impl ContractArm {
     /// weakens a finding, so a path that may have lied keeps it.
     fn join_records(&mut self, other: &ContractArm) {
         self.guarded |= other.guarded;
+        self.walked |= other.walked;
         for d in &other.asserted_deleted {
             self.record_asserted_deleted(d);
         }
@@ -1147,6 +1152,7 @@ fn off_lane_arms(dead: &[ContractArm], closed: bool) -> Vec<ContractArm> {
             arm.off_lane = Some(record);
             arm.open = !closed;
             arm.guarded = dead.iter().any(|d| d.guarded);
+            arm.walked = dead.iter().any(|d| d.walked);
             out.push(arm);
         }
     }

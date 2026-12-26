@@ -85,6 +85,7 @@ impl ElementBinding {
 pub(crate) fn element_binding(
     known: Option<&Known>,
     arms: Option<&[ContractArm]>,
+    guarded: bool,
 ) -> ElementBinding {
     // The value lane first (ADR-0037: proven beats declared). A fully-known array
     // answers both halves exactly, and at its own stratum — `Verified` for a
@@ -97,7 +98,7 @@ pub(crate) fn element_binding(
             return b;
         }
     }
-    arms.map(from_arms).unwrap_or_default()
+    arms.map(|arms| from_arms(arms, guarded)).unwrap_or_default()
 }
 
 /// The binding a **proven** array supports: the join of its keys and the join of
@@ -150,7 +151,12 @@ fn join_vals(vals: impl Iterator<Item = Val>) -> Option<Fact> {
 /// arms decline for [`crate::env::Store`]'s own A-G3 reason — the arms carry a
 /// discrimination a union fold would blur, and the element of a blur is not the
 /// element of either arm.
-fn from_arms(arms: &[ContractArm]) -> ElementBinding {
+///
+/// A declared array is read past a condition too (`guarded`, the subject's own mark), as it
+/// was before issue #1182. An arm beside a walked shape ([`ContractArm::walked`]) is new with
+/// it, and keeps the rule of the element read: an earlier loop may have left on an element
+/// that is no `T`, and this one would then report the `T`s.
+fn from_arms(arms: &[ContractArm], guarded: bool) -> ElementBinding {
     let mut only: Option<&ContractArm> = None;
     for arm in arms {
         if matches!(arm.ty, ContractTy::Null) {
@@ -162,6 +168,9 @@ fn from_arms(arms: &[ContractArm]) -> ElementBinding {
         only = Some(arm);
     }
     let Some(arm) = only else { return ElementBinding::default() };
+    if arm.walked && guarded {
+        return ElementBinding::default();
+    }
     let Some((key_ty, val_ty)) = element_contracts(&arm.ty) else {
         return ElementBinding::default();
     };

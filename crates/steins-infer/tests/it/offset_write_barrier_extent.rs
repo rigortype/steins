@@ -339,11 +339,11 @@ fn a_plain_barrier_still_clears_everything() {
     assert_eq!(got, "unknown", "a `Barrier` still names nothing: {got}");
 }
 
-/// A destructuring assignment writes an unbounded set of targets the lowering
-/// deliberately does not model (issue #288), so it keeps the total clear too.
+/// A destructuring assignment keeps the total clear for every name but its targets
+/// (issues #288, #1182).
 #[test]
 fn a_destructuring_assignment_still_clears_everything() {
     let got =
         dump_body("$s = 'foo'; $r = [1, 2]; [$x, $y] = $r; \\PHPStan\\dumpType($s);");
-    assert_eq!(got, "unknown", "`Destructure` is leg 3's problem, not this one's: {got}");
+    assert_eq!(got, "unknown", "`Destructure` still clears a name it does not write: {got}");
 }

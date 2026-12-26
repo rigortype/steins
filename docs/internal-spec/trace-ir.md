@@ -109,6 +109,7 @@ evaluated in. `crates/steins-infer/src/header_reads.rs` holds where each is judg
 | --- | --- |
 | `Assign { var, value, call }` | `$var = <value>` to a bare local; `call` carries the full `CallExpr` when the rvalue *is* a named call, so argument spans survive |
 | `PropAssign { target_var, prop, value, value_call }` | `$o->p = <rvalue>` / `$this->p = …` with a static property name |
+| `Destructure { source, call, reads, targets, span }` | `[$a, 'k' => $b] = <source>` / `list(…) = <source>`: `reads` holds each element's key path, and `targets`, parallel to it, the variable it is assigned to (`None` for a nested pattern's own element; the whole `None` when a target is not a plain variable). A barrier that binds its targets (ADR-0027's 2026-12-26 amendment) |
 | `Call(CallExpr)` | a statement-position call |
 | `Return { value, call, span }` | `return <value>` (`Other` for bare `return`; the bare and valued forms are told apart by `Scope::returns`, not by this value) |
 | `Echo(Vec<CallExpr>)` | `echo e1, e2` — carries named calls among the operands |
