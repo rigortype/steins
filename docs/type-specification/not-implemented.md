@@ -469,10 +469,7 @@ property hop (`$a->b->c->m()` — depth 1 is a `Receiver::Prop`, which is
 carried and then declines as a dispatch target by ADR-0052 §7), a **general
 spread** in the argument list (`$o->m(...$args)`, `$o->m(...f())`, and the same
 for a plain function call — a spread of an array *literal* flattens into the
-list instead and is carried, issue #616), a method **first-class callable**
-(`$o->m(...)`, which is a
-value and not a call; written as a pipe's right operand, `$x |> $o->m(...)`, it is the call
-`$o->m($x)` and is carried), a `static::` static class (late static binding), and a
+list instead and is carried, issue #616), a `static::` static class (late static binding), and a
 `clone`/property/offset expression in receiver position. A **nullsafe** call is
 carried but never rebound, in any position (§3.1) — the receiver may be `null`
 and the summary does not say so. None of these costs a false positive: an
@@ -490,8 +487,21 @@ the receiver, the arguments. What does not follow from it yet:
 - A call another use in the body reads, `if (f()) { f()->m(); }` or `if (f()->has('m')) {
   f()->m(); }`: nothing holds what a test on a call proves, so `f()->m()` is not judged there
   (ADR-0109 §5).
-- A receiver of another form: `$this->repo->find()`, `$a[0]->m()`, `($x ?? f())->m()`, an
-  in-place callee, and a pipe's result, `($x |> f(...))->m()`.
+- A receiver of another form: `$this->repo->find()`, `$a[0]->m()`, `($x ?? f())->m()`, and a
+  pipe's result, `($x |> f(...))->m()`.
+
+**A callable value is known only where one frame makes and calls it** (issues #1178, #633; ADR-0033,
+amendment of 2026-12-26). Silent:
+
+- One passed as an argument, returned, or read from a property or an element: `$o->cb` called,
+  `$fs[0]()`.
+- One whose receiver is no variable: `(new C)->m(...)`, `$o->p->m(...)`, `[mk(), 'm']`; and one whose
+  method is computed, `$o->$m(...)`.
+- `'self::m'`, `['parent', 'm']` and `[$o, 'parent::m']`, which PHP 8.6 refuses at the call, and
+  `[C::class, 'm']()` of an instance `m`, which throws: neither is reported.
+- A partial application of a method, `$o->m(?)`.
+- The effects, purity and throws of the call: the callee stays opaque to those lanes.
+- `call_user_func([$o, 'm'])`: the callback table's judgments are as they were (#633).
 
 **A pipe is judged as the call it is, and ends no path** (issue #1178). Its arguments, arity,
 existence, effects and throws are the written call's, and `$y = $x |> f(...)` binds what `f`

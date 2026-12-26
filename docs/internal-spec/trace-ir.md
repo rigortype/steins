@@ -85,7 +85,11 @@ read as an operand.
 S2): a function call in `SourceTree::calls` (`SourceTree::call_at`), a method or static call
 and a method or static first-class callable in `Scope::method_calls`
 (`Scope::method_call_at`), and a `new` of a named class and a function first-class
-callable in `Stmt::read_calls`. A computed callee has no `CallExpr` to judge and a `new` of a
+callable in `Stmt::read_calls`. A call of a callable value is carried in value position as an
+`ArgValue::MethodCall` whose callee is `Callee::DynamicVar` (`$f()`) or `Callee::InPlace(value)`
+(`(fn () => 1)()`, `f(...)()`, `[$o, 'm']()`, `'C::m'()`), and `$o->m(...)` and `C::m(...)` as
+`ArgValue::Closure(ClosureRef::Method(callee))`; what each runs is the table of
+`crates/steins-infer/src/callable_value.rs`. A computed callee has no `CallExpr` to judge and a `new` of a
 dynamic class has none at all. The call consumer is `stmt_calls/nested.rs`, and the offset,
 property and class-constant consumer is `stmt_checks.rs`.
 
