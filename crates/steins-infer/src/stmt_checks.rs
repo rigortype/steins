@@ -44,6 +44,10 @@
 //! globals, any call that may run userland can rebind every name (`global $a;`), so
 //! such a statement judges none of these reads.
 //!
+//! A read of a slot that holds no value yet (`property.uninitialized`, issue #1290) is an
+//! `Error`, judged by [`crate::uninitialized`] at the carriers of the property value family
+//! and under `@`, before the property families: it leaves no value for them to judge.
+//!
 //! A computed member or variable name (issue #1190) is judged by [`crate::dynamic_name`]
 //! wherever it is evaluated: `Plain` and, for an `Error`, `Suppressed`. The rebind rule
 //! holds for it too, less the calls that run only after the name is read.
@@ -90,6 +94,7 @@ use crate::return_call::bind_returned_call;
 use crate::return_maybe::check_maybe_return_mismatch;
 use crate::stmt_calls::StmtCalls;
 use crate::string_context::check_string_contexts;
+use crate::uninitialized::{check_uninitialized_property, plainly_suppressed};
 use crate::walk::{WalkCx, in_dead};
 
 /// Step 1z of [`walk_trace`]: the checks that fire at the read positions this IR
@@ -189,6 +194,13 @@ fn carrier_verdict(
         _ => false,
     };
     judged.then_some(false)
+}
+
+/// Whether PHP reads the value of the property at `pos` wherever it evaluates the statement:
+/// the carriers the property value family judges, and `@`, which hides no `Error`.
+pub(crate) fn reads_the_value(cx: &Cx, positions: &[ReadPosition], pos: &ReadPosition) -> bool {
+    carrier_verdict(cx, positions, pos.carrier, Family::PropertyValue).is_some()
+        || plainly_suppressed(positions, pos)
 }
 
 /// Whether an argument binds to a parameter that is provably by value: a function
@@ -361,6 +373,11 @@ fn check_member_reads(
             ReadKind::Prop(read) => {
                 let (var, prop) = &**read;
                 if rebound.contains(var.as_str()) {
+                    continue;
+                }
+                if reads_the_value(cx, positions, pos)
+                    && check_uninitialized_property(w, var, prop, store, span, out)
+                {
                     continue;
                 }
                 if verdict(pos.carrier, Family::PropertyAccess).is_some() {

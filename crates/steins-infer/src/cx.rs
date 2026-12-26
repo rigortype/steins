@@ -486,13 +486,13 @@ impl<'a> Cx<'a> {
         out
     }
 
-    /// Whether `prop` is a **class-body hooked** property anywhere in `class_fqn`'s
-    /// chain (FP class 16). Those declarations are dropped at lowering — only their
-    /// names survive, in [`ClassDecl::hooked_properties`] — so [`Self::class_props`]
-    /// cannot answer this and a write to one would otherwise look like a write to an
-    /// undeclared slot and record a fact. A hook is arbitrary user code: the stored
-    /// value is whatever the `set` hook computes, never the written one. The promoted
-    /// spelling stays on the surface and carries `PropertyDecl::hooked` instead.
+    /// Whether a declaration of `prop` anywhere in `class_fqn`'s chain has a hook (FP class
+    /// 16). A child that redeclares the property plain inherits the hook, so the nearest
+    /// declaration ([`Self::class_props`]) does not answer this. A class-body hooked
+    /// declaration is dropped at lowering, and only its name survives, in
+    /// [`ClassDecl::hooked_properties`]; a promoted one stays a property and carries
+    /// [`PropertyDecl::hooked`] (issue #1290). A hook is arbitrary user code: the stored
+    /// value is whatever the `set` hook computes, never the written one.
     pub(crate) fn class_body_hooked(&self, class_fqn: &str, prop: &str) -> bool {
         let mut cur = class_fqn.to_owned();
         let mut seen: HashSet<String> = HashSet::new();
@@ -502,12 +502,11 @@ impl<'a> Cx<'a> {
             }
             let Some((file, cd)) = self.find_class(&cur) else { return false };
             // A trait's hooked property is the importer's (ADR-0105 C11a).
-            if cd.hooked_properties.iter().any(|h| h == prop)
-                || self
-                    .reached_traits(file, cd)
-                    .iter()
-                    .any(|(_, td)| td.hooked_properties.iter().any(|h| h == prop))
-            {
+            let hooks = |cd: &ClassDecl| {
+                cd.hooked_properties.iter().any(|h| h == prop)
+                    || cd.properties.iter().any(|p| p.hooked && p.name == prop)
+            };
+            if hooks(cd) || self.reached_traits(file, cd).iter().any(|(_, td)| hooks(td)) {
                 return true;
             }
             match &cd.parent {

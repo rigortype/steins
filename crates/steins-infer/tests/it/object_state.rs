@@ -365,6 +365,18 @@ fn hooked_promoted_later_assign_binds_no_fact() {
 }
 
 #[test]
+fn a_plain_redeclaration_inherits_a_promoted_hook() {
+    // PHP 8.6.1 prints `0`: the parent's `set` runs for the child's plain `$c`, and
+    // takes the string (issue #1290). Without the hook it is a TypeError.
+    let src = "<?php\nclass P { public function __construct(public int $c = 1 \
+        { set(int|string $v) { $this->c = (int) $v; } }) {} }\n\
+        class U extends P { public int $c; }\n$u = new U();\n$u->c = \"abc\";\n";
+    assert_eq!(count(src), 0, "{:#?}", findings(src));
+    let plain = src.replace(" { set(int|string $v) { $this->c = (int) $v; } }", "");
+    assert_eq!(count(&plain), 1);
+}
+
+#[test]
 fn unhooked_promoted_still_binds_positional_and_named() {
     // Regression guard: an unhooked promoted prop still binds via both positional
     // and named `new` args (commit 3c7461e); two proven-bad reads → two findings.

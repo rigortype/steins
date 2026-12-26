@@ -2475,3 +2475,63 @@ fn a_replay_follows_what_a_callable_value_names() {
     ));
     warm_equals_fresh("a_replay_follows_what_a_callable_value_names", &rows);
 }
+
+/// What the class of a `new` leaves without a value is read off its whole chain (issue
+/// #1290), so an edit to any file of the chain re-judges the read.
+#[test]
+fn a_replay_follows_the_class_an_uninitialized_read_was_built_from() {
+    const ASK_NEW: (&str, &str) =
+        ("src/ask.php", "function ask(): string { $u = new Sub(); return $u->name; }");
+    const SUB: (&str, &str) = ("src/sub.php", "class Sub extends P {}");
+    const PARENT: (&str, &str) = ("src/z.php", "class P { public string $name; }");
+    let to = |body: &'static str| [("src/z.php", Some(body))];
+    // The first write of a name moves a verdict of the whole universe, and nothing replays:
+    // the name is written elsewhere already.
+    const WRITER: (&str, &str) = ("src/w.php", "function w(object $o): void { $o->name = 'w'; }");
+    warm_equals_fresh(
+        "a_replay_follows_the_class_an_uninitialized_read_was_built_from",
+        &[
+            row(
+                "a constructor",
+                (1, 0),
+                &[ASK_NEW, SUB, WRITER, PARENT],
+                &to("class P { public string $name; function __construct() { $this->name = 'a'; } }"),
+            ),
+            row(
+                "a default",
+                (1, 0),
+                &[ASK_NEW, SUB, PARENT],
+                &to("class P { public string $name = 'a'; }"),
+            ),
+            row("the type dropped", (1, 0), &[ASK_NEW, SUB, PARENT], &to("class P { public $name; }")),
+            row(
+                "a hook",
+                (1, 0),
+                &[ASK_NEW, SUB, PARENT],
+                &to("class P { public string $name { get => 'a'; } }"),
+            ),
+            row(
+                "a trait's constructor",
+                (1, 0),
+                &[ASK_NEW, SUB, WRITER, ("src/p.php", "class P { use T; public string $name; }"), ("src/z.php", "trait T {}")],
+                &to("trait T { function __construct() { $this->name = 'a'; } }"),
+            ),
+            row(
+                "the parent of the parent",
+                (1, 0),
+                &[ASK_NEW, SUB, WRITER, ("src/p.php", "class P extends Q { public string $name; }"), ("src/z.php", "class Q {}")],
+                &to("class Q { function __construct() { $this->name = 'a'; } }"),
+            ),
+            row(
+                "what the constructor calls",
+                (0, 1),
+                &[
+                    ASK_NEW,
+                    SUB,
+                    ("src/z.php", "class P { public string $name; function __construct() { \\strlen(\\getcwd()); } }"),
+                ],
+                &to("class P { public string $name; function __construct() { \\strlen('a'); } }"),
+            ),
+        ],
+    );
+}

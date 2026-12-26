@@ -917,6 +917,16 @@ pub const CLASS_CONST_INACCESSIBLE_ID: &str = "class-const.inaccessible";
 /// keeping this id disjoint from [`PROPERTY_INACCESSIBLE_ID`].
 pub const PROPERTY_UNDEFINED_ID: &str = "property.undefined";
 
+/// The registry id for a read of a typed property that holds no value yet (ADR-0078 D29,
+/// issue #1290): `final class U { public string $name; } $u = new U(); echo $u->name;`.
+///
+/// PHP throws `Typed property U::$name must not be accessed before initialization`, and
+/// `__get` is not asked. Claimed for a variable a `new` bound where the class leaves the
+/// property without a value, its constructor cannot write it, and every mention of the
+/// variable since is a read or an assignment of a plain declared property. Static
+/// properties and `$this` are out of scope.
+pub const PROPERTY_UNINITIALIZED_ID: &str = "property.uninitialized";
+
 /// The `maybe-` sibling of [`PROPERTY_UNDEFINED_ID`] (ADR-0078 §1.3): the
 /// declared-shape possibly-grade leg — a read whose receiver was narrowed to a
 /// **union** of declared types, where the §8 ladder proves the property absent
@@ -1316,6 +1326,7 @@ pub const ALL_EMITTABLE_IDS: &[&str] = &[
     // end inaccessible members (ADR-0078, issue #185)
     // member absence (ADR-0078, issue #197)
     PROPERTY_UNDEFINED_ID,
+    PROPERTY_UNINITIALIZED_ID,
     // The declared-shape possibly leg, emitting since ADR-0081 (issue #267).
     PROPERTY_MAYBE_UNDEFINED_ID,
     CLASS_CONST_UNDEFINED_ID,

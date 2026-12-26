@@ -57,7 +57,10 @@ use crate::INTERNAL_PANIC_ID;
 // inaccessible members (ADR-0078, issue #185)
 use crate::{CALL_INACCESSIBLE_METHOD_ID, CLASS_CONST_INACCESSIBLE_ID, PROPERTY_INACCESSIBLE_ID};
 // member absence (ADR-0078, issue #197)
-use crate::{CLASS_CONST_UNDEFINED_ID, PROPERTY_MAYBE_UNDEFINED_ID, PROPERTY_UNDEFINED_ID};
+use crate::{
+    CLASS_CONST_UNDEFINED_ID, PROPERTY_MAYBE_UNDEFINED_ID, PROPERTY_UNDEFINED_ID,
+    PROPERTY_UNINITIALIZED_ID,
+};
 // untyped surface (ADR-0078, issue #200)
 use crate::{
     UNTYPED_CLASS_CONSTANT_ID, UNTYPED_GENERICS_ID, UNTYPED_ITERABLE_VALUE_ID,
@@ -321,6 +324,9 @@ pub const DIAGNOSTIC_REGISTRY: &[(&str, Layer, Floor)] = &[
     // class constant is fatal (never demotes) — the ADR-0078 §1.4 gate boundary is
     // why these are two ids, not one.
     (PROPERTY_UNDEFINED_ID, Layer::Proof, Floor::Default),
+    // read of a typed property that holds no value (ADR-0078 D29, #1290): an `Error`,
+    // never demotes.
+    (PROPERTY_UNINITIALIZED_ID, Layer::Proof, Floor::Default),
     (CLASS_CONST_UNDEFINED_ID, Layer::Proof, Floor::Default),
     // `maybe-` sibling, registered ahead of emission (ADR-0078 §1.3): a
     // possibly-claim belongs on the strict surface.

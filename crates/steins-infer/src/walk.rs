@@ -69,6 +69,7 @@ use crate::narrow::narrow_paths;
 use crate::oneof_guard;
 use crate::stmt_checks::{check_read_positions, check_return_value};
 use crate::try_catch::walk_try;
+use crate::uninitialized::keep_fresh;
 use crate::undecided_exit::{Leaves, header_may_leave};
 use crate::value_conds::sweep_value_conds;
 
@@ -794,6 +795,9 @@ fn walk_run(
         if descent.is_none() {
             apply_inline_var_casts(w, stmt, env, store);
         }
+        // What this statement may do to an object that holds no value yet, before any of it
+        // is judged (issue #1290).
+        keep_fresh(cx, stmt, store);
         // 0-bis. The fact-liveness gate (ADR-0110): what this statement may rewrite while
         // it is evaluated is forgotten here, before anything below reads the env.
         let run = liveness::enter(w, folder, stmt, env, store);
