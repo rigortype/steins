@@ -962,6 +962,34 @@ fn a_trait_property_that_moves_walks_the_file_composing_it() {
     );
 }
 
+/// A computed member name's class is declared in another file (issue #1190): its
+/// `__toString`, its `final`, its parent and its kind decide whether the name converts.
+#[test]
+fn a_class_that_gains_or_loses_to_string_walks_the_file_naming_a_property_by_it() {
+    const ASK: (&str, &str) = ("src/ask.php", "function ask(\\stdClass $o, N $n): mixed { return $o->{$n}; }");
+    const CALL: (&str, &str) = ("src/ask.php", "function ask(\\stdClass $o, N $n): mixed { return $o->{$n}(); }");
+    const N: (&str, &str) = ("src/n.php", "final class N {}");
+    const STR: (&str, &str) = ("src/n.php", "final class N { function __toString(): string { return ''; } }");
+    let to = |body| [("src/n.php", Some(body))];
+    let below = ("src/n.php", "final class N extends P {}");
+    let p = ("src/p.php", "class P {}");
+    warm_equals_fresh(
+        "a_class_that_gains_or_loses_to_string_walks_the_file_naming_a_property_by_it",
+        &[
+            row("gains __toString", (1, 0), &[ASK, N], &to(STR.1)),
+            row("loses __toString", (0, 1), &[ASK, STR], &to(N.1)),
+            row("a method name does not care", (1, 1), &[CALL, N], &to(STR.1)),
+            row("opened", (1, 0), &[ASK, N], &to("class N {}")),
+            row("becomes an enum", (0, 1), &[ASK, STR], &to("enum N { case A; }")),
+            row("the parent gains it", (1, 0), &[ASK, below, p], &[("src/p.php", Some("class P { function __toString(): string { return ''; } }"))]),
+            row("the parent goes", (1, 0), &[ASK, below, p], &[("src/p.php", None)]),
+            row("a trait of it gains it", (1, 0), &[ASK, ("src/n.php", "final class N { use U; }"), ("src/u.php", "trait U {}")], &[("src/u.php", Some("trait U { function __toString(): string { return ''; } }"))]),
+            // `class.undefined` takes its place.
+            row("the class a static name is asked of goes", (1, 1), &[("src/ask.php", "function ask(N $n): mixed { return X::{$n}(); }"), N, ("src/x.php", "class X {}")], &[("src/x.php", None)]),
+        ],
+    );
+}
+
 /// The file asking never names the class: it comes to it through what another file declares
 /// (issue #1316). Every row edits the class, or a name on the way, and not the file between.
 #[test]

@@ -49,7 +49,7 @@ use crate::{
     PHPDOC_THROWS_NOT_THROWABLE_ID, PHPDOC_UNPARSABLE_ID,
 };
 // non-object receivers (ADR-0078, issue #190)
-use crate::{CALL_ON_NON_OBJECT_ID, PROPERTY_ON_NON_OBJECT_ID};
+use crate::{CALL_NON_STRING_METHOD_NAME_ID, CALL_ON_NON_OBJECT_ID, PROPERTY_ON_NON_OBJECT_ID};
 // parse failure (ADR-0079, issue #180)
 use crate::SYNTAX_UNPARSABLE_ID;
 // per-file fault isolation (issue #895 D3)
@@ -301,6 +301,8 @@ pub const DIAGNOSTIC_REGISTRY: &[(&str, Layer, Floor)] = &[
     // fatal `call.on-null` rather than widening it, so the null case's baseline
     // entries keep their meaning (ADR-0022). `property.on-non-object` (demotes).
     (CALL_ON_NON_OBJECT_ID, Layer::Proof, Floor::Default),
+    // A computed method name that is no string (issue #1190): the same fatal class.
+    (CALL_NON_STRING_METHOD_NAME_ID, Layer::Proof, Floor::Default),
     (PROPERTY_ON_NON_OBJECT_ID, Layer::Proof, Floor::Default),
     // foreach subject (ADR-0078, #192): non-array/null subject skips the loop
     // body (demotes).

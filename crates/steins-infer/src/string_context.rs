@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use steins_domain::{Certainty, Fact};
-use steins_syntax::{ArgValue, Stmt, StringContextSite};
+use steins_syntax::{ArgValue, Span, Stmt, StringContextKind, StringContextSite};
 
 use crate::contract::IsA;
 use crate::cx::Cx;
@@ -69,36 +69,39 @@ fn check_string_context_site(
     // declared `warning-handler = "null"` the application tolerates the warning and
     // the finding leaves the proof surface, exactly as `offset.missing` does.
     if cx.postures.warning_handler_abort && string_context_is_array(w, folder, &site.value, env) {
-        let pos = cx.tree().position(site.span.start);
-        out.push(Diagnostic {
-            id: STRING_ARRAY_CONVERSION_ID,
-            path: cx.path().to_owned(),
-            line: pos.line,
-            column: pos.column,
-            message: format!(
-                "array in {} — PHP warns \"Array to string conversion\" and converts it to \
-                 the literal string \"Array\"",
-                site.kind.render(),
-            ),
-            facet: None,
-            fix: None,
-        });
+        push_array_conversion(cx, site.span, site.kind, out);
         return;
     }
     check_non_stringable(w, folder, site, store, out);
 }
 
-/// The fatal leg: an object whose class provably declares no `__toString` anywhere
-/// a runtime lookup could find one. Reuses `call.undefined-method`'s ladder for one
-/// method name: an exactly-known class ([`undefined_method_receiver`]'s discipline —
-/// a lower bound is not enough since a subclass may declare `__toString`; `$this` is
-/// membership, not exactness, unless `final`); a live monkey-patch-free boot surface
-/// (`absence_family_available`, ADR-0049 A9); `Stringable` refuted by the is-a oracle
-/// (which already knows PHP 8.0's implicit implementation — any `__toString` in the
-/// hierarchy answers `Yes`, a trait-using class `Unknown`); the chain fully enumerated
-/// with `__toString` absent from every node ([`enumerate_method_chain`] — unresolvable/
-/// ambiguous ancestor, builtin ancestor, trait, enum, or an A14 magic-tag stop the
-/// walk); and the dam plus the A2ii homonym leg, as the method id applies them.
+/// The `string.array-conversion` finding for an array at `span`. The caller holds the
+/// proof and the posture.
+pub(crate) fn push_array_conversion(
+    cx: &Cx,
+    span: Span,
+    kind: StringContextKind,
+    out: &mut Vec<Diagnostic>,
+) {
+    let pos = cx.tree().position(span.start);
+    out.push(Diagnostic {
+        id: STRING_ARRAY_CONVERSION_ID,
+        path: cx.path().to_owned(),
+        line: pos.line,
+        column: pos.column,
+        message: format!(
+            "array in {} — PHP warns \"Array to string conversion\" and converts it to \
+             the literal string \"Array\"",
+            kind.render(),
+        ),
+        facet: None,
+        fix: None,
+    });
+}
+
+/// The fatal leg: an object of an exactly-known class ([`undefined_method_receiver`]'s
+/// discipline: a lower bound is not enough since a subclass may declare `__toString`;
+/// `$this` is membership, not exactness, unless `final`) that [`lacks_to_string`].
 ///
 /// [`undefined_method_receiver`]: crate::absence::undefined_method_receiver
 fn check_non_stringable(
@@ -113,42 +116,66 @@ fn check_non_stringable(
     else {
         return;
     };
-    if !folder.absence_family_available() {
-        return;
+    if let Some(why) = lacks_to_string(cx, folder, &class_fqn) {
+        push_non_stringable(cx, site.span, site.kind, &class_fqn, &why, out);
     }
-    if cx.is_a(&class_fqn, "Stringable") != IsA::No {
-        return;
+}
+
+/// Why an object of exactly the class `class_fqn` provably has no `__toString` anywhere a
+/// runtime lookup could find one, or `None`. Reuses `call.undefined-method`'s ladder for one
+/// method name: a live monkey-patch-free boot surface (`absence_family_available`, ADR-0049
+/// A9); `Stringable` refuted by the is-a oracle (which already knows PHP 8.0's implicit
+/// implementation — any `__toString` in the hierarchy answers `Yes`, a trait-using class
+/// `Unknown`); the chain fully enumerated with `__toString` absent from every node
+/// ([`enumerate_method_chain`] — unresolvable/ambiguous ancestor, builtin ancestor, trait,
+/// enum, or an A14 magic-tag stop the walk); and the dam plus the A2ii homonym leg, as the
+/// method id applies them.
+pub(crate) fn lacks_to_string(
+    cx: &Cx,
+    folder: &mut dyn Folder,
+    class_fqn: &str,
+) -> Option<String> {
+    if !folder.absence_family_available() || cx.is_a(class_fqn, "Stringable") != IsA::No {
+        return None;
     }
     let ChainWalk::Absent { simple_chain, fqns, any_conditional } =
-        enumerate_method_chain(cx, &class_fqn, "__toString", UndefKind::Instance)
+        enumerate_method_chain(cx, class_fqn, "__toString", UndefKind::Instance)
     else {
-        return;
+        return None;
     };
     if redammed(cx, any_conditional) {
-        return;
+        return None;
     }
-    for fqn in &fqns {
-        match folder.boot_surface_class_like(fqn) {
-            Some(false) => {}
-            Some(true) | None => return,
-        }
+    if fqns.iter().any(|fqn| folder.boot_surface_class_like(fqn) != Some(false)) {
+        return None;
     }
+    let chain = simple_chain.join(" → ");
+    Some(format!("hierarchy fully enumerated ({chain}), no __toString, not Stringable"))
+}
 
-    // Every leg holds — a proven `Error: Object of class C could not be converted
-    // to string`, witnessed on PHP 8.5.9 in all five contexts.
-    let pos = cx.tree().position(site.span.start);
-    let display = cx.class_display_fqn(&class_fqn);
-    let chain_render = simple_chain.join(" → ");
+/// The `string.non-stringable` finding for an object of class `class_fqn` at `span`, `why`
+/// being what proved it: a proven `Error: Object of class C could not be converted to
+/// string`, witnessed on PHP 8.5.9 in the five string contexts and on 8.6.1 in the two
+/// name positions.
+pub(crate) fn push_non_stringable(
+    cx: &Cx,
+    span: Span,
+    kind: StringContextKind,
+    class_fqn: &str,
+    why: &str,
+    out: &mut Vec<Diagnostic>,
+) {
+    let pos = cx.tree().position(span.start);
+    let display = cx.class_display_fqn(class_fqn);
     out.push(Diagnostic {
         id: STRING_NON_STRINGABLE_ID,
         path: cx.path().to_owned(),
         line: pos.line,
         column: pos.column,
         message: format!(
-            "object of class {display} in {} — hierarchy fully enumerated ({chain_render}), \
-             no __toString, not Stringable: PHP raises \
+            "object of class {display} in {} — {why}: PHP raises \
              \"Error: Object of class {display} could not be converted to string\"",
-            site.kind.render(),
+            kind.render(),
         ),
         facet: None,
         fix: None,

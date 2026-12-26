@@ -911,7 +911,7 @@ fn instances_count(cd: &ClassDecl, magic: Option<&str>) -> bool {
 /// the engine spells it in `Call to a member function m() on <type>`, or `None` for an arm
 /// that may hold one. A `resource` arm is `None`: PHP 8 turned most handles into objects
 /// while docblocks kept the word ([`ContractTy::Resource`]).
-fn non_object_word(ty: &ContractTy) -> Option<&'static str> {
+pub(crate) fn non_object_word(ty: &ContractTy) -> Option<&'static str> {
     match ty {
         ContractTy::Null => Some("null"),
         ContractTy::Base(Base::Int) | ContractTy::IntIn(_) | ContractTy::LitInt(_) => Some("int"),
@@ -968,7 +968,7 @@ fn split_lane<'s>(cx: &Cx, arms: &'s [ContractArm], nullsafe: bool) -> Option<Sp
 /// The types a value of the receiver may have beside the lane's own arms, on a docblock's
 /// word alone: an arm an `Asserted` subtraction deleted, and a native arm the lane does
 /// not spell ([`ContractArm::unspelled`]).
-fn off_lane_types(arms: &[ContractArm]) -> impl Iterator<Item = &ContractTy> {
+pub(crate) fn off_lane_types(arms: &[ContractArm]) -> impl Iterator<Item = &ContractTy> {
     arms.iter().flat_map(|a| a.asserted_deleted.iter().chain(&a.unspelled))
 }
 

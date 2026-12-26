@@ -4603,6 +4603,52 @@ pub enum ReadKind {
     Prop(Box<(String, String)>),
     /// `Class::NAME` with a statically named class and constant. `Class::class` is not one.
     ClassConst(Box<(StaticClass, String)>),
+    /// A member or variable name computed at run time: `$o->{$n}()`, `$o->$n`, `C::{$n}()`,
+    /// `$$n` (issue #1190). The position's span is the name's own, and its carrier says when
+    /// the name is evaluated, whatever is made of the member: a written or `isset` one
+    /// converts its name too ([`NameNeeds`]). Not recorded for a name the lowering cannot
+    /// spell, nor for the names of a class constant and a static property.
+    DynName(Box<DynName>),
+}
+
+/// The computed name of a [`ReadKind::DynName`] position.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub struct DynName {
+    /// The name expression. An assignment (`{$n = e}`) is not looked through: its value is
+    /// the target's, and a reference to a typed property converts it.
+    pub name: ArgValue,
+    pub position: NamePosition,
+    pub needs: NameNeeds,
+}
+
+/// What a computed name names, which decides what PHP does with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum NamePosition {
+    /// A method, called or taken as a first-class callable: anything but a string is an
+    /// `Error`.
+    Method,
+    /// An instance property, in any access mode: converted to string.
+    Property,
+    /// A variable-variable: converted to string.
+    Variable,
+}
+
+/// What must hold of the operand to the left for PHP to look at a computed name at all.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "persist", derive(serde::Serialize, serde::Deserialize))]
+pub enum NameNeeds {
+    /// Nothing: `null->{$n}` and `null->{$n}()` fail on the name.
+    Nothing,
+    /// A receiver that is not `null`: `$o?->{$n}` and `$o?->{$n}()`.
+    NonNull(ArgValue),
+    /// A receiver that is an object: under `isset`, `empty`, `??`, `??=` and `unset`, a
+    /// property of anything else is unset without a look at its name.
+    Object(ArgValue),
+    /// A class that exists: PHP resolves `C` in `C::{$n}()` first. `None` for a class
+    /// computed at run time.
+    Class(Option<StaticClass>),
 }
 
 /// The base of an offset read, as far as a place can be named without a lowered value.
@@ -4691,6 +4737,11 @@ pub enum StringContextKind {
     Cast,
     /// Either operand of `.`, and both sides of `.=` (reads its target in string context too).
     Concat,
+    /// The computed name of a property, `$o->{$n}`. A [`ReadKind::DynName`] position, never
+    /// a [`StringContextSite`].
+    PropertyName,
+    /// The computed name of a variable, `$$n`: as [`Self::PropertyName`].
+    VariableName,
 }
 
 impl StringContextKind {
@@ -4703,6 +4754,8 @@ impl StringContextKind {
             StringContextKind::Print => "`print`",
             StringContextKind::Cast => "a `(string)` cast",
             StringContextKind::Concat => "a `.` concatenation",
+            StringContextKind::PropertyName => "a dynamic property name",
+            StringContextKind::VariableName => "a variable-variable name",
         }
     }
 }

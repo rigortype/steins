@@ -5,7 +5,9 @@
 //! The IR has no consumer yet, so these pin the lowering itself: every [`Carrier`], and
 //! every boundary the scan stops at.
 
-use steins_syntax::{Carrier, ReadKind, ReadPosition, SourceTree, Stmt};
+use steins_syntax::{
+    ArgValue, Carrier, NameNeeds, NamePosition, ReadKind, ReadPosition, SourceTree, StaticClass, Stmt,
+};
 
 /// The carrier as a word; an argument names its call by the text before the `(` of the call
 /// position it points at (`strlen`, `$o->m`, `new C`).
@@ -669,5 +671,100 @@ fn an_operand_php_may_not_reach_is_conditional() {
         assert!(ends(&alone, before), "{alone}");
         let left = last(format!("return [exit(0), {read}];"));
         assert!(ends(&left, after), "{left}");
+    }
+}
+
+/// The computed names of `body` (issue #1190), each as
+/// `<source> <position> <what the left side must be> [<carrier>]`.
+fn names(body: &str) -> Vec<String> {
+    let src = format!("<?php\nfunction f($a, $n, $o) {{\n{body}\n}}\n");
+    let tree = SourceTree::parse(&src);
+    let mut all = Vec::new();
+    tree.scopes().iter().for_each(|sc| flatten(&sc.stmts, &mut all));
+    let of = |v: &ArgValue| match v {
+        ArgValue::Var(n) => format!("${n}"),
+        _ => "..".to_owned(),
+    };
+    let name = |p: &ReadPosition| {
+        let ReadKind::DynName(name) = &p.kind else { return None };
+        let text = &src[p.span.start as usize..p.span.end as usize];
+        let position = match name.position {
+            NamePosition::Method => "method",
+            NamePosition::Property => "property",
+            NamePosition::Variable => "variable",
+        };
+        let needs = match &name.needs {
+            NameNeeds::Nothing => String::new(),
+            NameNeeds::NonNull(v) => format!(" non-null {}", of(v)),
+            NameNeeds::Object(v) => format!(" object {}", of(v)),
+            NameNeeds::Class(Some(StaticClass::Named(_))) => " class".to_owned(),
+            NameNeeds::Class(Some(_)) => " self".to_owned(),
+            NameNeeds::Class(None) => " computed class".to_owned(),
+        };
+        Some(format!("{text} {position}{needs} [{}]", render_carrier(&src, &[], &p.carrier)))
+    };
+    all.iter().flat_map(|s| s.read_positions().iter().filter_map(name)).collect()
+}
+
+#[test]
+fn computed_names() {
+    for (body, expected) in [
+        ("$o->{$n}();", &["$n method [plain]"][..]),
+        ("$o->$n();", &["$n method [plain]"]),
+        ("$o->{$n}(...);", &["$n method [plain]"]),
+        ("$f = $o->{$n}(1, ?);", &["$n method [plain]"]),
+        ("$o?->{$n}();", &["$n method non-null $o [plain]"]),
+        ("C::{$n}();", &["$n method class [plain]"]),
+        ("C::$n();", &["$n method class [plain]"]),
+        ("$f = static::{$n}(...);", &["$n method self [plain]"]),
+        ("$f = C::{$n}(?);", &["$n method class [plain]"]),
+        ("$o::{$n}();", &["$n method computed class [plain]"]),
+        ("return $o->{$n};", &["$n property [plain]"]),
+        ("return $o?->{$n};", &["$n property non-null $o [plain]"]),
+        ("$o->{$n} = 1;", &["$n property [plain]"]),
+        ("$o->{$n} .= 1;", &["$n property [plain]"]),
+        ("$o->{$n}['k'] = 1;", &["$n property [plain]"]),
+        ("[$o->{$n}] = $a;", &["$n property [plain]"]),
+        ("foreach ($a as $o->{$n}) {}", &[]),
+        ("unset($o->{$n});", &["$n property object $o [plain]"]),
+        ("unset($$n, $o->p, $a[f($n)]);", &["$n variable [plain]"]),
+        ("return isset($o->{$n}['k']);", &["$n property object $o [plain]"]),
+        ("return isset($o?->{$n});", &["$n property object $o [plain]"]),
+        ("return empty($o->{$n});", &["$n property object $o [plain]"]),
+        ("$o->{$n} ??= 1;", &["$n property object $o [plain]"]),
+        // The arms of a `??`, and the rest of a chain that may not be evaluated.
+        ("return $o->{$n} ?? $o->{$a};", &["$n property object $o [plain]", "$a property [cond]"]),
+        ("return $o?->p->{$n}();", &["$n method [cond]"]),
+        ("return $a && $o->{$n}();", &["$n method [cond]"]),
+        ("return @$o->{$n};", &["$n property [suppressed]"]),
+        ("return $$n;", &["$n variable [plain]"]),
+        ("return ${$n};", &["$n variable [plain]"]),
+        ("return ${f($n)};", &["f($n) variable [plain]"]),
+        // An assignment is worth what its target holds, which is not spelled here.
+        ("$o->{$n = 1}();", &[]),
+        // An `isset` list stops at the first unset operand, and nothing follows a `throw`.
+        ("return isset($a, $o->{$n});", &["$n property object $o [cond]"]),
+        ("return [throw $a, $o->{$n}()];", &[]),
+        ("return @[exit, $o->{$n}()];", &[]),
+        ("return (exit)->{$n}();", &[]),
+        ("return $o->{$n}[exit(0)];", &["$n property [cond]"]),
+        ("return ($o->{$n})[1][exit(0)];", &["$n property [cond]"]),
+        ("return $o->{$n}->{exit(0)};", &["$n property [cond]"]),
+        ("return isset($o->{$n}[exit(0)]);", &["$n property object $o [cond]"]),
+        ("return $$n[exit(0)];", &["$n variable [cond]"]),
+        ("return $o->{$n}()[exit(0)];", &["$n method [plain]"]),
+        ("return $o->{$n}[$a ?: exit(0)];", &["$n property [plain]"]),
+        ("$o->{$n} = throw $a;", &["$n property [cond]"]),
+        ("$o->{$n} = f(throw $a);", &["$n property [cond]"]),
+        ("$o->{$n}()->p = throw $a;", &["$n method [plain]"]),
+        ("return [$a ?: throw $a, $o->{$n}()];", &["$n method [plain]"]),
+        // A string is every name's own type, and these are not computed.
+        ("$o->{'a'}(); $o->a(); $o->a; C::a(); C::$a;", &[]),
+        ("return \"${n}\";", &[]),
+        ("return \"{$o->{$n}}\";", &["$n property [plain]"]),
+        // Not judged: a class constant's name, and a static property's.
+        ("return C::{$n};", &[]),
+    ] {
+        assert_eq!(names(body), expected, "{body}");
     }
 }

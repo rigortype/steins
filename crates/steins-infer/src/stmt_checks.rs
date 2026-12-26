@@ -44,6 +44,10 @@
 //! globals, any call that may run userland can rebind every name (`global $a;`), so
 //! such a statement judges none of these reads.
 //!
+//! A computed member or variable name (issue #1190) is judged by [`crate::dynamic_name`]
+//! wherever it is evaluated: `Plain` and, for an `Error`, `Suppressed`. The rebind rule
+//! holds for it too, less the calls that run only after the name is read.
+//!
 //! The right-most arm of a `??` keeps its own premise ladder
 //! ([`check_coalesce_final_arm`]), and a destructuring source its own key rule
 //! ([`check_destructure_source`]); a finding one of them already raised at the same
@@ -58,7 +62,8 @@ use std::collections::{HashMap, HashSet};
 use steins_domain::Certainty;
 use steins_phpdoc::Type as PType;
 use steins_syntax::{
-    ArgValue, Carrier, Key, Param, Place, ReadKind, ReadPosition, Stmt, StmtKind,
+    ArgValue, Carrier, Key, NameNeeds, Param, Place, ReadKind, ReadPosition, Span, Stmt,
+    StmtKind,
 };
 
 use crate::fold::Folder;
@@ -72,6 +77,7 @@ use crate::value_tops::{enforced_top_spelling, resolve_native_value, return_top_
 use crate::by_value::{arg_is_by_value, by_value_survivors};
 use crate::contract::accepts;
 use crate::cx::Cx;
+use crate::dynamic_name::check_dynamic_name;
 use crate::env::{Descent, Known, Store, Stratum};
 use crate::inaccessible::{check_inaccessible_class_const, check_inaccessible_property};
 use crate::non_object::check_property_on_non_object;
@@ -79,6 +85,7 @@ use crate::offsets::{
     check_coalesce_final_arm, check_destructure_source, check_offset_read, check_shape_read,
 };
 use crate::project::Diagnostic;
+use crate::resource::mentioned_vars;
 use crate::return_call::bind_returned_call;
 use crate::return_maybe::check_maybe_return_mismatch;
 use crate::stmt_calls::StmtCalls;
@@ -270,6 +277,21 @@ impl Rebindable<'_, '_> {
             || self.handed.contains(name)
             || self.params.iter().any(|p| p.by_ref && p.name == name)
     }
+
+    /// [`Self::contains`] at a position before which no call of the statement runs
+    /// (`first`): userland the statement runs only after it cannot rebind anything there.
+    fn contains_before(&self, name: &str, first: bool) -> bool {
+        if first { self.handed.contains(name) } else { self.contains(name) }
+    }
+}
+
+/// Whether every call among `positions` holds `span`, so that PHP evaluates the operand at
+/// `span` before it makes any of them: a call's own member name, or an argument of it.
+fn runs_nothing_before(positions: &[ReadPosition], span: Span) -> bool {
+    positions
+        .iter()
+        .filter(|p| matches!(p.kind, ReadKind::Call))
+        .all(|p| p.span.start <= span.start && span.end <= p.span.end)
 }
 
 fn rebindable<'s, 'p>(
@@ -358,6 +380,19 @@ fn check_member_reads(
                     check_inaccessible_class_const(w, sc, name, span, out);
                     check_undefined_class_const(w, folder, sc, name, span, out);
                 }
+            }
+            ReadKind::DynName(read) => {
+                names.clear();
+                mentioned_vars(&read.name, &mut names);
+                if let NameNeeds::NonNull(on) | NameNeeds::Object(on) = &read.needs {
+                    mentioned_vars(on, &mut names);
+                }
+                let first = runs_nothing_before(positions, span);
+                if names.iter().any(|n| rebound.contains_before(n, first)) {
+                    continue;
+                }
+                let read = (&**read, span, pos.carrier);
+                check_dynamic_name(w, folder, stmt, read, env, store, out);
             }
             ReadKind::Call | ReadKind::CallRef | ReadKind::CallPartial(_) => {}
         }
