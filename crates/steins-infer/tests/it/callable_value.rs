@@ -232,6 +232,23 @@ fn a_write_through_the_receiver_reaches_the_call() {
     assert!(findings("$r = new Repo(); $r->v = 's'; $f = $r->get(...); $s = $r->v; $r->v = 1; $x = $f(); takesInt($x);").is_empty());
 }
 
+/// `$f instanceof K` where `class_alias('Closure', 'K')` may have run.
+#[test]
+fn an_alias_of_closure_decides_nothing() {
+    let of = |test: &str, alias: &str| {
+        let src = format!(
+            "{PRELUDE}{alias}\nfunction t() {{ $f = user(...); $x = $f instanceof {test} ? 1 : 's'; takesInt($x); }}\n"
+        );
+        let tree = SourceTree::parse(&src);
+        let found = check_with(&tree, tree.functions(), "t.php", &mut Boot);
+        found.iter().filter(|d| d.id == MISMATCH).count()
+    };
+    assert_eq!(of("K", "class_alias('Closure', 'K');"), 0);
+    assert_eq!(of("K", "class_alias(Closure::class, 'K');"), 0);
+    assert_eq!(of("Closure", ""), 0);
+    assert_eq!(of("Repo", ""), 1);
+}
+
 /// PHP reads a string callable as fully qualified, whatever the namespace of the call.
 #[test]
 fn a_string_callable_names_no_namespace() {

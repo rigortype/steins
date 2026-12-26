@@ -1,0 +1,3 @@
+- **A method call PHP runs through `__call` or the calling class's own private method is no longer reported.** Two false findings on calls written the usual way are gone.
+  - `C::m()` in a non-static method whose `$this` may be a `C` runs the `__call` that `C` has, where `m` is missing or hidden; it drew `call.undefined-method` or `call.inaccessible-method` unless `C` had a `__callStatic`. In a static method, a function, or a class unrelated to `C` it still throws and is still reported.
+  - `$o->m()` inside a class with its own private `m` runs that one on any instance of the class; it drew `call.inaccessible-method` where `$o`'s own subclass declared another private `m`.

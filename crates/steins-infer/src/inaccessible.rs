@@ -12,7 +12,7 @@ use crate::contract::IsA;
 use crate::cx::Cx;
 use crate::early_binding::{Binding, class_use, redammed};
 use crate::fold::NoFold;
-use crate::dispatch::{Resolution, ResolvedMethod, private_blocked, resolve_in_chain};
+use crate::dispatch::{Resolution, ResolvedMethod, private_blocked, resolve_in_chain, scope_private};
 use crate::env::Store;
 use crate::project::Diagnostic;
 use crate::walk::WalkCx;
@@ -348,6 +348,46 @@ impl CallSiteKind {
     }
 }
 
+/// How a `C::m()` names `C`, which decides whether PHP looks for a `$this` to answer it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StaticForm {
+    /// `C::m()`, `C::m(...)` or `'C::m'()`.
+    Written,
+    /// A string or an array holds the class: `$f = 'C::m'; $f()`, `[C::class, 'm']()`.
+    ByValue,
+}
+
+impl StaticForm {
+    /// Whether the site may hold a `$this` that is a `class`. Then a written `C::m()` whose `m`
+    /// is missing or hidden runs the `__call` that `C` has, declared or inherited. The `__call`
+    /// of the object's own class does not count, and a class held by a value reaches no `$this`.
+    ///
+    /// A trait's method and the body of a closure not `static` hold a `$this` the walk does not
+    /// name.
+    pub(crate) fn may_reach_this(self, w: &WalkCx, class: &str) -> bool {
+        if self == StaticForm::ByValue {
+            return false;
+        }
+        let cx = w.cx;
+        let is_static =
+            |class: &str, name: &str| cx.own_method(class, name).is_some_and(|m| m.is_static);
+        match &w.scope.owner {
+            ScopeOwner::TopLevel | ScopeOwner::Function { .. } => false,
+            ScopeOwner::Method { class: own, method } => {
+                !is_static(own, method)
+                    && !(cx.is_a(own, class) == IsA::No && cx.is_a(class, own) == IsA::No)
+            }
+            ScopeOwner::PropertyHook { class: own, .. } => {
+                !(cx.is_a(own, class) == IsA::No && cx.is_a(class, own) == IsA::No)
+            }
+            ScopeOwner::TraitMethod { class: own, method } => !is_static(own, method),
+            // An inner closure of a `static` one is made without a `$this`, but can be bound.
+            ScopeOwner::Closure { .. } => !w.scope.is_static,
+            ScopeOwner::AnonMethod { .. } => true,
+        }
+    }
+}
+
 /// The call sites a `call.inaccessible-method` claim can rest on: the receiver's
 /// **exact** runtime class, the member name, and the site kind. `None` is silence.
 ///
@@ -445,6 +485,7 @@ pub(crate) fn check_inaccessible_method(
     w: &WalkCx,
     call: &CallExpr,
     store: &Store,
+    form: StaticForm,
     out: &mut Vec<Diagnostic>,
 ) {
     let cx = w.cx;
@@ -472,7 +513,19 @@ pub(crate) fn check_inaccessible_method(
     if r.method.visibility == Visibility::Public {
         return;
     }
-    let Some(chain) = enumerate_member_chain(cx, &class_fqn, &method, kind.magic()) else {
+    // A private method of the calling scope runs whatever `$o`'s class declares under the
+    // name. A static call and a constructor have no such rule: `B::m()` from `A` is refused.
+    if kind == CallSiteKind::Instance
+        && scope.is_some_and(|s| scope_private(cx, &class_fqn, &method, s).is_some())
+    {
+        return;
+    }
+    let magic: &[&str] = if kind == CallSiteKind::Static && form.may_reach_this(w, &class_fqn) {
+        &["__callStatic", "__call"]
+    } else {
+        kind.magic()
+    };
+    let Some(chain) = enumerate_member_chain(cx, &class_fqn, &method, magic) else {
         return;
     };
     // The `private` leg IS the resolver's predicate, called here for the finding
