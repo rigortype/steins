@@ -680,3 +680,66 @@ its read is consumed. ADR-0096's discardable-call predicate lives in the
 inference crate over catalogued calls and judges no expression, so the two are
 not shared; a variable compared or concatenated, and arithmetic over literals
 that cannot fail, are follow-ups.
+
+## Amendment (2026-12-26): a destructuring assignment binds its targets — PENDING ratification
+
+Issue #1182. `[$a, 'k' => $b] = E;` lowered to `StmtKind::Destructure`, which
+judged the reads of `E` and then behaved as a `Barrier`: a target was a write
+with no value, though `$a = E[0];` beside it had one.
+
+**The rule is the twin's.** The statement is walked as the assignments it stands
+for: `E` is bound to a name no program can spell, a nested pattern's element to
+another, and each plain-variable target by the ordinary assignment of an element
+read off one of them. There is no second evaluator, so a target holds exactly
+what `$t = E; $a = $t[k];` leaves, at the same stratum, and nothing where that
+leaves nothing: a missing or optional key, a `null`, scalar or object source, a
+source that may be `null`. The missing key is the offset family's finding, and
+no `null` is bound for it (ADR-0062 A-G9).
+
+**The order is PHP's** (8.6.1): `E` first, then the targets left to right. Since
+`E` is held apart, `[$a, $b] = [$b, $a]` swaps and `[$a, $b] = $a` reads the old
+array throughout, as the engine does. A repeated target keeps the last element.
+
+**The statement stays a barrier for every other name.** The env and the store
+are cleared as before and only the targets come back, so an old binding of a
+target cannot survive in any lane. Narrowing the barrier to the targets, as an
+`Assign` does, is a separate step.
+
+**What binds no target.** A pattern with a target that is not a plain variable
+(a property, a static property, an offset, `$$x`): the later write can reach a
+variable bound before it, or run code. A pattern with a non-literal key, which
+PHP reads after the targets before it, and one with a by-reference element, stay
+the plain `Barrier` they were. A destructuring inside a larger expression, and a
+`foreach` target, stay writes.
+
+**The element read grew with it.** The twin itself knew only a scalar slot of a
+declared shape, so the assignment `$v = $a[k];` now answers in two more cases,
+and the destructuring through it:
+
+- a proven constant array answers its element at the array's own stratum (the
+  assignment seam of issue #662; its other seams are unchanged);
+- a declared shape, list or map whose element type is only classes binds those
+  classes in the arm lane, as `foreach` does. An element type a guard on the
+  element could cut (a `null` or a scalar beside the class) binds nothing: the
+  walk keeps no record of that guard, and the declaration would undo it. An
+  offset write marks the lane (`ContractArm::rewritten`), and a marked lane types
+  no element, because the write may have replaced one.
+
+A constant array a caller passes against the parameter's own declaration answers
+no element. The mistake is the call's (`phpdoc.param-mismatch`); read in the
+body, it would be reported once per use, in code right by its own declaration.
+This silences errors PHP would throw, and only an array is held to it: a scalar
+argument's uses are still reported in the body.
+
+A call whose body was walked returns that body's shape, which has no word for an
+object. The declared array type now stays beside it, its other arms refuted by
+the array the body returns, so `['user' => $u] = load();` still answers the
+declared `User` where `load()` is read through (ADR-0057 T2).
+
+An element that is an array of more than 256 entries, nested ones counted,
+answers no value: `[$a] = [[$a, $a]];` would double it at every statement.
+
+An object in an array literal still has no element (issue #675).
+
+`StmtKind::Destructure` gains `targets`. Trace payloads are decoded past the
+analyzer gate, so `SCHEMA_VERSION` does not move.

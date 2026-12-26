@@ -538,7 +538,25 @@ the refuting direction only.
   standing, plus — for a loop no `break`/`goto` can leave — the negated
   header. A `for`'s `init`-only names are forgotten at the fall-through like
   any other write; a by-reference `foreach` binds nothing (issue #677);
-  destructuring and property/offset targets stay writes alone.
+  its destructuring and property/offset targets stay writes alone.
+- **Destructuring** (issue #1182, ADR-0027's 2026-12-26 amendment): a statement
+  `[$a, 'k' => $b] = E;` or `list(…) = E;` binds each plain-variable target as
+  `$a = E[k]` does, nested patterns and skipped positions included. The code
+  after it still knows nothing else, since the statement stays a barrier for
+  every other name. No target is bound where one of them is a property, an
+  offset or `$$x`, where a key is not a literal (or is a float), and where an
+  element is taken by reference; one embedded in a larger expression
+  (`$r = [$a] = E;`, a condition, an argument) only forgets its targets.
+- **An element read** `$v = $a[k];`, which a destructuring shares: `$a` is a
+  variable and `k` a proven key. A proven constant array answers its element and
+  a declared shape, list or map its element type, an element of only classes
+  included. A deeper chain (`$a[1][2]`), a `OneOf` of arrays, an element that
+  may be `null` or a scalar beside a class, an element that is an array of more
+  than 256 entries (nested ones counted), an optional key and an array whose
+  elements a write may have replaced answer nothing, as does an object in an
+  array literal (issue #675) and an array a caller passed against the
+  parameter's own `@param`. The same read as an operand, an argument or a
+  dump still sees the declared shape alone (issue #662).
 - `try`/`catch`/`finally` is walked (ADR-0027's 2026-10-11 amendment, issue
   #943): the block like the code around it, a `catch` from what holds where an
   exception can arrive, a `finally` the same way, and the code after the
@@ -669,8 +687,8 @@ them: a width on `%s` is an *upper* bound, so `sscanf('0', '%2s')` is `['0']` an
 the `non-falsy-string` credited to `%2s`/`%3s` is being read off those rows'
 literal subjects; and `%c` is not a one-byte non-empty string, since
 `sscanf(' ', '%c')` is `['']`. Independently, the `list($a, $b) = sscanf(…)`
-rows stay unknown — the answer is available at the call now, and reading it
-through a destructuring pattern is the separate list-destructure slice.
+rows stay unknown: the call may answer `null`, and an element of an array that
+may be `null` is not read, through a pattern or spelled out (issue #1182).
 
 **Constants** (ADR-0094): an engine constant answers the union of what it can
 be on any host, from a generated table, and `[runtime] os` pins the platform

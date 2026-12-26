@@ -3793,9 +3793,10 @@ pub enum StmtKind {
     /// keys, and `unset($var)` itself all stay plain `Barrier`.
     OffsetUnset { base: String, key: ArgValue },
     /// `[$a, $b] = <source>;` / `list(...) = <source>;` — array destructuring (issue #288).
-    /// A [`Self::Barrier`] plus one fact: the reads the source undergoes. Each target reads
-    /// `<source>[k]` once (assignment-RHS-like); PHP warns `Undefined array key k` for a
-    /// missing key. Targets are writes and aren't modeled — env/store still fully forgotten.
+    /// A [`Self::Barrier`] plus the reads the source undergoes and the variables they are
+    /// assigned to. Each target reads `<source>[k]` once (assignment-RHS-like); PHP warns
+    /// `Undefined array key k` for a missing key. The env and store are still fully
+    /// forgotten; only the targets are bound over that.
     ///
     /// `reads` holds one key path per target, outermost first, in source order: `[$a, $b]`
     /// is `[[0],[1]]`, `['a'=>$x]` is `[["a"]]`, nested `[[$a], $b]` recurses to
@@ -3806,7 +3807,18 @@ pub enum StmtKind {
     /// A pattern the lowering can't read faithfully stays plain [`Self::Barrier`]: a
     /// by-reference target (`[&$a]=$m` aliases `$m[0]` into existence, not a read), a
     /// spread, or a non-literal key.
-    Destructure { source: ArgValue, call: Option<CallExpr>, reads: Vec<Vec<ArgValue>>, span: Span },
+    ///
+    /// `targets` is parallel to `reads` (issue #1182): the plain variable a read is assigned
+    /// to, `None` for the read a nested pattern destructures further. The whole is `None`
+    /// when any target is something else (a property, an offset, `$$x`): that write may
+    /// reach a variable the pattern has already bound.
+    Destructure {
+        source: ArgValue,
+        call: Option<CallExpr>,
+        reads: Vec<Vec<ArgValue>>,
+        targets: Option<Vec<Option<String>>>,
+        span: Span,
+    },
     /// Any construct the trace can't model *and* can't bound the write set of (`goto`,
     /// labels, `declare`, `__halt_compiler`, unsure cases). Erases all known values — the sound floor.
     Barrier,

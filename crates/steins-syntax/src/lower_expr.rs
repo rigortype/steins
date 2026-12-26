@@ -1839,12 +1839,39 @@ fn node_may_return(node: &Node<'_, '_>) -> bool {
 /// everything beneath it. Mixing the two spellings is a compile-time fatal in PHP,
 /// so a mixed pattern is refused rather than given a derivation no runtime would
 /// ever exercise.
-pub(crate) fn destructure_reads(lhs: &Expression<'_>) -> Option<Vec<Vec<ArgValue>>> {
-    let mut reads = Vec::new();
-    destructure_pattern_reads(lhs, &[], &mut reads)?;
+pub(crate) fn destructure_reads(lhs: &Expression<'_>) -> Option<DestructureReads> {
+    let mut out = DestructureReads { reads: Vec::new(), targets: Some(Vec::new()) };
+    destructure_pattern_reads(lhs, &[], &mut out)?;
     // `[] = $x;` is a fatal, not a read — and a pattern of nothing but holes
     // (`[, ,] = $x;`) reads nothing, so there is no read position to carry.
-    (!reads.is_empty()).then_some(reads)
+    (!out.reads.is_empty()).then_some(out)
+}
+
+/// The `reads` and `targets` of a [`StmtKind::Destructure`].
+pub(crate) struct DestructureReads {
+    pub(crate) reads: Vec<Vec<ArgValue>>,
+    pub(crate) targets: Option<Vec<Option<String>>>,
+}
+
+impl DestructureReads {
+    /// Record the read at `path` and what it is assigned to; a target that is neither a
+    /// plain variable nor a nested pattern gives up every target.
+    fn push(&mut self, path: Vec<ArgValue>, target: &Expression<'_>) {
+        self.reads.push(path);
+        let name = match target.unparenthesized() {
+            Expression::Variable(Variable::Direct(dv)) => {
+                Some(strip_dollar(bytes_to_string(dv.name)))
+            }
+            Expression::Array(_) | Expression::LegacyArray(_) | Expression::List(_) => None,
+            _ => {
+                self.targets = None;
+                return;
+            }
+        };
+        if let Some(targets) = &mut self.targets {
+            targets.push(name);
+        }
+    }
 }
 
 /// Walk one destructuring pattern level, appending each target's key path to
@@ -1853,7 +1880,7 @@ pub(crate) fn destructure_reads(lhs: &Expression<'_>) -> Option<Vec<Vec<ArgValue
 fn destructure_pattern_reads(
     pattern: &Expression<'_>,
     prefix: &[ArgValue],
-    out: &mut Vec<Vec<ArgValue>>,
+    out: &mut DestructureReads,
 ) -> Option<()> {
     // Issue #246: a nested pattern walks one frame per level.
     if stack_guard::exhausted() {
@@ -1903,7 +1930,7 @@ fn destructure_pattern_reads(
         {
             return None;
         }
-        out.push(path.clone());
+        out.push(path.clone(), value);
         // A nested pattern reads the outer key (pushed above) and then recurses.
         if matches!(
             value.unparenthesized(),

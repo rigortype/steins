@@ -113,7 +113,7 @@ pub(crate) fn check_read_positions(
     // 1z-bis-a. The destructure source (issue #288): `[$a, $b] = $m;` /
     // `list($a, $b) = $m;` reads `$m[0]`, `$m[1]`, and PHP warns per absent key.
     // The targets are writes and stay silent (audit note G7(e)).
-    if let StmtKind::Destructure { source, call, reads, span } = &stmt.kind {
+    if let StmtKind::Destructure { source, call, reads, span, .. } = &stmt.kind {
         check_destructure_source(
             w, folder, source, call.as_ref(), reads, env, store, *span, out,
         );

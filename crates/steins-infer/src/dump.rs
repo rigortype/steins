@@ -752,10 +752,23 @@ fn dump_var(arg: &DumpArg, _: &mut dyn Folder) -> Option<DumpRendering> {
         // switch above (full arm text vs. full fact text) would make that
         // field read `mixed` the moment a sibling key got narrowed.
         if let Fact::Shape { shape, nullable } = fact {
-            let fallback = store.contract_arms(name).unwrap_or(&[]);
+            let fallback: Vec<ContractArm> = store
+                .contract_arms(name)
+                .unwrap_or(&[])
+                .iter()
+                .map(|a| ContractArm::new(source_cased(cx, a.ty.clone()), a.stratum))
+                .collect();
+            // A proven shape that takes a field from the declaration is, as a whole, a claim.
+            let declared_field = shape.fields.iter().any(|(k, p, slot)| {
+                slot.is_none()
+                    && !matches!(p, steins_domain::Presence::Absent)
+                    && shape_field_fallback(&fallback, k).is_some()
+            });
+            let fallback_claims = fallback.iter().any(|a| a.stratum == Stratum::Asserted);
             return Some(DumpRendering {
-                text: render_shape_fact_flow(shape, *nullable, fallback),
-                asserted: known.stratum == Stratum::Asserted,
+                text: render_shape_fact_flow(shape, *nullable, &fallback),
+                asserted: known.stratum == Stratum::Asserted
+                    || (declared_field && fallback_claims),
             });
         }
         return Some(DumpRendering::of_fact(fact, known.stratum));

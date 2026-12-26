@@ -20,7 +20,7 @@ use crate::fold::Folder;
 use crate::annotate::LineFact;
 use crate::assert_harness::record_subject_probe;
 use crate::asserts::apply_stmt_asserts;
-use crate::assign::apply_assign;
+use crate::assign::{apply_assign, apply_destructure};
 use crate::branch::{GuardChainCoverage, guard_chain_subject, walk_if, walk_match};
 use crate::builtin_returns::{
     ResourceEffects, apply_resource_effects, escape_mentioned_resources, resource_call_effects,
@@ -928,13 +928,11 @@ fn walk_run(
                 w.note_heap_sweep();
                 Flow::FellThrough
             }
-            // A destructuring assignment (issue #288) is a barrier that also names
-            // the reads its source undergoes (judged above against the pre-statement
-            // env); the env effect is the barrier's, since the pattern's targets are
-            // writes this walk does not model.
+            // A destructuring assignment (issues #288, #1182) is a barrier whose plain
+            // targets are bound over it; its source's reads were judged above, against
+            // the pre-statement env.
             StmtKind::Destructure { .. } => {
-                env.clear();
-                store.clear();
+                apply_destructure(w, folder, stmt, &stmt_calls, env, store, out);
                 w.note_heap_sweep();
                 Flow::FellThrough
             }

@@ -343,3 +343,26 @@ fn a_property_written_inside_an_expression_names_its_receiver() {
     let want: [&[&str]; 8] = [&["q"], &["r"], &["s"], &[], &["u"], &["v"], &[], &[""]];
     assert_eq!(writes, want.map(|w| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()));
 }
+
+#[test]
+fn a_destructuring_names_the_variable_each_read_is_bound_to() {
+    // `(path length, target)` per read; `None` is a nested pattern, whose reads follow it.
+    let targets = |body: &str| match &stmts("", body)[0].kind {
+        StmtKind::Destructure { reads, targets, .. } => {
+            let targets = targets.as_ref()?;
+            assert_eq!(reads.len(), targets.len(), "{body}");
+            Some(reads.iter().map(Vec::len).zip(targets.iter().cloned()).collect::<Vec<_>>())
+        }
+        other => panic!("{body}: {other:?}"),
+    };
+    let name = |s: &str| Some(s.to_owned());
+    assert_eq!(targets("[$a, , $b] = $s;"), Some(vec![(1, name("a")), (1, name("b"))]));
+    assert_eq!(
+        targets("list('k' => list($a), 'l' => $b) = $s;"),
+        Some(vec![(1, None), (2, name("a")), (1, name("b"))])
+    );
+    // A target that is not a plain variable may write one bound before it.
+    for body in ["[$a, $o->p] = $s;", "[$a, $b[0]] = $s;", "[$a, [$$n]] = $s;", "[$a, X::$p] = $s;"] {
+        assert_eq!(targets(body), None, "{body}");
+    }
+}

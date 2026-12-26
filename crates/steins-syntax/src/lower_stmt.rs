@@ -23,7 +23,7 @@ use crate::ast::{
 };
 use crate::lower_expr::{
     append_base, assert_stmt_cond, const_key_offset, const_key_offset_path, const_prop_fetch_of,
-    destructure_reads,
+    DestructureReads, destructure_reads,
     instantiation_class, lower_arg_value,
     lower_array_key, lower_call, lower_cond, lower_cond_operand, lower_construct_call,
     lower_method_call, lower_opaque, lower_static_call, opaque_sets, prop_fetch_of,
@@ -2210,16 +2210,17 @@ pub(crate) fn lower_expr_stmt(expr: &Expression<'_>) -> Stmt {
                 let value = lower_arg_value(a.rhs);
                 Stmt::lowered(StmtKind::OffsetWrite { base, keys, value }, invalidated)
             } else if a.operator.is_assign()
-                && let Some(reads) = destructure_reads(a.lhs)
+                && let Some(DestructureReads { reads, targets }) = destructure_reads(a.lhs)
             {
-                // `[$a, $b] = <source>;` / `list($a, $b) = <source>;` (issue #288).
-                // Barrier semantics for the targets, plus the source's own reads —
-                // see `StmtKind::Destructure`.
+                // `[$a, $b] = <source>;` / `list($a, $b) = <source>;` (issue #288): the
+                // source's own reads and what they are assigned to — see
+                // `StmtKind::Destructure`.
                 let invalidated = expr_invalidation(a.rhs);
                 let source = lower_arg_value(a.rhs);
                 let call = named_call(a.rhs);
                 let span = to_span(a.lhs.span());
-                Stmt::lowered(StmtKind::Destructure { source, call, reads, span }, invalidated)
+                let kind = StmtKind::Destructure { source, call, reads, targets, span };
+                Stmt::lowered(kind, invalidated)
             } else {
                 // Assignment to a non-simple lvalue (`$a[] = …`, `$a[$i] = …`,
                 // `$o->$p = …`, `$a->b->c = …`, `Foo::$s = …`). Barrier (the sound

@@ -1131,9 +1131,7 @@ pub(crate) fn apply_offset_write(
                     known.stratum.min(slot_stratum),
                 ),
             );
-            if let Some(arms) = arms {
-                store.contract.insert(base.to_owned(), arms);
-            }
+            restore_rewritten_arms(base, arms, store);
             return;
         }
     };
@@ -1272,9 +1270,15 @@ pub(crate) fn apply_offset_write(
             known.stratum.min(slot_stratum),
         ),
     );
-    if let Some(arms) = arms {
-        store.contract.insert(base.to_owned(), arms);
-    }
+    restore_rewritten_arms(base, arms, store);
+}
+
+/// Put back the declared lane of an array an offset write landed in, marked as one whose
+/// elements the declaration no longer describes ([`ContractArm::rewritten`]).
+fn restore_rewritten_arms(base: &str, arms: Option<Vec<ContractArm>>, store: &mut Store) {
+    let Some(mut arms) = arms else { return };
+    arms.iter_mut().for_each(|a| a.rewritten = true);
+    store.contract.insert(base.to_owned(), arms);
 }
 
 /// `$var[] = v` — **the auto-index append** (ADR-0062 Amendment K, issue #636).
@@ -1356,9 +1360,7 @@ pub(crate) fn apply_offset_append(
             known.stratum.min(slot_stratum),
         ),
     );
-    if let Some(arms) = arms {
-        store.contract.insert(base.to_owned(), arms);
-    }
+    restore_rewritten_arms(base, arms, store);
 }
 
 /// Does this fact prove every value it admits is an `int`?

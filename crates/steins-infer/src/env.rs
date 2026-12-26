@@ -935,6 +935,10 @@ pub(crate) struct ContractArm {
     /// [`Known::guarded`] for a lane: the walk has passed a condition point whose guard did
     /// not decide the name since the lane was seeded. A merge of arms takes the union.
     pub(crate) guarded: bool,
+    /// An offset write (`$a[k] = v`, `$a[] = v`) has landed in the array this arm declares.
+    /// The arm still says it is an array, but no longer what its elements are, so an
+    /// element read takes no type from it ([`crate::assign`]). A merge takes the union.
+    pub(crate) rewritten: bool,
 }
 
 /// The two records of a [`ContractArm`].
@@ -968,6 +972,7 @@ impl ContractArm {
             off_lane: None,
             open: stratum == Stratum::Asserted,
             guarded: false,
+            rewritten: false,
         }
     }
 
@@ -1035,6 +1040,7 @@ impl ContractArm {
     /// weakens a finding, so a path that may have lied keeps it.
     fn join_records(&mut self, other: &ContractArm) {
         self.guarded |= other.guarded;
+        self.rewritten |= other.rewritten;
         for d in &other.asserted_deleted {
             self.record_asserted_deleted(d);
         }
@@ -1147,6 +1153,7 @@ fn off_lane_arms(dead: &[ContractArm], closed: bool) -> Vec<ContractArm> {
             arm.off_lane = Some(record);
             arm.open = !closed;
             arm.guarded = dead.iter().any(|d| d.guarded);
+            arm.rewritten = dead.iter().any(|d| d.rewritten);
             out.push(arm);
         }
     }

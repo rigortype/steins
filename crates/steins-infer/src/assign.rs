@@ -4,6 +4,8 @@
 
 mod call;
 mod coalesce;
+mod destructure;
+mod element;
 
 use std::collections::{HashMap, HashSet};
 
@@ -23,7 +25,6 @@ use crate::env::{
     singleton_fact,
 };
 use crate::heap::{build_closure_val, build_new_object, lock_construction_set};
-use crate::offsets::shape_read_at;
 use crate::env::val_of;
 use crate::oneof_guard::{inherits_thinned, narrowed_fact, oneof_guards};
 use crate::project::Diagnostic;
@@ -33,6 +34,8 @@ use call::{bind_call_places, bind_unfolded};
 pub(crate) use coalesce::{
     coalesce_projection, cover_discharges, eval_coalesce_fact, flatten_coalesce,
 };
+pub(crate) use destructure::apply_destructure;
+use element::element_read;
 
 /// The target of `$var = <value>;`: the variable, the statement's line, and the
 /// line-fact sink the margin display reads (ADR-0020).
@@ -417,21 +420,14 @@ fn bind_value(
                 env.insert(var.to_owned(), Known::value_strat(fact, line, None, strat));
             }
         }
-        // `$x = $base[k]` where `$base` carries an abstract shape (ADR-0062 §4's
-        // read row, S3): a constant-key read takes the declared field's value slot.
-        // A key with no fact behind it binds nothing — never value∪null (A-G9:
-        // missing-ness is the strict leg's finding, never type pollution). The
-        // whitelisted `offset.missing` judgment for this statement already ran
-        // independently (step 1z).
+        // `$x = $base[k]`: what the element is, in each lane that says
+        // ([`element_read`]). A key with no fact behind it binds nothing — never
+        // value∪null (A-G9: missing-ness is the offset family's finding, never type
+        // pollution), and that family judged this statement already (step 1z).
         ArgValue::OffsetRead { base, key } => {
             // Resolve against the PRE-assignment env: PHP evaluates the rvalue
             // first, so a self-read `$a = $a['k']` still reads the old `$a`.
-            let read = shape_read_at(base, key, env, w.scope.poisoned)
-                .and_then(|(read, strat)| Some((read.into_fact()?, strat)));
-            match read {
-                Some((fact, strat)) => lhs.bind_quiet(env, store, fact, strat),
-                None => lhs.clear(env, store),
-            }
+            element_read(w, base, key, env, store).bind(&lhs, env, store);
         }
         // `$x = $a ?? $b` (ADR-0052 §6): `clear_null(fact($a)) join fact($b)`. A
         // fact only when BOTH operands are visible facts, so `??` never manufactures

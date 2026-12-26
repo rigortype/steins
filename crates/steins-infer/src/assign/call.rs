@@ -5,9 +5,10 @@
 
 use std::collections::HashMap;
 
-use steins_domain::Key as VKey;
+use steins_domain::{Fact, Key as VKey};
 use steins_syntax::{ArgValue, CallExpr};
 
+use crate::dump::SHAPE_REFINED;
 use crate::fold::Folder;
 use crate::builtin_returns::{
     BuiltinRung, CATALOG_FLOOR, OptionalRungs, bind_produced_places, builtin_call_rung,
@@ -24,6 +25,7 @@ use crate::return_arms::call_return_arms;
 use crate::walk::WalkCx;
 
 use super::AssignLhs;
+use super::element::is_array_arm;
 
 /// The proven enum case `value` hands to a binding (issue #631): a case fetched by
 /// name, or a variable already holding one.
@@ -144,6 +146,16 @@ pub(super) fn bind_unfolded(
         // fresh `AllocId` and shares no identity with anything the callee kept.
         _ => {
             lhs.clear(env, store);
+            // Prefer arms captured at resolution (before this unbind), so method
+            // self-assign keeps the declared floor; the fallback is the free-function /
+            // non-self-assign paths.
+            let declared = |store: &Store| {
+                return_arms.map(<[ContractArm]>::to_vec).or_else(|| {
+                    call_return_arms(
+                        cx, call?, store, w.this_exact, w.enclosing_class, w.scope.poisoned,
+                    )
+                })
+            };
             if let Some(ReturnSummary { heap: Some(hs), .. }) = summary
                 && !w.scope.poisoned
             {
@@ -164,22 +176,21 @@ pub(super) fn bind_unfolded(
                     var.to_owned(),
                     Known::value_strat(sv.fact.clone(), line, None, sv.stratum),
                 );
-            } else if let Some(arms) = return_arms {
-                // Prefer arms captured at resolution (before this unbind),
-                // so method self-assign keeps the declared floor.
-                seed_returned_shape(var, arms, line, env);
-                store.contract.insert(var.to_owned(), arms.to_vec());
-            } else if let Some(c) = call
-                && let Some(arms) = call_return_arms(
-                    cx,
-                    c,
-                    store,
-                    w.this_exact,
-                    w.enclosing_class,
-                    w.scope.poisoned,
-                )
-            {
-                // Fallback: free-function / non-self-assign paths.
+                // A shape has no word for an object, so the declared array type stays
+                // beside it for the elements the body left unknown (issue #1182). The
+                // value is an array, which refutes every other arm.
+                if matches!(sv.fact, Fact::Shape { nullable: false, .. }) {
+                    let mut arms = declared(store).unwrap_or_default();
+                    arms.retain(|a| is_array_arm(&a.ty));
+                    if !arms.is_empty() {
+                        store.contract.insert(var.to_owned(), arms);
+                        // The body's shape says more than the declaration, and is dumped.
+                        if let Some(known) = env.get_mut(var) {
+                            known.bound = Some(SHAPE_REFINED.to_owned());
+                        }
+                    }
+                }
+            } else if let Some(arms) = declared(store) {
                 seed_returned_shape(var, &arms, line, env);
                 store.contract.insert(var.to_owned(), arms);
             }
