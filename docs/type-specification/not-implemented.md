@@ -499,6 +499,14 @@ amendment of 2026-12-26). Silent:
   method is computed, `$o->$m(...)`.
 - `'self::m'`, `['parent', 'm']` and `[$o, 'parent::m']`, which PHP 8.6 refuses at the call, and
   `[C::class, 'm']()` of an instance `m`, which throws: neither is reported.
+- `$o->m(...)` or `C::m(...)` of a method the scope may not see, which throws where it is
+  written; an undefined `m` is reported there.
+- An absent or hidden method, too few arguments or an unknown named argument, where the call of an
+  array, a string or `$f` stands inside a larger expression: `strlen([$r, 'nope']())` and
+  `strlen('C::m'(b: 1))`, though `strlen($r->nope())` and `strlen(C::m(b: 1))` are reported.
+- A class nothing declares, named in a string: `'Nope::m'()` is no `class.undefined`, as
+  `Nope::m()` is.
+- A callee put together where it is called, `('C::' . 'm')()`: nothing of the call is judged.
 - A partial application of a method, `$o->m(?)`.
 - The effects, purity and throws of the call: the callee stays opaque to those lanes.
 - `call_user_func([$o, 'm'])`: the callback table's judgments are as they were (#633).

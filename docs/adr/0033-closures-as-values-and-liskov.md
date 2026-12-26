@@ -59,11 +59,16 @@ own copy of every one of those rules, and `$r->v = 1; $f = $r->get(...); $r->v =
 | `self::m` in a string, `parent::m` in an array | | throws at the call |
 | `$f[1] = 'other'` | throws, a closure is no array | calls `other` |
 
-So a first-class callable is judged for existence and visibility at its creation, as before, and its
-call for arity and arguments. An array or string callable is judged for all of them at its call, and
-for existence and visibility only where no undecided condition was passed since it was made: D24's
-rule, so `if (is_callable($f)) { $f(); }` and `if (method_exists($o, 'm')) { … }` stay silent. A class
-named by a value binds nothing for an instance method.
+A literal called where it stands is compiled as the written call: `'C::m'()` is `C::m()`, forwards
+`$this`, and finds a `__call` of `C` where `$this` is a `C`. A string or an array that is a value
+does neither.
+
+So a first-class callable is judged for existence at its creation, as before, and its call for arity
+and arguments. Its visibility is not judged: `$o->hidden(...)` from outside throws and is silent. An
+array or string callable is judged for all of them at its call, and for existence and visibility
+only where no undecided condition was passed since it was made: D24's rule, so `if (is_callable($f))
+{ $f(); }` and `if (method_exists($o, 'm')) { … }` stay silent. A class named by a value binds
+nothing for an instance method.
 
 **What a guard decides.** `$f instanceof Closure` is true of a closure value and false of an array
 callable, and nothing new is decided of `is_callable`, `is_array` or `is_object`.
