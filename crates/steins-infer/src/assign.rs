@@ -15,6 +15,7 @@ use crate::cx::Cx;
 use crate::fold::Folder;
 use crate::annotate::{FactKind, LineFact};
 use crate::builtin_returns::escape_mentioned_resources;
+use crate::callable_value::{array_member, method_closure};
 use crate::clone_with::{bind_copy, clone_with_copy, clone_with_source};
 use crate::heap_alias::escape_stored_objects;
 use crate::cond::{eval_ternary_fact_strat, total_op_fact};
@@ -222,10 +223,14 @@ pub(crate) fn apply_assign(
     // Read before the binding unbinds its own target (`$x = $x . ''`).
     let thinned = inherits_thinned(value, call, env);
     let guarded = inherits_guarded(value, call, env, store);
+    let member = array_member(w, folder, value, span_start, env, store);
     bind_value(
         w, folder, var, value, call, span_start, env, store, facts, summary, ctor_heap,
         return_arms, out,
     );
+    if member.is_some() && let Some(k) = env.get_mut(var) {
+        k.member = member;
+    }
     // Whatever it holds now, the caller did not pass it (ADR-0109 §2.1).
     store.roots.remove(var);
     if thinned && let Some(k) = env.get_mut(var) {
@@ -255,6 +260,44 @@ pub(crate) fn clone_hook_may_run(cx: &Cx, obj: &HeapObj) -> bool {
         }
     }
     true
+}
+
+/// A closure value (ADR-0033): record a `ClosureVal` with its by-value capture snapshot from
+/// the current (definition-site) env. A poisoned scope drops it.
+fn bind_closure(
+    w: &WalkCx,
+    folder: &mut dyn Folder,
+    lhs: &mut AssignLhs<'_>,
+    cref: &ClosureRef,
+    span_start: u32,
+    env: &mut HashMap<String, Known>,
+    store: &mut Store,
+) {
+    // A method's receiver is read before the target is given its new value.
+    let method = match cref {
+        ClosureRef::Method(callee) => {
+            method_closure(w, folder, callee, lhs.line, span_start, env, store)
+        }
+        _ => None,
+    };
+    lhs.clear(env, store);
+    if w.scope.poisoned {
+        return;
+    }
+    // A closure that captures an object escapes it (ADR-0036): the closure holds
+    // the object handle, so an unknown call may reach and mutate it.
+    if let ClosureRef::Anonymous { captures, .. } = cref {
+        for name in captures {
+            store.mark_escaped(name);
+        }
+    }
+    let cv = match cref {
+        ClosureRef::Method(_) => method,
+        _ => build_closure_val(w.cx, cref, lhs.line, env),
+    };
+    if let Some(cv) = cv {
+        env.insert(lhs.var.to_owned(), Known::closure(cv, lhs.line));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -316,23 +359,8 @@ fn bind_value(
         return;
     }
 
-    // A closure value (ADR-0033): record a `ClosureVal` with its by-value capture
-    // snapshot from the current (definition-site) env. A poisoned scope drops it.
     if let ArgValue::Closure(cref) = value && !matches!(cref, ClosureRef::Partial { .. }) {
-        lhs.clear(env, store);
-        if w.scope.poisoned {
-            return;
-        }
-        // A closure that captures an object escapes it (ADR-0036): the closure holds
-        // the object handle, so an unknown call may reach and mutate it.
-        if let ClosureRef::Anonymous { captures, .. } = cref {
-            for name in captures {
-                store.mark_escaped(name);
-            }
-        }
-        if let Some(cv) = build_closure_val(cx, cref, line, env) {
-            env.insert(var.to_owned(), Known::closure(cv, line));
-        }
+        bind_closure(w, folder, &mut lhs, cref, span_start, env, store);
         return;
     }
 

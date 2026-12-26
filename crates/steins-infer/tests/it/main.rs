@@ -36,6 +36,7 @@ mod call_arg_survival;
 mod call_site_heap_entry;
 mod callable_obligations;
 mod callable_signature;
+mod callable_value;
 mod cast_value_position;
 mod certified_pure_builtins;
 mod class_identity;

@@ -195,6 +195,7 @@ fn callback_sig(
                 return match &cv.target {
                     ClosureTarget::Scope(def_offset) => closure_sig(cx, *def_offset),
                     ClosureTarget::Named(r) => function_sig(cx, folder, call, r),
+                    ClosureTarget::Method(_) => None,
                 };
             }
             match known.singleton()? {

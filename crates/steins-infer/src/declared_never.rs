@@ -329,7 +329,7 @@ pub(crate) fn declared_never(
             asked.method(&[Arm::Exact(w.cx.class_fqn(class))], "__construct", By::New)
         }
         Callee::DynamicVar(name) => asked.variable(name),
-        Callee::Dynamic => match &call.dynamic_callee {
+        Callee::Dynamic | Callee::InPlace(_) => match &call.dynamic_callee {
             Some(value) => asked.callable(value),
             None => names.any(),
         },
@@ -525,6 +525,7 @@ impl Asked<'_, '_> {
                 ClosureRef::FunctionName(f) | ClosureRef::Partial { callee: f, .. } => {
                     self.function_value(f)
                 }
+                ClosureRef::Method(_) => self.names.any(),
             },
             ArgValue::Str(s) => s.as_str().map_or_else(|| self.names.any(), |s| self.named(s)),
             ArgValue::New(class, ..) => self.invoked(&[Arm::Exact(self.w.cx.class_fqn(class))]),
@@ -588,6 +589,7 @@ impl Asked<'_, '_> {
         Some(match &self.env.get(name)?.closure.as_ref()?.target {
             ClosureTarget::Scope(def_offset) => self.closure(*def_offset),
             ClosureTarget::Named(f) => self.function_value(f),
+            ClosureTarget::Method(_) => self.names.any(),
         })
     }
 

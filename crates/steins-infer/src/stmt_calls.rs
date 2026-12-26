@@ -113,11 +113,10 @@ use steins_syntax::{CallExpr, Callee, ReadKind, ReadPosition, Span, Stmt, StmtKi
 use crate::fold::Folder;
 use crate::absence::{check_undefined_function, check_undefined_method};
 use crate::arg_check::check_builtin_call_args;
-use crate::descent::check_dynamic_callee_arity;
 use crate::arity::{check_arity, check_callback_arity, check_printf_arity};
 use crate::declared_receiver::check_phpdoc_undefined_method;
 use crate::descent::{
-    ThisWriteBack, check_propagated_call, checkable_calls, handle_var_call, try_descend_function,
+    ThisWriteBack, check_propagated_call, checkable_calls, handle_value_call, try_descend_function,
 };
 use crate::dump::{emit_asserts, emit_dumps};
 use crate::env::{ContractArm, Descent, HeapSummary, Known, ReturnSummary, Store};
@@ -352,25 +351,14 @@ pub(crate) fn check_stmt_calls(
                 // object, the snapshot step 1a copies back (D4).
                 stmt_this_backs.extend(outcome.this_back);
             }
-            // `$fn(...)` — resolve the callee variable against the env: a proven
-            // closure value descends into its scope (ADR-0033), a proven string
-            // resolves as a function name.
-            Callee::DynamicVar(name) => {
-                // Issue #128: a `$fn(...)` on a proven closure rebinds its
-                // return summary on the same rungs as free functions / methods.
-                let outcome = handle_var_call(
-                    cx, folder, scope, name, call, env, store, descent.as_mut(), out,
-                );
+            // `$fn(...)`, `(function () {})(1)`, `[$o, 'm']()`: what the callable value runs
+            // (ADR-0033, issues #128 and #633).
+            Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => {
+                let outcome =
+                    handle_value_call(w, folder, call, env, store, descent.as_mut(), out);
                 stmt_summary = outcome.summary;
                 if stmt_return_arms.is_none() {
                     stmt_return_arms = outcome.return_arms;
-                }
-            }
-            // `(function () {})(1)`, `add(...)(1)`, `'add'(1)`: arity only, in the
-            // plain per-scope pass (issue #1051).
-            Callee::Dynamic => {
-                if descent.is_none() {
-                    check_dynamic_callee_arity(cx, folder, call, store, scope.poisoned, out);
                 }
             }
         }

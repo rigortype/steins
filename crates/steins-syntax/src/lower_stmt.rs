@@ -88,7 +88,7 @@ pub(crate) fn lower_stmt(s: &Statement<'_>, out: &mut Vec<Stmt>) {
             if let Some(e) = r.value {
                 invalidated = expr_invalidation(e);
                 // `return f($s);` — carry the call so propagation/descent reach it.
-                call = named_call(e);
+                call = own_call(e);
             }
             Stmt::lowered(StmtKind::Return { value, call, span }, invalidated)
         }
@@ -106,7 +106,7 @@ pub(crate) fn lower_stmt(s: &Statement<'_>, out: &mut Vec<Stmt>) {
                 // Echo invalidates variables written by embedded assignments
                 // (`echo $x = 5;`) or mutable calls (ADR-0031).
                 note_embedded_writes(&Node::Expression(v), &mut invalidated);
-                if let Some(c) = named_call(v) {
+                if let Some(c) = own_call(v) {
                     calls.push(c);
                 }
             }
@@ -221,7 +221,7 @@ fn read_kind(s: &Statement<'_>, base: &StmtKind) -> StmtKind {
             None => base.clone(),
         },
         (Statement::Echo(e), _) => {
-            StmtKind::Echo(e.values.iter().filter_map(|v| named_call(v)).collect())
+            StmtKind::Echo(e.values.iter().filter_map(|v| own_call(v)).collect())
         }
         _ => base.clone(),
     }
@@ -1129,6 +1129,19 @@ pub(crate) fn named_call(expr: &Expression<'_>) -> Option<CallExpr> {
         }
         Expression::Instantiation(inst) => lower_construct_call(inst),
         _ => None,
+    }
+}
+
+/// The call a statement makes of its own: [`named_call`], or one of a callable value written in
+/// place, `$x = (fn () => 1)();` ([`CallExpr::dynamic_callee`]).
+pub(crate) fn own_call(expr: &Expression<'_>) -> Option<CallExpr> {
+    match expr.unparenthesized() {
+        Expression::Pipe(p) if lower_pipe::reading() => lower_pipe::with_call(p, own_call),
+        Expression::Call(Call::Function(fc)) => {
+            let call = lower_call(fc);
+            (call.receiver != Callee::Dynamic || call.dynamic_callee.is_some()).then_some(call)
+        }
+        _ => named_call(expr),
     }
 }
 
@@ -2165,7 +2178,7 @@ pub(crate) fn lower_expr_stmt(expr: &Expression<'_>) -> Stmt {
                 let value = if a.operator.is_assign() { lower_arg_value(a.rhs) } else { ArgValue::Other };
                 let invalidated = expr_invalidation(a.rhs);
                 // `$x = f($s);` — carry the RHS call for propagation/descent.
-                let call = if a.operator.is_assign() { named_call(a.rhs) } else { None };
+                let call = if a.operator.is_assign() { own_call(a.rhs) } else { None };
                 let span = to_span(a.lhs.span());
                 Stmt::lowered(StmtKind::Assign { var, value, span, call }, invalidated)
             } else if let Expression::Access(Access::Property(pa)) = a.lhs.unparenthesized()
@@ -2284,7 +2297,7 @@ pub(crate) fn lower_expr_stmt(expr: &Expression<'_>) -> Stmt {
         // same operand call and the same invalidation, and the env survives it (as a
         // `Barrier` it cleared every known value, whatever its operand did).
         Expression::Construct(Construct::Print(p)) => {
-            let calls = named_call(p.value).into_iter().collect();
+            let calls = own_call(p.value).into_iter().collect();
             Stmt::lowered(StmtKind::Echo(calls), expr_invalidation(p.value))
         }
         // A pure expression writes nothing (`1;`, `$i;`, a literal match arm): the

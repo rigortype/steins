@@ -403,6 +403,7 @@ fn inaccessible_call_subject(
         Callee::Static { .. }
         | Callee::Function(_)
         | Callee::DynamicVar(_)
+        | Callee::InPlace(_)
         | Callee::Dynamic => None,
     }
 }

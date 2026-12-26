@@ -273,7 +273,7 @@ pub(crate) fn resolve_call_target<'a>(
         // A depth-1 property-fetch receiver is never a dispatch target (ADR-0052 §7):
         // the method is not resolved from the heap object — silent, like `Dynamic`.
         Callee::Method { receiver: Receiver::Prop { .. }, .. } => None,
-        Callee::Function(_) | Callee::DynamicVar(_) | Callee::Dynamic => None,
+        Callee::Function(_) | Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => None,
     }
 }
 
@@ -594,7 +594,8 @@ pub(crate) fn resolve_declaration_target<'a>(
         | Callee::Method { receiver: Receiver::Prop { .. }, .. }
         | Callee::Function(_)
         | Callee::DynamicVar(_)
-        | Callee::Dynamic => return None,
+        | Callee::Dynamic
+        | Callee::InPlace(_) => return None,
     };
     let form = match receiver {
         Callee::Construct { .. } => CallForm::Construct,
@@ -703,7 +704,8 @@ pub(crate) fn resolve_builtin_callee(
         | Callee::Method { receiver: Receiver::Prop { .. }, .. }
         | Callee::Function(_)
         | Callee::DynamicVar(_)
-        | Callee::Dynamic => return None,
+        | Callee::Dynamic
+        | Callee::InPlace(_) => return None,
     };
     Some(BuiltinCallee {
         class: builtin_root(cx, &class, &method)?,

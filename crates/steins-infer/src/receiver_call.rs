@@ -290,7 +290,7 @@ fn render_callee(call: &CallExpr, callee: &Callee) -> String {
         }
         Callee::Static { class, method } => format!("{}::{method}", class.render()),
         Callee::DynamicVar(name) => format!("${name}"),
-        Callee::Construct { .. } | Callee::Dynamic => "(…)".to_owned(),
+        Callee::Construct { .. } | Callee::Dynamic | Callee::InPlace(_) => "(…)".to_owned(),
     }
 }
 

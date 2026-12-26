@@ -2415,7 +2415,6 @@ pub enum ClosureRef {
     /// [`ScopeOwner::Closure`]); `captures` are by-value captured names.
     Anonymous { def_offset: u32, captures: Vec<String> },
     /// A first-class callable of a named free function: `strtolower(...)`.
-    /// Method/static first-class callables lower to [`ArgValue::Other`].
     FunctionName(NameRef),
     /// A **partial application** of a named free function (PHP 8.6, issue #1154):
     /// `f(1, ?, n: ?, ...)`. Only a function name lowers to one; a method, a static,
@@ -2433,6 +2432,11 @@ pub enum ClosureRef {
         named: Vec<(String, PartialSlot)>,
         rest: bool,
     },
+    /// A first-class callable of a method, `$o->m(...)`, or of a static one, `C::m(...)`
+    /// (issue #1178): the [`Callee::Method`] or [`Callee::Static`] of the call written the
+    /// same way. A receiver that is no variable, and a dynamic class or method name, stay
+    /// [`ArgValue::Other`].
+    Method(Box<Callee>),
 }
 
 /// One argument of a [`ClosureRef::Partial`].
@@ -2821,15 +2825,15 @@ impl ArgValue {
             ArgValue::Null => "null".to_owned(),
             ArgValue::Var(v) => format!("${v}"),
             ArgValue::Call(name, _) => format!("{name}()"),
-            // `$b->m()` / `$b?->m()` / `(new C())->m()` / `Foo::m()`. Only the two
-            // callee forms the variant admits are spelled; the rest are
-            // unreachable by construction (the lowering builds no other).
+            // `$b->m()` / `$b?->m()` / `(new C())->m()` / `Foo::m()` / `$f()`. A callable
+            // written in place has no short spelling.
             ArgValue::MethodCall { callee, .. } => match callee {
                 Callee::Method { receiver, method, nullsafe } => {
                     let arrow = if *nullsafe { "?->" } else { "->" };
                     format!("{}{arrow}{method}()", receiver.render())
                 }
                 Callee::Static { class, method } => format!("{}::{method}()", class.render()),
+                Callee::DynamicVar(v) => format!("${v}()"),
                 _ => "<expr>".to_owned(),
             },
             ArgValue::New(name, _, _) => format!("new {}()", name.simple()),
@@ -2839,8 +2843,10 @@ impl ArgValue {
             }
             ArgValue::Closure(ClosureRef::FunctionName(n)) => format!("{}(...)", n.simple()),
             ArgValue::Closure(ClosureRef::Anonymous { .. }) => "Closure".to_owned(),
-            // Rendered as the `Other` it lowered to before issue #1154.
-            ArgValue::Closure(ClosureRef::Partial { .. }) => "<expr>".to_owned(),
+            // Rendered as the `Other` they lowered to before issues #1154 and #1178.
+            ArgValue::Closure(ClosureRef::Partial { .. } | ClosureRef::Method(_)) => {
+                "<expr>".to_owned()
+            }
             ArgValue::PropFetch { var, prop } => format!("${var}->{prop}"),
             ArgValue::Clone(v) => format!("clone ${v}"),
             ArgValue::Coalesce(l, r, _) => format!("({} ?? {})", l.render(), r.render()),
@@ -2966,6 +2972,10 @@ pub enum Callee {
     /// A receiver or method name the lowering cannot represent (dynamic method
     /// name, `$obj[...]->m()`, `$var::m()`, `$arr['x']()`, …). Never resolves.
     Dynamic,
+    /// A callable written where it is called, in value position (issue #633):
+    /// `takes((fn () => 1)())`, `takes([$o, 'm']())`. In [`ArgValue::MethodCall`] alone; a
+    /// [`CallExpr`] is [`Self::Dynamic`] there and holds it in [`CallExpr::dynamic_callee`].
+    InPlace(Box<ArgValue>),
 }
 
 /// Object an instance-method call dispatches on, restricted to forms resolution can reason about.
@@ -3082,9 +3092,9 @@ pub struct CallExpr {
     /// way — populated purely syntactically. Empty in the common case
     /// (allocates nothing); index via [`Self::arg_cond`] (short vector = all-`None`).
     pub arg_conds: Vec<Option<CondExpr>>,
-    /// The callee of a [`Callee::Dynamic`] call when it is itself a closure value
-    /// or a string literal written in place — `(function () {})(1)`, `(fn () => 1)()`,
-    /// `add(...)(1)`, `'add'(1)`: an [`ArgValue::Closure`] or [`ArgValue::Str`]. `None`
+    /// The callee of a [`Callee::Dynamic`] call when it is itself a callable value written in
+    /// place: a closure, `add(...)(1)` or `$o->m(...)(1)` ([`ArgValue::Closure`]), a string
+    /// `'add'(1)` ([`ArgValue::Str`]) or an array `[$o, 'm'](1)` ([`ArgValue::Array`]). `None`
     /// for every other call and every other dynamic callee. The receiver stays
     /// [`Callee::Dynamic`], so each reader that treats it as opaque still does.
     pub dynamic_callee: Option<ArgValue>,

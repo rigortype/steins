@@ -58,9 +58,8 @@ pub(crate) fn lower_call(c: &FunctionCall<'_>) -> CallExpr {
     }
 }
 
-/// The callee of a dynamic call when it is a closure, an arrow function, a
-/// first-class callable of a named function, or a string literal written in place
-/// (see [`CallExpr::dynamic_callee`]); `None` for any other expression.
+/// The callee of a dynamic call when it is a callable value written in place (see
+/// [`CallExpr::dynamic_callee`]); `None` for any other expression.
 fn in_place_callee(callee: &Expression<'_>) -> Option<ArgValue> {
     if !matches!(
         callee,
@@ -68,13 +67,15 @@ fn in_place_callee(callee: &Expression<'_>) -> Option<ArgValue> {
             | Expression::ArrowFunction(_)
             | Expression::PartialApplication(_)
             | Expression::Literal(_)
+            | Expression::Array(_)
+            | Expression::LegacyArray(_)
     ) {
         return None;
     }
     match lower_arg_value(callee) {
         // A partial application written in place (issue #1154) is judged by nothing yet.
         ArgValue::Closure(ClosureRef::Partial { .. }) => None,
-        v @ (ArgValue::Closure(_) | ArgValue::Str(_)) => Some(v),
+        v @ (ArgValue::Closure(_) | ArgValue::Str(_) | ArgValue::Array(_)) => Some(v),
         _ => None,
     }
 }
@@ -596,6 +597,18 @@ fn method_call_arg_value(callee: Callee, list: &mago_syntax::cst::ArgumentList<'
     }
 }
 
+/// The value of a method first-class callable whose call has this callee
+/// ([`ClosureRef::Method`]).
+fn method_ref_value(callee: Callee) -> ArgValue {
+    match callee {
+        Callee::Static { .. }
+        | Callee::Method { receiver: Receiver::This | Receiver::Var(_), .. } => {
+            ArgValue::Closure(ClosureRef::Method(Box::new(callee)))
+        }
+        _ => ArgValue::Other,
+    }
+}
+
 /// Lower a **method first-class callable** `$o->m(...)` into a reference-"call": a
 /// [`CallExpr`] with no positional arguments (`positional_only = false`), so the
 /// method-call reverse sweep (ADR-0043 §6) treats it as an unenumerable caller and
@@ -762,7 +775,16 @@ pub(crate) fn lower_arg_value(expr: &Expression<'_>) -> ArgValue {
                 }
                 if ok { ArgValue::Call(name, args) } else { ArgValue::Other }
             }
-            _ => ArgValue::Other,
+            // A call of a callable value (issue #633): of a variable's, or of one written in
+            // place.
+            callee => {
+                let callee = match function_callee(callee).2 {
+                    Callee::Dynamic => in_place_callee(callee.unparenthesized())
+                        .map_or(Callee::Dynamic, |v| Callee::InPlace(Box::new(v))),
+                    callee => callee,
+                };
+                method_call_arg_value(callee, &fc.argument_list)
+            }
         },
         // A method / nullsafe-method / static call in value position (issue #386):
         // the statement vocabulary, carried verbatim. Receiver and static-class
@@ -843,8 +865,19 @@ pub(crate) fn lower_arg_value(expr: &Expression<'_>) -> ArgValue {
             def_offset: arrow_def_offset(af),
             captures: arrow_free_vars(af),
         }),
+        // First-class callable of a method, `$o->m(...)`, or of a static one, `C::m(...)`
+        // (issue #1178).
+        Expression::PartialApplication(PartialApplication::Method(mpa))
+            if mpa.argument_list.is_first_class_callable() =>
+        {
+            method_ref_value(trace_method_callee(mpa.object, &mpa.method, false))
+        }
+        Expression::PartialApplication(PartialApplication::StaticMethod(spa))
+            if spa.argument_list.is_first_class_callable() =>
+        {
+            method_ref_value(trace_static_callee(spa.class, &spa.method))
+        }
         // First-class callable of a named free function `strtolower(...)`.
-        // Method and static first-class callables lower to `Other`.
         Expression::PartialApplication(PartialApplication::Function(fpa))
             if fpa.argument_list.is_first_class_callable() =>
         {

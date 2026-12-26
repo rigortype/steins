@@ -158,7 +158,9 @@ pub(crate) fn check_result_discarded(
         Callee::Method { .. } | Callee::Static { .. } => {
             display_method(cx, folder, call, store, poisoned)
         }
-        Callee::Construct { .. } | Callee::DynamicVar(_) | Callee::Dynamic => None,
+        Callee::Construct { .. } | Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => {
+            None
+        }
     };
     let Some(display) = display else { return };
     let pos = cx.tree().position(call.span.start);

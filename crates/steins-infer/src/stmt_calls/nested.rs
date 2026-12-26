@@ -341,7 +341,7 @@ impl Site<'_, '_, '_> {
             Callee::Dynamic => {
                 check_dynamic_callee_arity(cx, self.folder, call, store, poisoned, out);
             }
-            Callee::DynamicVar(_) => {}
+            Callee::DynamicVar(_) | Callee::InPlace(_) => {}
         }
     }
 

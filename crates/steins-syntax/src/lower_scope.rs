@@ -34,7 +34,7 @@ use crate::lower_site::{
     arrow_return_site, body_end, param_default_sites, scan_owner_sites, scope_exit_sites,
 };
 use crate::lower_stmt::{
-    block_end, call_invalidation, expr_end, lower_expr_stmt, lower_stmt, named_call, node_poisons,
+    block_end, call_invalidation, expr_end, lower_expr_stmt, lower_stmt, node_poisons, own_call,
     push_byref_captures, scan_guard_chain_no_default, scan_opaque, scan_string_contexts,
     has_inner_exit, subtree_has_function_exit, with_heap_fill,
 };
@@ -564,7 +564,7 @@ fn build_hook_expr_scope(
         HookKind::Get => {
             let kind = StmtKind::Return {
                 value: lower_arg_value(expr),
-                call: named_call(expr),
+                call: own_call(expr),
                 span: to_span(expr.span()),
             };
             let reads = read_positions_of_expr(expr, &kind);
@@ -1916,7 +1916,7 @@ fn build_closure_scope_from_arrow(
     // The arrow body is its return value: lower as a `return <expr>;` trace.
     let value = lower_arg_value(af.expression);
     let invalidated = call_invalidation(&Node::Expression(af.expression));
-    let call = named_call(af.expression);
+    let call = own_call(af.expression);
     let span = to_span(af.expression.span());
     // An arrow body is a `return` position with a real env, so its string contexts
     // (ADR-0078, issue #193) are collected here — `lower_stmt`, which does that

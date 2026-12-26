@@ -25,7 +25,7 @@ fn a_call_receiver_is_kept_and_the_callee_stays_dynamic() {
     for body in [
         "f(1)->m();", "$f(1)->m();", "C::n()->m();", "self::n()->m();", "$o->n()->m();",
         "$this->n()->m();", "(new C)->n()->m();", "$o?->n()->m();", "f(1)?->m();",
-        "(f(1))->m();",
+        "(f(1))->m();", "(function () {})()->m();", "[$o, 'n']()->m();", "$o->n(...)()->m();",
     ] {
         let call = outermost(&tree(body));
         assert_eq!(call.receiver, Callee::Dynamic, "{body}");
@@ -41,8 +41,8 @@ fn a_call_receiver_is_kept_and_the_callee_stays_dynamic() {
 #[test]
 fn a_receiver_of_another_form_is_not_kept() {
     for body in [
-        "$o->p->m();", "$o->p->n()->m();", "(new C)->m();", "(function () {})()->m();",
-        "[$o, 'n']()->m();", "$c::n()->m();", "$o->$f()->m();", "f(1)->$c();", "$o['a']->m();",
+        "$o->p->m();", "$o->p->n()->m();", "(new C)->m();",
+        "$c::n()->m();", "$o->$f()->m();", "f(1)->$c();", "$o['a']->m();",
         "(f() ?? $o)->m();", "($c ? f() : g())->m();", "($v = f())->m();", "(clone f())->m();",
         "(1 |> f(...))->m();", "((f(1)))->m();", "$o->m();",
     ] {

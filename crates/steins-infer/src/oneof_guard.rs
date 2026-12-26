@@ -292,8 +292,8 @@ pub(crate) fn inherits_thinned(
 pub(crate) fn names_read<'v>(value: &'v ArgValue, call: Option<&'v CallExpr>) -> Vec<&'v str> {
     let mut names: Vec<&str> = Vec::new();
     mentioned_vars(value, &mut names);
-    // `$f()` lowers to no value at all; the statement's call carries the closure
-    // variable called and the arguments passed.
+    // The value of a call it cannot carry whole, `$f(...$xs)`, is unknown; the statement's
+    // call has the variable called and the arguments passed.
     if let Some(c) = call {
         match &c.receiver {
             Callee::DynamicVar(v) | Callee::Method { receiver: Receiver::Var(v), .. } => names.push(v),
@@ -303,10 +303,8 @@ pub(crate) fn names_read<'v>(value: &'v ArgValue, call: Option<&'v CallExpr>) ->
             mentioned_vars(&a.value, &mut names);
         }
     }
-    match value {
-        ArgValue::MethodCall { callee: Callee::DynamicVar(v), .. } => names.push(v),
-        ArgValue::PropFetch { var, .. } => names.push(var),
-        _ => {}
+    if let ArgValue::PropFetch { var, .. } = value {
+        names.push(var);
     }
     names
 }
