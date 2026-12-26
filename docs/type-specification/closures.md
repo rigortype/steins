@@ -10,15 +10,22 @@ drops it, so a closure dies exactly like a scalar fact does.
 
 ```text
 ClosureVal {
-  target:   Scope(def_offset) | Named(fn_ref)
+  target:   Scope(def_offset) | Named(fn_ref) | Method(callee)
   captures: [(var, Fact)]       // by-value, snapshotted at creation
   def_line: u32
 }
 ```
 
-Two target forms exist: an anonymous closure or arrow function, addressed by the
-byte offset of its definition site; and a **first-class callable** naming a free
-function (`strtolower(...)`).
+Three target forms exist: an anonymous closure or arrow function, addressed by the
+byte offset of its definition site; a **first-class callable** naming a free
+function (`strtolower(...)`); and one naming a method (`$o->m(...)`, `C::m(...)`),
+whose receiver is held as `$slot = $o;` would hold it, so a later `$o = …` does not
+reach the call and a later write to the object does (ADR-0033, amendment of
+2026-12-26). An array callable, `[$o, 'm']` or `[C::class, 'm']`, stays an array and
+carries the same callee beside its fact; `'f'`, `'C::m'` and `['C', 'm']` are read
+from the value at the call. All of them, and a callable written where it is called,
+`(fn () => 1)()`, answer in statement, assignment, argument, `return` and receiver
+position.
 
 The capture snapshot is taken at **closure-creation time**, from the
 definition-site environment. That is PHP's by-value capture semantics precisely:
@@ -131,5 +138,5 @@ exclusively for the Language Server Protocol.
   check consumes a *declared* signature only.
 - **`Closure::bind`/`bindTo`/`fromCallable` rebinding semantics** — a rebound
   closure is not tracked; the binding drops.
-- **Method first-class callables** (`$obj->method(...)`, `Foo::bar(...)`) as
-  closure targets — only free functions are a `Named` target today.
+- **A callable passed or returned.** A callable value is known in the frame that
+  makes it ([not-implemented.md](not-implemented.md)).
