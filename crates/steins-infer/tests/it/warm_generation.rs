@@ -2428,3 +2428,22 @@ fn what_a_return_type_leaves_of_a_value_replays_nothing_stale() {
         ],
     );
 }
+
+/// A function's callable is answered from the function, wherever that is declared, and a file can
+/// name it in a string or in `f(...)` alone.
+#[test]
+fn a_replay_follows_what_a_callable_value_names() {
+    const USER: (&str, &str) = ("src/user.php", "final class User { function name(): int { return 1; } }");
+    let asked: &[(&'static str, &'static str)] =
+        &[("f(...)", "$f = make(...);"), ("'f'", "$f = 'app\\make';")];
+    let mut rows = Vec::new();
+    for (name, made) in asked {
+        let ask: &'static str =
+            format!("function ask(): void {{ {made} $x = $f(); $x->name(); }}").leak();
+        let files =
+            [("src/ask.php", ask), USER, ("src/make.php", "function make() { return 1; }")];
+        let edit = [("src/make.php", Some("function make() { return new User(); }"))];
+        rows.push(row(name, (1, 0), &files, &edit));
+    }
+    warm_equals_fresh("a_replay_follows_what_a_callable_value_names", &rows);
+}
