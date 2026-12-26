@@ -399,9 +399,9 @@ that is what PHP enforces there.
 
 ### `call.*` — calls that cannot complete
 
-Six ids, proof layer, default surface. The family splits into three
-questions: is the receiver alive, does the target exist, do the arguments
-bind.
+Seven ids, proof layer, default surface. The family splits into four
+questions: is the receiver alive, is the name a string, does the target
+exist, do the arguments bind.
 
 **`call.on-null`** — the receiver is proven `null` on this path, so the call
 is a guaranteed `Error`. Only a proven `null` fires. A value that merely
@@ -428,6 +428,47 @@ function stamp(?DateTimeImmutable $at): string
 $ steins check src/OnNull.php
 src/OnNull.php:8:16: error[call.on-null]: method call $at->format() — $at is proven null on this path — proven Error (Call to a member function on null)
 ```
+
+**`call.non-string-method-name`** — a method name computed at run time
+(`$o->{$n}()`, `$o?->{$n}()`, `$o->{$n}(...)`, `C::{$n}()`) that is provably no
+string. PHP does not convert it: an object with a `__toString` is refused like
+an `int` or an array, before the arguments run. Write `(string) $label`.
+
+```php
+<?php
+final class Label
+{
+    public function __toString(): string
+    {
+        return 'title';
+    }
+}
+
+final class Tag {}
+
+function render(object $view, Label $label): mixed
+{
+    return $view->{$label}();
+}
+
+function read(object $view, Label $label, Tag $tag): array
+{
+    return [$view->{$label}, $view->{$tag}];
+}
+```
+
+```
+$ steins check src/View.php
+src/View.php:14:20: error[call.non-string-method-name]: dynamic method name is proven Label, not a string — proven Error (Method name must be a string; a Stringable is not converted)
+src/View.php:19:38: error[string.non-stringable]: object of class Tag in a dynamic property name — hierarchy fully enumerated (Tag), no __toString, not Stringable: PHP raises "Error: Object of class Tag could not be converted to string"
+```
+
+A property name **is** converted, and so is the name in `$$n`. There an object
+without a `__toString` is `string.non-stringable`, and an array is
+`string.array-conversion`, in a write, an `isset` or an `unset` as in a read. The
+evidence is a proven value or a native type; a `@param` alone is not enough. Drop
+`final` from `Tag` and its finding goes, because a subclass may add a
+`__toString`.
 
 **`call.undefined-method`** and **`call.undefined-function`** — the target
 does not exist. Absence is hard to prove, and the tail tells you what closed
