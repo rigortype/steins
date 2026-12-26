@@ -183,6 +183,7 @@ pub(super) fn bind_unfolded(
                     let mut arms = declared(store).unwrap_or_default();
                     arms.retain(|a| is_array_arm(&a.ty));
                     if !arms.is_empty() {
+                        arms.iter_mut().for_each(|a| a.walked = true);
                         store.contract.insert(var.to_owned(), arms);
                         // The body's shape says more than the declaration, and is dumped.
                         if let Some(known) = env.get_mut(var) {

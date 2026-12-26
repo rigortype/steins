@@ -21,6 +21,8 @@
 //! | `E` is an `ArrayAccess` object | `offsetGet` per key | nothing bound |
 //! | `E` is another object | throws; the targets keep their values | nothing bound |
 //! | `E` may be null, or may lack the key | null on that path | nothing bound |
+//! | `E` is a superglobal | its elements, whatever a call has stored there | nothing bound |
+//! | a superglobal among the targets | written, and by any later call too | that target is not bound |
 //! | `[$i, $i => $v]`, `[f() => $a]`, a float key | the key is read after the earlier targets | not lowered: a barrier |
 //! | `[&$a] = $m` | aliases and writes `$m[0]` | not lowered: a barrier, and the scope is poisoned |
 //! | a property, static property, offset or `$$x` among the targets | may write a target already bound, or run code | no target is bound |
@@ -41,7 +43,7 @@ use crate::stmt_calls::StmtCalls;
 use crate::walk::WalkCx;
 
 use super::apply_assign;
-use super::element::refused_argument;
+use super::element::{is_superglobal, refused_argument};
 
 /// The name holding the source (depth 0) or the element a pattern at `depth` destructures.
 /// No PHP variable is spelled with a NUL here, so it shadows none.
@@ -64,7 +66,8 @@ pub(crate) fn apply_destructure(
 ) {
     let StmtKind::Destructure { source, call, reads, targets, span } = &stmt.kind else { return };
     let mut bound: Vec<Target> = Vec::new();
-    if let Some(targets) = targets.as_ref().filter(|_| !w.scope.poisoned) {
+    let superglobal = matches!(source, ArgValue::Var(name) if is_superglobal(name));
+    if let Some(targets) = targets.as_ref().filter(|_| !w.scope.poisoned && !superglobal) {
         let held = held_name(0);
         if let ArgValue::Var(name) = source {
             // A copy holds what the name holds, in the two lanes an element is read from.
@@ -102,7 +105,7 @@ pub(crate) fn apply_destructure(
                 None, out,
             );
         }
-        for name in targets.iter().flatten() {
+        for name in targets.iter().flatten().filter(|n| !is_superglobal(n)) {
             bound.push((name, env.remove(name), store.contract.remove(name)));
         }
     }

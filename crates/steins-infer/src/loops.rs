@@ -240,6 +240,7 @@ fn walk_foreach(
         key_var.as_deref(),
         value_var.as_deref(),
         *by_ref,
+        guarded,
         &mut benv,
         &mut bstore,
     );
@@ -481,6 +482,7 @@ fn bind_foreach_targets(
     key_var: Option<&str>,
     value_var: Option<&str>,
     by_ref: bool,
+    guarded: bool,
     benv: &mut HashMap<String, Known>,
     bstore: &mut Store,
 ) {
@@ -488,7 +490,7 @@ fn bind_foreach_targets(
         return;
     }
     let Some(subject) = subject else { return };
-    let binding = element_binding(benv.get(subject), bstore.contract_arms(subject));
+    let binding = element_binding(benv.get(subject), bstore.contract_arms(subject), guarded);
     let line = w.cx.tree().position(stmt.span.start).line;
     // `foreach ($xs as $x => $x)` assigns the key first and the value last, so the
     // name holds the value; binding the key too would leave the env and the arm

@@ -690,11 +690,14 @@ with no value, though `$a = E[0];` beside it had one.
 **The rule is the twin's.** The statement is walked as the assignments it stands
 for: `E` is bound to a name no program can spell, a nested pattern's element to
 another, and each plain-variable target by the ordinary assignment of an element
-read off one of them. There is no second evaluator, so a target holds exactly
-what `$t = E; $a = $t[k];` leaves, at the same stratum, and nothing where that
-leaves nothing: a missing or optional key, a `null`, scalar or object source, a
-source that may be `null`. The missing key is the offset family's finding, and
-no `null` is bound for it (ADR-0062 A-G9).
+read off one of them. There is no second evaluator, so a target holds what
+`$t = E; $a = $t[k];` leaves, at the same stratum, and nothing where that leaves
+nothing: a missing or optional key, a `null`, scalar or object source, a source
+that may be `null`. The missing key is the offset family's finding, and no
+`null` is bound for it (ADR-0062 A-G9). The findings on the read itself are not
+the twin's in two cases: a nested pattern over a `null` element is silent in PHP
+and here, where the spelled-out `$n[0]` warns; and a missing `true` key is
+reported in a pattern and not in the spelled-out read.
 
 **The order is PHP's** (8.6.1): `E` first, then the targets left to right. Since
 `E` is held apart, `[$a, $b] = [$b, $a]` swaps and `[$a, $b] = $a` reads the old
@@ -721,20 +724,44 @@ and the destructuring through it:
 - a declared shape, list or map whose element type is only classes binds those
   classes in the arm lane, as `foreach` does. An element type a guard on the
   element could cut (a `null` or a scalar beside the class) binds nothing: the
-  walk keeps no record of that guard, and the declaration would undo it. An
-  offset write marks the lane (`ContractArm::rewritten`), and a marked lane types
-  no element, because the write may have replaced one.
+  walk keeps no record of that guard, and the declaration would undo it.
+
+**A class can be cut too**, to a subclass the project may not see: past
+`if ($a['u'] instanceof MockObject)` the element is both. The walk has no lane
+for an element to carry that guard, so the declaration is read for a class only
+where the walk has passed no condition it did not decide (D31, PENDING
+ratification; ADR-0109's `guarded` mark, and D24's reasoning there). The price is
+the true findings behind an unrelated condition, `if ($verbose)` or an early
+`return`: no element read there gets a class. Asking which conditions could have
+been about the element would need a complete table of the ways to test one, and
+each form missing from it would be a false finding. A variable bound to the
+element before the condition keeps its type, as a copy does. After an `if` every
+side of which falls through, the type is read again. `foreach` over a declared
+array still reads past a condition; `written_arms.rs` tables the lane's readers.
+
+**An offset write edits the declared type** (`written_arms.rs`, issue #1349):
+the elements it may have reached become `mixed`. Every reader of the lane sees
+it, so `foreach` after `$l[] = new Order();` over a `list<User>` no longer calls
+the new element a `User`, and `$a['u'] = …` leaves `$a['w']` its type.
+
+**A superglobal gives no element and is no target.** Any call may write it, and
+the walk keeps its value over one. Scalars, `foreach` and the offset family
+still read that kept value, as they did.
 
 A constant array a caller passes against the parameter's own declaration answers
 no element. The mistake is the call's (`phpdoc.param-mismatch`); read in the
 body, it would be reported once per use, in code right by its own declaration.
 This silences errors PHP would throw, and only an array is held to it: a scalar
-argument's uses are still reported in the body.
+argument's uses are still reported in the body. The refusal is the parameter's,
+not the value's: a copy (`$b = $a; $b['k']`), a closure's capture and an element
+passed on through a literal still answer.
 
 A call whose body was walked returns that body's shape, which has no word for an
 object. The declared array type now stays beside it, its other arms refuted by
 the array the body returns, so `['user' => $u] = load();` still answers the
-declared `User` where `load()` is read through (ADR-0057 T2).
+declared `User` where `load()` is read through (ADR-0057 T2). A body that
+contradicts its own `@return` is therefore reported at each caller's use of the
+element, as a callee that is not walked already was.
 
 An element that is an array of more than 256 entries, nested ones counted,
 answers no value: `[$a] = [[$a, $a]];` would double it at every statement.

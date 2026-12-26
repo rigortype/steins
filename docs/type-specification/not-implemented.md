@@ -554,8 +554,10 @@ the refuting direction only.
   may be `null` or a scalar beside a class, an element that is an array of more
   than 256 entries (nested ones counted), an optional key and an array whose
   elements a write may have replaced answer nothing, as does an object in an
-  array literal (issue #675) and an array a caller passed against the
-  parameter's own `@param`. The same read as an operand, an argument or a
+  array literal (issue #675), an array a caller passed against the parameter's
+  own `@param` (but not a copy or a capture of it) and a superglobal. A class
+  element answers nothing past a condition the walk did not decide, whatever it
+  tests: the walk holds no guard for `$a[k]` itself. The same read as an operand, an argument or a
   dump still sees the declared shape alone (issue #662).
 - `try`/`catch`/`finally` is walked (ADR-0027's 2026-10-11 amendment, issue
   #943): the block like the code around it, a `catch` from what holds where an

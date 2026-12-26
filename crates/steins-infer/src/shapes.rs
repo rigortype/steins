@@ -15,6 +15,7 @@ use crate::array_out_state::array_push_written_fact;
 use crate::fold::Folder;
 use crate::cond::eval_cmp;
 use crate::condition_point::is_guarded;
+use crate::written_arms::{Landed, restore_written_arms};
 use crate::cx::Cx;
 use crate::dump::SHAPE_REFINED;
 use crate::env::{
@@ -1131,7 +1132,7 @@ pub(crate) fn apply_offset_write(
                     known.stratum.min(slot_stratum),
                 ),
             );
-            restore_rewritten_arms(base, arms, store);
+            restore_written_arms(base, arms, Landed::Unnamed(key_class), store);
             return;
         }
     };
@@ -1270,15 +1271,11 @@ pub(crate) fn apply_offset_write(
             known.stratum.min(slot_stratum),
         ),
     );
-    restore_rewritten_arms(base, arms, store);
-}
-
-/// Put back the declared lane of an array an offset write landed in, marked as one whose
-/// elements the declaration no longer describes ([`ContractArm::rewritten`]).
-fn restore_rewritten_arms(base: &str, arms: Option<Vec<ContractArm>>, store: &mut Store) {
-    let Some(mut arms) = arms else { return };
-    arms.iter_mut().for_each(|a| a.rewritten = true);
-    store.contract.insert(base.to_owned(), arms);
+    let landed = match value {
+        Some(_) => Landed::At(&first),
+        None => Landed::Unset(&first),
+    };
+    restore_written_arms(base, arms, landed, store);
 }
 
 /// `$var[] = v` — **the auto-index append** (ADR-0062 Amendment K, issue #636).
@@ -1360,7 +1357,7 @@ pub(crate) fn apply_offset_append(
             known.stratum.min(slot_stratum),
         ),
     );
-    restore_rewritten_arms(base, arms, store);
+    restore_written_arms(base, arms, Landed::Appended, store);
 }
 
 /// Does this fact prove every value it admits is an `int`?

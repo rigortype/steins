@@ -12,12 +12,18 @@
 //! | either, the element an array of over 256 entries, nested ones counted | no value; its declared type stays |
 //! | a nullable, optional or missing `k`, `null` among the element's types | nothing |
 //! | an element type of classes beside scalars, or a scalar no fact spells | nothing |
-//! | a declared array an offset write has landed in | the slot's fact alone |
+//! | a declared array an offset write has landed in | the slot's fact alone, where the write may have put it there ([`crate::written_arms`]) |
+//! | a declared array, past a condition the walk did not decide ([`crate::condition_point`]) | the slot's fact alone |
+//! | a superglobal | nothing: any call may write it, and the walk keeps it over one |
 //!
 //! The classes come from the declaration, since an object has no value denotation
 //! (ADR-0035) and a shape's slot is then empty. An empty slot is all a guard on the element
 //! leaves too, so an element type a guard could cut (`User|null` under `$a['u'] !== null`)
-//! is not read back: the declaration would restore what the guard removed.
+//! is not read back: the declaration would restore what the guard removed. A class alone
+//! can be cut too, to a subclass the project may not see (`$a['u'] instanceof MockObject`),
+//! and no lane holds that guard for an element; so past any undecided condition the
+//! declaration is not read for one (ADR-0027's 2026-12-26 amendment, D31). A variable bound
+//! to the element before the condition keeps its type.
 //!
 //! An argument the parameter's declaration refuses is the caller's mistake, reported at the
 //! call where the profile carries `phpdoc.param-mismatch`. Its elements are not read, or each
@@ -28,7 +34,7 @@ use std::collections::HashMap;
 
 use steins_contract::{CKey, ContractTy, admits_fact};
 use steins_domain::{Certainty, Fact, Key as VKey, Tail, Val};
-use steins_syntax::ArgValue;
+use steins_syntax::{ArgValue, SUPERGLOBALS};
 
 use crate::env::{ContractArm, Known, Store, Stratum};
 use crate::fold_args::FOLD_ARRAY_MAX_ENTRIES;
@@ -73,7 +79,7 @@ pub(super) fn element_read(
 ) -> ElementRead {
     let poisoned = w.scope.poisoned;
     let ArgValue::Var(name) = base else { return ElementRead::default() };
-    if poisoned {
+    if poisoned || is_superglobal(name) {
         return ElementRead::default();
     }
     let Some(Fact::Singleton(key_val)) = offset_operand_fact(key, env, poisoned) else {
@@ -140,6 +146,12 @@ fn spend(entries: usize, budget: &mut usize) -> bool {
     left.is_some()
 }
 
+/// Whether `name` is a superglobal. Any function writes one, and no walk forgets it over a
+/// call, so an element of one is never read.
+pub(super) fn is_superglobal(name: &str) -> bool {
+    SUPERGLOBALS.contains(&name)
+}
+
 /// Whether `known` is an array a caller passed for the parameter `name` that no type of the
 /// parameter's declaration admits. Only a value bound at a call says where it came from
 /// ([`Known::bound`]), so an assignment's is not asked about.
@@ -164,11 +176,12 @@ pub(super) fn refused_argument(w: &WalkCx, name: &str, known: &Known) -> bool {
 }
 
 /// The arms the declaration of `name` gives its element at `key`: the element type of the
-/// lane's one array arm (as `foreach` reads it), unless a write has replaced elements.
+/// lane's one array arm (as `foreach` reads it), unless this path is past a condition that
+/// may have tested the element.
 fn declared_element(name: &str, key: &VKey, store: &Store) -> Option<Vec<ContractArm>> {
     let mut arrays = store.contract_arms(name)?.iter().filter(|a| a.ty != ContractTy::Null);
     let (arm, None) = (arrays.next()?, arrays.next()) else { return None };
-    if arm.rewritten {
+    if arm.guarded {
         return None;
     }
     let element = match &arm.ty {
