@@ -108,7 +108,7 @@ Config + active surface
   [runtime] os: none (default) — PHP_OS_FAMILY/PHP_EOL/DIRECTORY_SEPARATOR/PATH_SEPARATOR are the union of what each can be, Verified on every host
   integer model: assume 64-bit int; 32-bit targets unsupported
   active profile: `default` (from built-in default)
-  surface: layers [mechanics, proof], 52 checked id(s)
+  surface: layers [mechanics, proof], 53 checked id(s)
 
 Layout
   no composer.json governs . — vendor is the `vendor` directory-name floor, not a declared fact
