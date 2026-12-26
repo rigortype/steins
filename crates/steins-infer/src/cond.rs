@@ -1736,10 +1736,17 @@ fn eval_instanceof(
                 None if let Some(k) =
                     env.get(name).filter(|k| k.closure.is_some() || k.member.is_some()) =>
                 {
+                    if k.closure.is_none() {
+                        return Certainty::No;
+                    }
+                    // `class_alias('Closure', 'K')` mints no class the index holds.
+                    if w.cx.is_unminted_alias(&target) || w.cx.class_name_only_aliased(&target) {
+                        return Certainty::Maybe;
+                    }
                     match w.cx.is_a(CLOSURE_FQN, &target) {
-                        IsA::Yes if k.closure.is_some() => Certainty::Yes,
-                        IsA::Unknown if k.closure.is_some() => Certainty::Maybe,
-                        _ => Certainty::No,
+                        IsA::Yes => Certainty::Yes,
+                        IsA::Unknown => Certainty::Maybe,
+                        IsA::No => Certainty::No,
                     }
                 }
                 // Otherwise a prior `instanceof` guard may have bound a `Member` fact
