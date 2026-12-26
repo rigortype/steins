@@ -73,6 +73,7 @@ claim ships `php -r`-witnessed per the ADR-0049 point-10 discipline.
 | `phpdoc.maybe-undefined` | contract / Contracts | the same question from a declared premise (ADR-0087 §4): a read of a top-level `@var T\|unset $x`. Not a member of this family's proof-layer ladder — it sits on the contract layer because the premise is the author's assertion, and shares only ADR-0081's presence engine |
 | `call.inaccessible-method` | proof / Default | fatal; `__call` is an A14 obstacle |
 | `call.on-non-object` | proof / Default | fatal; sibling of `call.on-null`, whose meaning is unchanged |
+| `call.non-string-method-name` | proof / Default | fatal; a computed method name that is no string, a `Stringable` included (the 2026-12-26 amendment on D26) |
 | `call.printf-too-few-arguments` | proof / Default | format-string-derived arity; distinct from signature-derived `call.too-few-arguments` so the M2 internal-arity slice stays clean |
 | `class.abstract-unimplemented` | proof / Default | load-time fatal |
 | `class.extends-final` | proof / Default | load-time fatal |
@@ -801,3 +802,92 @@ all-capitals name (`@property PDF $p`) is missed. A class of a PECL extension th
 analysing PHP lacks is reported unless the class catalog has it, as `class.undefined`
 reports it. PHP takes a comment for a docblock only where white space follows the `/**`,
 so `/**@mixin X */` names nothing.
+
+## Amendment (2026-12-26): a computed method name that is no string is `call.non-string-method-name`; a computed property or variable name is a string context (issue #1190, D26) — PENDING ratification
+
+**Status: PENDING ratification.** `$o->{$n}()`, `$o->{$n}` and `$$n` were silent whatever
+`$n` held. PHP has two rules here, and D26 keeps them apart. A method name is **not**
+converted: any value but a string is `Error: Method name must be a string`, a `Stringable`
+included, and `__call` never sees it. That is one new id, `call.non-string-method-name`,
+proof layer, `Default` floor. A property name and a variable name **are** converted, which
+makes each one more string context: `string.non-stringable` and `string.array-conversion`
+report there under the rules they have, and the message names the position.
+
+Each row was run on PHP 8.6.1, with and without `strict_types`, which changes none.
+
+| the name | `$o->{$n}()`, `$o?->{$n}()`, `$o->{$n}(...)`, `C::{$n}()`, `C::$n()` | `$o->{$n}`, `$$n` |
+| --- | --- | --- |
+| a string | — | — |
+| an object with no `__toString`, an enum case, a closure | `Error`: `call.non-string-method-name` | `Error`: `string.non-stringable` |
+| an object with `__toString` | `Error`: `call.non-string-method-name` | converted, silent |
+| an array | `Error`: `call.non-string-method-name` | `Warning`: `string.array-conversion` |
+| `null`, an int, a float, a bool | `Error`: `call.non-string-method-name` | converted, silent |
+
+**When PHP looks at the name.** The `Error` comes before the arguments run and before
+PHP looks at the object, so a site has one finding, the name's:
+
+| the operand on the left | PHP | verdict |
+| --- | --- | --- |
+| `null->{$n}()`, `1->{$n}()`, `null->{$n}` read or written | the name's error (a write adds its own over it) | fire |
+| `null?->{$n}()`, `null?->{$n}` | nothing evaluated | fire only where the left side is provably not `null` |
+| `isset`, `empty`, `??`, `??=`, `unset` of `$o->{$n}`, `$o` not an object | the name is not looked at | fire only where the left side is provably an object |
+| `Missing::{$n}()`, `$c::{$n}()` | the class is resolved first, and its error stands | fire only for a class the catalogue holds or the project declares outright (not under a condition), for `self` and `static`, and for `parent` in a class that has one |
+
+A property name is judged in every access mode: read, written, compound, by `isset`,
+`empty`, `??`, `unset`, as a destructuring target, and on a class with `__get`.
+
+**Evidence.** A bound on what the name holds, every arm of which PHP refuses: a proven
+value, or a native declared type as narrowed. The bound is the one
+`call.on-non-object` reads (the declared arm lane, every arm `Verified`, together with the
+types a docblock keeps off it) and, for a parameter that still holds what the caller
+passed, its native hint. A docblock alone is no proof, on either layer. `mixed`,
+`callable`, `iterable` and a union with `string` are silent for a method name. For a
+property name an open class is silent, since a subclass may declare `__toString`; for a
+method name it is an object like any other. The `__toString` ladder is `echo`'s, not a
+second one; an enum and `Closure` need none, because PHP refuses to compile an enum with
+a `__toString` and `Closure` is final without one.
+
+**Flow is unchanged.** What follows a refused name is walked as before, as ADR-0104's
+pipes are, though PHP does not reach it.
+
+**Limits**, each a possible missed error and never a guess:
+
+| shape | why silent |
+| --- | --- |
+| a name in the arm of a `?:`, `&&`, `\|\|` or `??`, in an `isset` operand after the first, or after a `?->` earlier in its chain | the position is `Conditional` (ADR-0104): PHP may not evaluate it, and the arm may test the name. A later `isset` operand is judged as the right side of `&&` is, so an error PHP does raise there is not reported |
+| an assignment as the name, `{$n = e}` | the name is what `$n` holds after it, and a reference to a typed property converts `e`: with `string $s` behind `$n`, `{$n = 5}` is `"5"`. No sign of the reference need be in the function |
+| `{new C}` as the name, where `C` has a constructor, is the engine's, is declared under a condition or cannot be instantiated | the `new` may throw first. A property default of `C` that fails when `C` is first used is not looked for, so `{new C}` is reported there though that error comes first |
+| the property or variable names in the target of `T = e` and in the base of `T[e]`, where `e` throws or exits | PHP reads the ones on the chain of accesses that starts at the target or base (`$o->{$n}['k'][e]`) after `e`. Any other name in there, in an index, an argument, an array or an operand (`$a[$o->{$n}] = throw …`, `$a[$o->{$n}][exit(0)]`, `f($o->{$n})[exit(0)]`, `[$o->{$n}][exit(0)]`), it reads before `e`, and those go silent too |
+| another expression as the name (`{$n + 1}`, `{!$n}`, `{clone $n}`), and a class computed at run time (`$o::{$n}()`) | not lowered to a value |
+| a variadic parameter (`Not ...$n`) as the name | the hint is each element's, and the array is not read off it |
+| a name in a `switch` subject, in a `declare` block, or in a body after a `yield` statement, a `static` declaration or a write to `$GLOBALS` | the walk does not judge the first two, and knows no value after the others |
+| a property name that may be an array **or** an object | two consequences, one of them a warning |
+| a native union with `array`, `iterable` or `callable` in it (`array\|K`) | the hint is not lowered to arms |
+| a name that is a constant holding an enum case (`$o->{K::CASE}`) | no constant is resolved to a case anywhere |
+| a name off a call result, a property or an element | no declared type is read for those here; a local that holds a proven value is |
+| `$$n` where `$n` is a local, or after another `$$x`, `extract`, `eval`, a reference or a label | the scope binds no value; a declared parameter is still judged up to the scope's first such construct |
+| a name in a scope that takes a reference (`$r = &$o->{$n}`), for the same reason | as above |
+| `foreach (… as $o->{$n})`, `C::{$n}` (constant), `C::$$n` (static property), `$n()` | not recorded, or another error |
+| under `--no-php`, a property or variable name that is an object | the `__toString` ladder asks the runtime for homonyms, as for `echo` |
+
+**Known over-reach.** The finding says which error PHP raises at the name, and does not
+prove that PHP gets there where something else in the statement throws first:
+`undef()->{$n}()` and `$o->{undef()}->{$n}()` fail on the function, `$o->{$n} = undef()`
+on the value, and `['a' => $o->{$n}] = $t` on a `$t` that is an object. A write to
+`null->{$n}` raises "Attempt to assign property" with the name's error behind it. The
+function does not complete in any of them. A `throw` or an `exit` written as an operand is
+seen: no name after it is judged.
+
+**Reading.** The names are a read position of their own (ADR-0104, `ReadKind::DynName`),
+appended to the enum; the position list is in the trace payload, which is decoded past the
+analyzer gate, so the generation schema does not move.
+
+**Two carriers corrected.** ADR-0104's table read every operand of `isset(a, b)` as
+evaluated, though PHP stops at the first that is not set, and read on past an operand that
+is a `throw` or an `exit`. `isset($a, $b[$null->m()])` and `[throw $e, $null->m()]` were
+`call.on-null`, and are silent now, for every check that reads the positions: an `isset`
+operand after the first is `Conditional`, and so is a plain read or an argument after a
+`throw` or an `exit`. A read under `@`, a class constant under `isset` and a compound
+assignment keep their carriers there, because `Conditional` claims that a callee exists and
+those do not. For the same reason a call that is both conditional and under `@` is
+`Suppressed` now: `@($q && nope())` is silent, as `@nope()` is.

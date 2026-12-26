@@ -697,6 +697,13 @@ never read: no absence claim is ever premised on it.
   a default that is not a literal (`1 + 1`, `self::X`, `E::A`) against another
   default. It does not compare a trait's property with an inherited one, nor a
   hooked declaration with itself when it is reached through two traits.
+- A computed member or variable name (`$o->{$n}()`, `$o->{$n}`, `$$n`; ADR-0078, issue
+  #1190) is judged off a proven value or a native declared type alone. It is silent for a
+  name in a conditional arm (`$c ? $o->{$n}() : 1`), one that comes straight from a call
+  or a property, one written as an assignment or an operator (`{$n = e}`,
+  `{$n + 1}`), a hint with `array` beside a class, and a local read by `$$n`, whose
+  scope binds no value. The computed names of a class constant and a static property are
+  not judged at all.
 - `@method`/`@property`/`@mixin` are absence-proof obstacles too, not member
   sources: `$obj->scopeActive()` still resolves to nothing.
 - A `Member` fact on a `final` class is not treated as exactness in v1.
