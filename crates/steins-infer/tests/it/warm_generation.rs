@@ -2429,21 +2429,49 @@ fn what_a_return_type_leaves_of_a_value_replays_nothing_stale() {
     );
 }
 
-/// A function's callable is answered from the function, wherever that is declared, and a file can
-/// name it in a string or in `f(...)` alone.
+/// A callable value's call is answered from the function, method or closure it names, wherever
+/// that is declared, and a file can name one in a string, in `C::class` or in `f(...)` alone
+/// (issues #1178, #633).
 #[test]
 fn a_replay_follows_what_a_callable_value_names() {
     const USER: (&str, &str) = ("src/user.php", "final class User { function name(): int { return 1; } }");
-    let asked: &[(&'static str, &'static str)] =
-        &[("f(...)", "$f = make(...);"), ("'f'", "$f = 'app\\make';")];
+    const REPO: &str = "class Repo { function find() { return 1; } static function sf() { return 1; } }";
+    const REPO2: &str =
+        "class Repo { function find() { return new User(); } static function sf() { return new User(); } }";
+    let asked: &[(&'static str, &'static str)] = &[
+        ("$r->find(...)", "$r = new Repo(); $f = $r->find(...);"),
+        ("[$r, 'find']", "$r = new Repo(); $f = [$r, 'find'];"),
+        ("Repo::sf(...)", "$f = Repo::sf(...);"),
+        ("[Repo::class, 'sf']", "$f = [Repo::class, 'sf'];"),
+        ("a class name in a string", "$f = ['App\\Repo', 'sf'];"),
+        ("'Repo::sf'", "$f = '\\App\\Repo::sf';"),
+        ("f(...)", "$f = make(...);"),
+        ("'f'", "$f = 'app\\make';"),
+    ];
     let mut rows = Vec::new();
     for (name, made) in asked {
-        let ask: &'static str =
-            format!("function ask(): void {{ {made} $x = $f(); $x->name(); }}").leak();
-        let files =
-            [("src/ask.php", ask), USER, ("src/make.php", "function make() { return 1; }")];
-        let edit = [("src/make.php", Some("function make() { return new User(); }"))];
+        let ask: &'static str = format!("function ask(): void {{ {made} $f()->name(); }}").leak();
+        let files = [
+            ("src/ask.php", ask),
+            USER,
+            ("src/repo.php", REPO),
+            ("src/make.php", "function make() { return 1; }"),
+        ];
+        let edit = [
+            ("src/repo.php", Some(REPO2)),
+            ("src/make.php", Some("function make() { return new User(); }")),
+        ];
         rows.push(row(name, (1, 0), &files, &edit));
     }
+    rows.push(row(
+        "a closure called in place, in the callee",
+        (1, 0),
+        &[
+            ("src/ask.php", "function ask(): void { $x = make(); $x->name(); }"),
+            USER,
+            ("src/make.php", "function make() { return (fn () => 1)(); }"),
+        ],
+        &[("src/make.php", Some("function make() { return (fn () => new User())(); }"))],
+    ));
     warm_equals_fresh("a_replay_follows_what_a_callable_value_names", &rows);
 }

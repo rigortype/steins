@@ -1,0 +1,1 @@
+- **A string callable is now read as a fully qualified name.** `$f = 'strlen'; $f();` in `namespace App;` calls the global `strlen`, as PHP does, where Steins looked for `App\strlen` first.

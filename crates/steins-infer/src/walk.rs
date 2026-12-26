@@ -452,7 +452,9 @@ fn call_never_returns(w: &WalkCx, call: &CallExpr, store: &Store) -> bool {
         }
         // A constructor cannot declare a return type at all, and a dynamic callee
         // names no declaration to read.
-        Callee::Construct { .. } | Callee::DynamicVar(_) | Callee::Dynamic => false,
+        Callee::Construct { .. } | Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => {
+            false
+        }
     }
 }
 

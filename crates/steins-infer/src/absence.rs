@@ -114,6 +114,7 @@ fn undefined_method_receiver(
         Callee::Function(_)
         | Callee::Construct { .. }
         | Callee::DynamicVar(_)
+        | Callee::InPlace(_)
         | Callee::Dynamic => None,
     }
 }

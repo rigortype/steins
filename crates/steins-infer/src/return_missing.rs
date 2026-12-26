@@ -217,7 +217,9 @@ fn callee_simple_name(call: &CallExpr) -> Option<&str> {
     match &call.receiver {
         Callee::Function(name) => Some(name),
         Callee::Method { method, .. } | Callee::Static { method, .. } => Some(method),
-        Callee::Construct { .. } | Callee::DynamicVar(_) | Callee::Dynamic => None,
+        Callee::Construct { .. } | Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => {
+            None
+        }
     }
 }
 

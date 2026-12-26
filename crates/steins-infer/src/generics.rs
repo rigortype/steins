@@ -803,7 +803,7 @@ fn closure_target_of_ref(cref: &ClosureRef) -> Option<ClosureTarget> {
     match cref {
         ClosureRef::Anonymous { def_offset, .. } => Some(ClosureTarget::Scope(*def_offset)),
         ClosureRef::FunctionName(name) => Some(ClosureTarget::Named(name.clone())),
-        ClosureRef::Partial { .. } => None,
+        ClosureRef::Partial { .. } | ClosureRef::Method(_) => None,
     }
 }
 
@@ -858,6 +858,7 @@ fn callable_obl_violation(
             }
             None
         }
+        ClosureTarget::Method(_) => None,
     }
 }
 
@@ -944,7 +945,7 @@ pub(crate) fn check_callable_arg(
             _ => return,
         },
         // A partial application's signature is derived, not declared (issue #1154).
-        ClosureRef::Partial { .. } => return,
+        ClosureRef::Partial { .. } | ClosureRef::Method(_) => return,
     };
 
     let Some(violation) = callable_sig_violation(&sig, closure_params, closure_ret) else {

@@ -14,6 +14,7 @@ use steins_syntax::{
 
 use crate::fold::Folder;
 use crate::builtin_returns::builtin_method_return_floor;
+use crate::callable_value::callable_arms;
 use crate::contract::{
     CArg, CVal, Envelopes, TemplateShadow, accepts, declared_carrier, for_each_child_type,
     proven_array_shape, template_names_of, type_aliases_of,
@@ -131,6 +132,12 @@ pub(crate) fn method_return_arms_by_callee(
 ) -> Option<Vec<ContractArm>> {
     if nullsafe_call(callee) {
         return None;
+    }
+    if matches!(callee, Callee::DynamicVar(_) | Callee::InPlace(_)) {
+        if poisoned {
+            return None;
+        }
+        return callable_arms(cx, folder, callee, args, env, store, this_exact, enclosing_class);
     }
     // The declaration-only fallback (ADR-0049 A16, issue #619): where dispatch
     // refuses because the receiver's runtime class is unproven, the *declaration*

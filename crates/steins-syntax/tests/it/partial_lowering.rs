@@ -95,9 +95,9 @@ fn a_first_class_callable_is_not_a_partial_application() {
 
 #[test]
 fn other_callees_lower_as_they_did() {
-    let src = "<?php\n$a = $o->m(?);\n$b = C::m(?);\n$c = $fn(?);\n$d = 'f'(?);\n$e = $o->m(...);\n";
+    let src = "<?php\n$a = $o->m(?);\n$b = C::m(?);\n$c = $fn(?);\n$d = 'f'(?);\n";
     let tree = SourceTree::parse(src);
-    for var in ["a", "b", "c", "d", "e"] {
+    for var in ["a", "b", "c", "d"] {
         assert_eq!(assigned(&tree, var), ArgValue::Other, "${var}");
     }
 }

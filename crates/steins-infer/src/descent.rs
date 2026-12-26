@@ -26,10 +26,11 @@ use std::collections::HashMap;
 use steins_contract::ContractTy;
 use steins_domain::{Fact, PhpStr};
 use steins_syntax::{
-    ArgValue, CallExpr, Callee, ClosureRef, NameRef, NamedArg, Param, RefKind, Scope, ScopeOwner,
+    ArgValue, CallExpr, Callee, ClosureRef, NameRef, NamedArg, Param, Scope, ScopeOwner,
 };
 
 use crate::arity::{check_arity, check_closure_scope_arity, string_callee_ref};
+use crate::callable_value::{Called, callable_summary, called_by, descend_closure};
 use crate::fold::Folder;
 use crate::MAX_BINDING_DEPTH;
 use crate::arg_check::{
@@ -40,7 +41,7 @@ use crate::value_tops::{check_top_argument, resolve_native_value};
 use crate::cx::Cx;
 use crate::dispatch::{resolve_call_target, runs_unproven};
 use crate::env::{
-    AllocId, BindingKey, ClosureTarget, ContractArm, Descent, ExitContribution, HeapObj, Known,
+    AllocId, BindingKey, ContractArm, Descent, ExitContribution, HeapObj, Known,
     ReturnSummary, Store, Stratum, arg_of_fact_key, arg_of_val, singleton_fact,
 };
 use crate::heap::{argument_heap_object, copy_for_descent, object_binding_key};
@@ -48,7 +49,7 @@ use crate::method_call::{display_of_call, nullsafe_call, receiver_new_object, th
 use crate::project::{Diagnostic, Site};
 use crate::refine::refine_contract_arms;
 use crate::return_arms::{fn_return_arms, native_arms};
-use crate::walk::analyze_scope;
+use crate::walk::{WalkCx, analyze_scope};
 
 pub(crate) use arg_propagation::{check_propagated_call, propagated_arg_value};
 pub(crate) use call_sweep::{
@@ -227,6 +228,15 @@ pub(crate) fn project_method_summary(
     if nullsafe_call(callee) || !named.is_empty() {
         return None;
     }
+    if matches!(callee, Callee::DynamicVar(_) | Callee::InPlace(_)) {
+        if poisoned {
+            return None;
+        }
+        return callable_summary(
+            cx, folder, callee, args, env, store, this_exact, enclosing_class, span_start, descent,
+            out,
+        );
+    }
     let mut target = resolve_call_target(cx, callee, store, this_exact, enclosing_class, poisoned)?;
     let recv_new = receiver_new_object(
         cx,
@@ -358,120 +368,65 @@ pub(crate) struct VarCallOutcome {
     pub(crate) return_arms: Option<Vec<ContractArm>>,
 }
 
-/// Handle a `$fn(...)` variable call (ADR-0033): resolve the callee variable
-/// against the env. A proven closure value → argument check against the
-/// closure's params + binding descent into the closure scope (capture snapshot
-/// seeded); a proven `Singleton(Str)` → resolve as a function name through the
-/// normal function path. An unresolved `$fn` does nothing (opaque; the effects
-/// pass taints exhaustiveness separately). Returns the callee's
-/// [`ReturnSummary`] when computed (issue #128), so `$x = $fn(...)` rebinds on
-/// the same rungs as free functions and methods.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn handle_var_call(
-    cx: &Cx,
+/// Handle a call of a callable **value** (ADR-0033): `$fn(...)`, or one written where it is
+/// called ([`crate::callable_value`]). A closure value: argument check against its params and
+/// binding descent into its scope, the capture snapshot seeded. A function name, from a
+/// first-class callable or a proven string: the normal function path. A method: the method
+/// path. An unresolved callable does nothing (opaque; the effects pass taints exhaustiveness
+/// separately). Returns the callee's [`ReturnSummary`] when computed (issue #128), so
+/// `$x = $fn(...)` rebinds on the same rungs as free functions and methods.
+pub(crate) fn handle_value_call(
+    w: &WalkCx,
     folder: &mut dyn Folder,
-    scope: &Scope,
-    name: &str,
     call: &CallExpr,
     env: &HashMap<String, Known>,
     store: &Store,
     descent: Option<&mut Descent<'_>>,
     out: &mut Vec<Diagnostic>,
 ) -> VarCallOutcome {
+    let cx = w.cx;
     let empty = VarCallOutcome { summary: None, return_arms: None };
-    if scope.poisoned {
+    if w.scope.poisoned {
         return empty;
     }
-    let Some(known) = env.get(name) else { return empty };
+    let Some(called) = called_by(cx, folder, call, env) else { return empty };
     // Arity (issue #1051) is judged once, in the plain per-scope pass.
-    let arity = descent.is_none().then_some(store);
-
-    // 1. Proven closure value → check args + descend into the closure scope.
-    if let Some(cv) = &known.closure {
-        return match &cv.target {
-            ClosureTarget::Scope(def_offset) => {
-                let Some(callee_scope) = cx.closure_scope(*def_offset) else {
-                    return empty;
-                };
-                // Declared return floor first — same rung free functions/methods keep
-                // when named/spread refuse binding descent (issue #128 review).
-                let return_arms = closure_return_arms(cx, callee_scope);
-                if arity.is_some() {
-                    check_closure_scope_arity(cx, call, &callee_scope.params, out);
-                }
-                // Argument type check at the `$fn(...)` site (mirrors the direct /
-                // propagated check for named calls, which never see a variable call).
-                check_callable_args(
-                    cx,
-                    folder,
-                    scope.poisoned,
-                    descent.is_some(),
-                    &callee_scope.params,
-                    "closure",
-                    call,
-                    env,
-                    out,
-                );
-                // Named/spread: no positional binding map — keep arms, skip summary.
-                if !call.positional_only {
-                    return VarCallOutcome { summary: None, return_arms };
-                }
-                let display = format!("closure (defined on line {})", cv.def_line);
-                let arg_values: Vec<&ArgValue> = call.args.iter().map(|a| &a.value).collect();
-                let summary = descend(
-                    cx,
-                    folder,
-                    &callee_scope.params,
-                    cx.cur,
-                    callee_scope,
-                    &format!("closure@{def_offset}"),
-                    &display,
-                    None,
-                    None,
-                    &arg_values,
-                    call.span.start,
-                    &cv.captures,
-                    env,
-                    store,
-                    scope.poisoned,
-                    descent,
-                    out,
-                );
-                VarCallOutcome { summary, return_arms }
+    let plain = descent.is_none();
+    match called {
+        Called::Scope(def_offset, cv) => {
+            let Some(callee_scope) = cx.closure_scope(def_offset) else { return empty };
+            // Declared return floor first — same rung free functions/methods keep
+            // when named/spread refuse binding descent (issue #128 review).
+            let return_arms = closure_return_arms(cx, callee_scope);
+            if plain {
+                check_closure_scope_arity(cx, call, &callee_scope.params, out);
             }
-            ClosureTarget::Named(nameref) => {
-                if arity.is_some() {
-                    let synth = synth_function_call(call, nameref);
-                    check_arity(cx, folder, &synth, store, scope.poisoned, out);
-                }
-                dispatch_named_callable(
-                    cx, folder, scope.poisoned, nameref, call, env, store, descent, out,
-                )
+            // Argument type check at the `$fn(...)` site (mirrors the direct /
+            // propagated check for named calls, which never see a variable call).
+            check_callable_args(
+                cx, folder, false, !plain, &callee_scope.params, "closure", call, env, out,
+            );
+            // Named/spread: no positional binding map — keep arms, skip summary.
+            if !call.positional_only {
+                return VarCallOutcome { summary: None, return_arms };
             }
-        };
-    }
-
-    // 2. Proven string value → resolve as a function name (`$fn = 'strtolower';`).
-    // Named/spread still route through `dispatch_named_callable` so the declared
-    // return floor is kept when binding refuses (issue #128 review) — same rung as
-    // local closures and first-class callables.
-    // A name lane: a byte string names no PHP function, so it resolves to nothing
-    // rather than to a lossy spelling (ADR-0080 §2.5).
-    if let Some(ArgValue::Str(s)) = known.singleton()
-        && let Some(s) = s.as_str()
-    {
-        // A proven (verified) literal only: an asserted string is not a premise.
-        if arity.is_some() && known.stratum == Stratum::Verified {
-            let synth = synth_function_call(call, &string_callee_ref(s, call.span.start));
-            check_arity(cx, folder, &synth, store, scope.poisoned, out);
+            let args: Vec<&ArgValue> = call.args.iter().map(|a| &a.value).collect();
+            let at = call.span.start;
+            let summary = descend_closure(cx, folder, &cv, &args, at, env, store, descent, out);
+            VarCallOutcome { summary, return_arms }
         }
-        let nameref =
-            NameRef { raw: s.to_owned(), kind: RefKind::Unqualified, offset: call.span.start };
-        return dispatch_named_callable(
-            cx, folder, scope.poisoned, &nameref, call, env, store, descent, out,
-        );
+        // Named/spread still route through `dispatch_named_callable` so the declared return
+        // floor is kept when binding refuses (issue #128 review).
+        Called::Function { name, proven } => {
+            // A proven (verified) literal only: an asserted string is not a premise.
+            if plain && proven {
+                let synth = synth_function_call(call, &name);
+                check_arity(cx, folder, &synth, store, false, out);
+            }
+            dispatch_named_callable(cx, folder, false, &name, call, env, store, descent, out)
+        }
+        Called::Member(m) => m.call(w, folder, call, env, store, descent, out),
     }
-    empty
 }
 
 /// Arity of a call whose callee is written in place (`(function () {})(1)`,
@@ -514,7 +469,7 @@ pub(crate) fn check_dynamic_callee_arity(
 /// precedence: phpdoc refines *within* the runtime-enforced native envelope,
 /// never past it) as [`fn_return_arms`]. Class arms in the `@return` resolve in
 /// the closure's own file/namespace, at its definition offset.
-fn closure_return_arms(cx: &Cx, callee_scope: &Scope) -> Option<Vec<ContractArm>> {
+pub(crate) fn closure_return_arms(cx: &Cx, callee_scope: &Scope) -> Option<Vec<ContractArm>> {
     let native: Vec<ContractTy> =
         callee_scope.ret_ty.as_ref().map(native_arms).unwrap_or_default();
     let off = match &callee_scope.owner {
@@ -559,7 +514,7 @@ fn dispatch_named_callable(
 /// A synthetic named-function [`CallExpr`] from a `$fn(...)` variable call and a
 /// resolved function reference, so the normal function-resolution/descent path can
 /// consume it (ADR-0033 first-class-callable / string-callable dispatch).
-fn synth_function_call(call: &CallExpr, nameref: &NameRef) -> CallExpr {
+pub(crate) fn synth_function_call(call: &CallExpr, nameref: &NameRef) -> CallExpr {
     CallExpr {
         callee: Some(nameref.raw.clone()),
         callee_ref: Some(nameref.clone()),

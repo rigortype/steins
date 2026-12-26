@@ -116,7 +116,7 @@ pub fn sweep_free_functions(db: &dyn Db, project: Project) -> FreeFnSweep {
             }
 
             match &call.receiver {
-                Callee::DynamicVar(_) | Callee::Dynamic => {
+                Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => {
                     out.dynamic_call_sites.push(call_site.clone());
                 }
                 Callee::Function(_) => {

@@ -151,11 +151,19 @@ fn flowing_vars<'a>(value: &'a ArgValue, out: &mut Vec<&'a str>) {
             if let Callee::Method { receiver: Receiver::New { args, named, .. }, .. } = callee {
                 all_args(args, named).for_each(|a| flowing_vars(a, out));
             }
+            if let Callee::InPlace(callable) = callee {
+                flowing_vars(callable, out);
+            }
             all_args(args, named).for_each(|a| flowing_vars(a, out));
         }
         ArgValue::New(_, args, named) => all_args(args, named).for_each(|a| flowing_vars(a, out)),
         ArgValue::Closure(ClosureRef::Anonymous { captures, .. }) => {
             out.extend(captures.iter().map(String::as_str));
+        }
+        ArgValue::Closure(ClosureRef::Method(callee)) => {
+            if let Callee::Method { receiver: Receiver::Var(v), .. } = callee.as_ref() {
+                out.push(v);
+            }
         }
         _ => {}
     }

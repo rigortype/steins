@@ -87,8 +87,8 @@ fn named_argument_and_enough_arguments_decline_like_a_direct_call() {
 }
 
 #[test]
-fn array_callable_and_invoke_object_decline() {
-    silent("<?php\nclass C { function m(int $a, int $b) {} }\n$o = new C;\n[$o, 'm'](1);\n");
+fn an_array_callable_is_judged_and_an_invoked_object_declines() {
+    fires_once("<?php\nclass C { function m(int $a, int $b) {} }\n$o = new C;\n[$o, 'm'](1);\n", "C::m");
     silent("<?php\nclass D { function __invoke(int $a, int $b) {} }\n$o = new D;\n$o(1);\n");
 }
 
@@ -113,10 +113,10 @@ fn from_callable_declines() {
 }
 
 #[test]
-fn builtin_and_unknown_string_callees_decline() {
+fn a_static_method_string_is_judged_and_builtin_and_unknown_names_decline() {
     silent("<?php\n$f = 'strlen';\n$f();\n");
     silent("<?php\n$f = 'nope';\n$f(1);\n");
-    silent("<?php\nclass K { static function m(int $a, int $b) {} }\n$f = 'K::m';\n$f(1);\n");
+    fires_once("<?php\nclass K { static function m(int $a, int $b) {} }\n$f = 'K::m';\n$f(1);\n", "K::m");
 }
 
 #[test]

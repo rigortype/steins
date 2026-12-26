@@ -3,8 +3,8 @@
 //! their own `ScopeOwner::Closure` scope; by-ref `use (&$x)` poisons, by-value doesn't.
 
 use steins_syntax::{
-    ArgValue, ClosureRef, Scope, ScopeOwner, SourceTree, StmtKind, derive_effect_origins,
-    derive_throw_origins,
+    ArgValue, Callee, ClosureRef, Receiver, Scope, ScopeOwner, SourceTree, StmtKind,
+    derive_effect_origins, derive_throw_origins,
 };
 
 /// The closure scopes in a parsed file (ADR-0033 own-scope discipline).
@@ -114,12 +114,43 @@ fn first_class_callable_lowers_to_function_name() {
     assert_eq!(closure_scopes(&tree).len(), 0);
 }
 
+/// Issue #1178: the callee of the call written the same way; no variable, no value.
 #[test]
-fn method_first_class_callable_is_deferred_to_other() {
-    let src = "<?php\n$f = $obj->m(...);\n$g = Foo::m(...);\n";
+fn method_first_class_callable_lowers_to_its_callee() {
+    let src = "<?php
+$f = $obj->m(...); $g = Foo::m(...); $h = $a->b->m(...); $i = (new Foo())->m(...); $j = $o->$m(...);
+";
     let tree = SourceTree::parse(src);
-    assert!(matches!(assigned_value(&tree, "f"), Some(ArgValue::Other)));
-    assert!(matches!(assigned_value(&tree, "g"), Some(ArgValue::Other)));
+    let callee = |var: &str| match assigned_value(&tree, var) {
+        Some(ArgValue::Closure(ClosureRef::Method(callee))) => Some((**callee).clone()),
+        _ => None,
+    };
+    assert!(matches!(
+        callee("f"),
+        Some(Callee::Method { receiver: Receiver::Var(v), method, nullsafe: false })
+            if v == "obj" && method == "m"
+    ));
+    assert!(matches!(callee("g"), Some(Callee::Static { method, .. }) if method == "m"));
+    for var in ["h", "i", "j"] {
+        assert!(matches!(assigned_value(&tree, var), Some(ArgValue::Other)), "{var}");
+    }
+}
+
+/// Issue #633: a call of a callable value keeps its callee and arguments in value position.
+#[test]
+fn a_call_of_a_callable_value_is_carried_in_value_position() {
+    let src = "<?php
+$a = $f(1); $b = (fn () => 1)(2); $c = [$o, 'm'](); $d = $f(...$xs); $e = $o->p[0]();
+";
+    let tree = SourceTree::parse(src);
+    let callee = |var: &str| match assigned_value(&tree, var) {
+        Some(ArgValue::MethodCall { callee, args, .. }) => Some((callee.clone(), args.len())),
+        _ => None,
+    };
+    assert!(matches!(callee("a"), Some((Callee::DynamicVar(f), 1)) if f == "f"));
+    assert!(matches!(callee("b"), Some((Callee::InPlace(v), 1)) if matches!(*v, ArgValue::Closure(_))));
+    assert!(matches!(callee("c"), Some((Callee::InPlace(v), 0)) if matches!(*v, ArgValue::Array(_))));
+    assert!(callee("d").is_none() && callee("e").is_none());
 }
 
 #[test]

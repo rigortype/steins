@@ -78,7 +78,7 @@ pub(crate) fn mark_guarded(
 
 /// Whether a value takes the mark from what it mentions: a copy, an element read back, a
 /// concatenation, a fold, a call's arguments, a closure's captures and the closure called
-/// (`call` is the statement's own, since `$f()` lowers to no value). The result of a call
+/// (`call` is the statement's own, for an argument the value does not carry). The result of a call
 /// takes it past any condition point, since the guard may have tested the same call:
 /// `if (is_string(g())) { f(g()); }`.
 pub(crate) fn inherits_guarded(

@@ -15,6 +15,7 @@ use steins_syntax::{
 };
 
 use crate::enum_case_guard::case_verdict;
+use crate::value_tops::CLOSURE_FQN;
 use crate::by_value::value_stratum;
 use crate::fold::Folder;
 use crate::asserts::cond_invalidations;
@@ -1729,6 +1730,17 @@ fn eval_instanceof(
                 // no exactness (`store.is_exact` is scoped to the heap path above).
                 None if env.get(name).and_then(|k| k.fact.as_ref()).is_some_and(fact_is_non_object) => {
                     Certainty::No
+                }
+                // A closure is an object of the final, interface-less `Closure`; an array
+                // callable is an array (ADR-0033).
+                None if let Some(k) =
+                    env.get(name).filter(|k| k.closure.is_some() || k.member.is_some()) =>
+                {
+                    match w.cx.is_a(CLOSURE_FQN, &target) {
+                        IsA::Yes if k.closure.is_some() => Certainty::Yes,
+                        IsA::Unknown if k.closure.is_some() => Certainty::Maybe,
+                        _ => Certainty::No,
+                    }
                 }
                 // Otherwise a prior `instanceof` guard may have bound a `Member` fact
                 // whose is-a implication decides this test (ADR-0052 §3b). A11 does

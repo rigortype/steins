@@ -238,7 +238,7 @@ fn arg_proven_by_value(w: &WalkCx, call: &CallExpr, position: usize, store: &Sto
             .and_then(|t| t.method.params.get(position))
             .is_some_and(|p| !p.by_ref && !p.variadic)
         }
-        Callee::DynamicVar(_) | Callee::Dynamic => false,
+        Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => false,
     }
 }
 
@@ -473,6 +473,6 @@ fn call_is_resolved(w: &WalkCx, call: &CallExpr, store: &Store) -> bool {
             .is_some()
                 || runs_nothing(w.cx, &call.receiver, w.enclosing_class)
         }
-        Callee::DynamicVar(_) | Callee::Dynamic => false,
+        Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => false,
     }
 }

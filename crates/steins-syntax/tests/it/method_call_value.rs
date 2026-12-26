@@ -6,7 +6,9 @@
 //! boundary: which spellings the carrier takes, which still widen to `Other`,
 //! and that `Receiver::New` now carries the constructor's arguments.
 
-use steins_syntax::{ArgValue, Callee, NameRef, Receiver, SourceTree, StaticClass, StmtKind};
+use steins_syntax::{
+    ArgValue, Callee, ClosureRef, NameRef, Receiver, SourceTree, StaticClass, StmtKind,
+};
 
 /// The value assigned to `$x` by the first assignment.
 fn lowered(expr: &str) -> ArgValue {
@@ -131,11 +133,12 @@ fn the_spellings_the_carrier_cannot_say_still_widen_to_other() {
         // A spread argument list: the positional prefix is not the written call.
         "$b->m(...$args)",
         "Foo::m(...$args)",
-        // A first-class callable is a value, not a call (see `closures.rs`).
-        "$b->m(...)",
-        "Foo::m(...)",
     ] {
         assert_eq!(lowered(src), ArgValue::Other, "`{src}` must not be carried");
+    }
+    // A first-class callable is a value, not a call (see `closures.rs`).
+    for src in ["$b->m(...)", "Foo::m(...)"] {
+        assert!(matches!(lowered(src), ArgValue::Closure(ClosureRef::Method(_))), "`{src}`");
     }
 }
 

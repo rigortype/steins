@@ -17,7 +17,8 @@
 //! | one inside the arguments of [`DEEPEST`](crate::lower_tested) receivers | no: each scans what its arguments hold |
 //! | `$o->p->m(…)`, and every link above it | no: nothing resolves the callee of a property receiver |
 //! | `new C(…)` | no: [`Receiver::New`] is that form |
-//! | `(function () {…})(…)`, `[$o, 'm'](…)`, `$c::m(…)`, `$o->$m(…)` | no: no callee to resolve |
+//! | `(function () {…})(…)`, `(fn () => …)(…)`, `f(...)(…)`, `$o->m(...)(…)`, `[$o, 'm'](…)` | yes: a callable value written in place |
+//! | `$c::m(…)`, `$o->$m(…)`, `$o->p(…)`, `f()(…)` | no: no callee to resolve |
 //! | `$o->p`, `$a[0]`, `C::X`, `$x ?? f()`, `$c ? f() : g()`, `($v = f())`, `clone f()` | no: not a call (#945) |
 //! | `('x' \|> f(...))` | no: a pipe is not read here ([`crate::lower_pipe`]) |
 //!
@@ -39,7 +40,7 @@ use mago_syntax::cst::{
 use crate::ast::{CallExpr, Callee, RECEIVER_SLOT, Receiver, ReceiverCall, Runs, Span, Stmt, StmtKind};
 use crate::lower_expr::{lower_arg_value, lower_method_call, method_name_of};
 use crate::lower_stmt::{
-    expr_invalidation, has_inner_exit, named_call, scan_runs, subtree_has_function_exit,
+    expr_invalidation, has_inner_exit, own_call, scan_runs, subtree_has_function_exit,
     with_heap_fill,
 };
 use crate::lower_tested::{is_tested, runs_code_first};
@@ -113,7 +114,7 @@ pub(crate) fn receiver_call(
 /// guards and string contexts, which the written statement holds. `extent` is the source it
 /// covers and `span` the call.
 fn binding(value: &Expression<'_>, extent: Span, span: Span) -> Option<Stmt> {
-    let call = named_call(value)?;
+    let call = own_call(value)?;
     if matches!(call.receiver, Callee::Method { receiver: Receiver::Prop { .. }, .. }) {
         return None;
     }

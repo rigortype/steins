@@ -259,7 +259,7 @@ fn assert_callee<'a>(
         }
         // A `$fn(...)` variable call carries no static declaration to read
         // `@phpstan-assert` envelopes from — nothing to apply.
-        Callee::DynamicVar(_) | Callee::Dynamic => None,
+        Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => None,
     }
 }
 

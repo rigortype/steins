@@ -811,12 +811,12 @@ fn guard_call_as_value(call: &CallExpr) -> Option<ArgValue> {
         Callee::Function(name) => {
             if call.positional_only { Some(ArgValue::Call(name.clone(), args)) } else { None }
         }
-        Callee::Method { .. } | Callee::Static { .. } => Some(ArgValue::MethodCall {
+        Callee::Method { .. } | Callee::Static { .. } | Callee::DynamicVar(_) => Some(ArgValue::MethodCall {
             callee: call.receiver.clone(),
             args,
             named: call.named_args.clone(),
         }),
-        Callee::Construct { .. } | Callee::DynamicVar(_) | Callee::Dynamic => None,
+        Callee::Construct { .. } | Callee::Dynamic | Callee::InPlace(_) => None,
     }
 }
 

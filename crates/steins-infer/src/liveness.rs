@@ -793,7 +793,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     }
                 })
             }
-            None => Passing::Kept,
+            Some(ClosureTarget::Method(_)) | None => Passing::Kept,
         }
     }
 

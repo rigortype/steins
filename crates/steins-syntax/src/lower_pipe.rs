@@ -73,7 +73,7 @@ use mago_syntax::cst::{
 use crate::ast::{CallExpr, Piped, Span, Stmt, StmtKind};
 use crate::lower_expr::{OperandWriters, lower_arg_value, lower_call, operand_writers};
 use crate::lower_read::read_positions_of_exprs;
-use crate::lower_stmt::{collect_assign_writes, named_call};
+use crate::lower_stmt::{collect_assign_writes, own_call};
 use crate::{bytes_to_string, children, memo, stack_guard, strip_dollar, to_span};
 
 thread_local! {
@@ -156,7 +156,7 @@ pub(crate) fn returned(value: &Expression<'_>, base: &StmtKind) -> StmtKind {
     match base {
         StmtKind::Return { span, .. } => StmtKind::Return {
             value: lower_arg_value(value),
-            call: named_call(value),
+            call: own_call(value),
             span: *span,
         },
         _ => base.clone(),

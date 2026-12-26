@@ -160,7 +160,7 @@ pub(crate) fn arity_method_receiver(
             }),
             StaticClass::SelfKw | StaticClass::Parent | StaticClass::Static => None,
         },
-        Callee::Function(_) | Callee::DynamicVar(_) | Callee::Dynamic => None,
+        Callee::Function(_) | Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => None,
     }
 }
 
@@ -403,7 +403,7 @@ pub(crate) fn check_arity(
         Callee::Method { .. } | Callee::Static { .. } | Callee::Construct { .. } => {
             resolve_arity_method(cx, folder, call, store, poisoned)
         }
-        Callee::DynamicVar(_) | Callee::Dynamic => None,
+        Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => None,
     };
     let Some(target) = target else {
         // No project target: an internal function or an engine class's method
@@ -413,7 +413,7 @@ pub(crate) fn check_arity(
             Callee::Method { .. } | Callee::Static { .. } | Callee::Construct { .. } => {
                 internal::check_engine_method(cx, folder, call, store, poisoned, out);
             }
-            Callee::DynamicVar(_) | Callee::Dynamic => {}
+            Callee::DynamicVar(_) | Callee::Dynamic | Callee::InPlace(_) => {}
         }
         return;
     };
@@ -441,11 +441,12 @@ pub(crate) fn check_arity(
 // | `add(...)(1)`                                  | too-few  | the same, no variable              |
 // | `$f = 'add'; $f(1)` (proven literal)           | too-few  | global `\add`, never the namespace |
 // | `'add'(1)`                                     | too-few  | the same, written in place         |
-// | `[$o, 'm'](1)` / `$o(1)` (`__invoke`)          | decline  | not a function value               |
+// | `$o->m(...)`, `[$o, 'm']`, `'A::m'`, called     | too-few  | the method (`callable_value.rs`)   |
+// | `$o(1)` (`__invoke`)                           | decline  | not a function value               |
 // | `$f` a OneOf of closures / unknown / reassigned | decline  | not one proven callable            |
 // | `$f` captured by reference and written          | decline  | the env drops the closure          |
 // | `Closure::fromCallable('add')`                 | decline  | not lowered as a closure value     |
-// | a builtin (`'strlen'`), method FCC, `'A::m'`   | decline  | the internal slice is S5           |
+// | a builtin (`'strlen'`)                         | decline  | the internal slice is S5           |
 // | `$f(1, 2, 3)` on `($a, $b)`                    | silent   | too many is never an error for a user callable |
 //
 // Variadics, defaults, named arguments, spread and the overwrite/unknown-name

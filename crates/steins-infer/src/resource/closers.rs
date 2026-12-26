@@ -271,6 +271,8 @@ pub(crate) fn mentioned_vars<'a>(value: &'a ArgValue, out: &mut Vec<&'a str>) {
                         mentioned_vars(value, out);
                     }
                 }
+                Callee::DynamicVar(v) => out.push(v),
+                Callee::InPlace(callable) => mentioned_vars(callable, out),
                 _ => {}
             }
             for value in args.iter().chain(named.iter().map(|n| &n.value)) {
@@ -296,6 +298,11 @@ pub(crate) fn mentioned_vars<'a>(value: &'a ArgValue, out: &mut Vec<&'a str>) {
         }
         ArgValue::Closure(ClosureRef::Anonymous { captures, .. }) => {
             out.extend(captures.iter().map(String::as_str));
+        }
+        ArgValue::Closure(ClosureRef::Method(callee)) => {
+            if let Callee::Method { receiver: Receiver::Var(v), .. } = callee.as_ref() {
+                out.push(v);
+            }
         }
         ArgValue::Coalesce(a, b, _) | ArgValue::Concat(a, b) => {
             mentioned_vars(a, out);

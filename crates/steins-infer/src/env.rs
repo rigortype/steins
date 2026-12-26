@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use steins_contract::{ContractTy, normalize};
 use steins_domain::Certainty;
 use steins_syntax::{
-    ArgValue, ArrayKey, CondExpr, NameRef, NormKey, Scope, Span, StaticClass, normalize_array,
+    ArgValue, ArrayKey, Callee, CondExpr, NameRef, NormKey, Scope, Span, StaticClass, normalize_array,
     normalize_array_refs,
 };
 
@@ -384,6 +384,9 @@ pub(crate) enum ClosureTarget {
     Scope(u32),
     /// A first-class callable of a named free function (`strtolower(...)`).
     Named(NameRef),
+    /// A first-class callable of a method: the callee, a variable receiver replaced by the slot
+    /// that holds it ([`crate::callable_value`]).
+    Method(Box<Callee>),
 }
 
 /// A proven closure value carried in the env (ADR-0033). Normal value discipline
@@ -409,6 +412,7 @@ fn closure_target_eq(a: &ClosureTarget, b: &ClosureTarget) -> bool {
     match (a, b) {
         (ClosureTarget::Scope(x), ClosureTarget::Scope(y)) => x == y,
         (ClosureTarget::Named(x), ClosureTarget::Named(y)) => x.raw == y.raw && x.kind == y.kind,
+        (ClosureTarget::Method(x), ClosureTarget::Method(y)) => x == y,
         _ => false,
     }
 }
@@ -1748,6 +1752,10 @@ pub(crate) struct Known {
     pub(crate) bound: Option<String>,
     /// The proven closure value bound to this variable, if any (ADR-0033).
     pub(crate) closure: Option<ClosureVal>,
+    /// What calling the array bound to this variable runs, where it is `[$o, 'm']` or `[C::class, 'm']`
+    /// ([`crate::callable_value`]). Beside `fact`, which describes the array; a new fact is a
+    /// new array and drops it.
+    pub(crate) member: Option<Box<Callee>>,
     /// The trust stratum of `fact` (ADR-0052 §5). `Verified` by default; an
     /// assert-derived or assert-laundered fact carries `Asserted`.
     pub(crate) stratum: Stratum,
@@ -1771,13 +1779,13 @@ impl Known {
     /// [`Self::closure`] are: the path bits start clear, so a fact computed from an
     /// existing binding is built with [`Self::derive`] instead (ADR-0109 §2.2).
     pub(crate) fn value(fact: Fact, line: u32, bound: Option<String>) -> Self {
-        Known { fact: Some(fact), line, bound, closure: None, stratum: Stratum::Verified, thinned: false, guarded: false }
+        Known { fact: Some(fact), line, bound, closure: None, member: None, stratum: Stratum::Verified, thinned: false, guarded: false }
     }
 
     /// A plain value binding at an explicit stratum (derivation sites propagating
     /// `min(inputs)`, and the assert family binding `Asserted`).
     pub(crate) fn value_strat(fact: Fact, line: u32, bound: Option<String>, stratum: Stratum) -> Self {
-        Known { fact: Some(fact), line, bound, closure: None, stratum, thinned: false, guarded: false }
+        Known { fact: Some(fact), line, bound, closure: None, member: None, stratum, thinned: false, guarded: false }
     }
 
     /// This binding holding `fact` instead, at `stratum`: a refinement, a narrowing or an
@@ -1790,7 +1798,7 @@ impl Known {
 
     /// A closure binding (no scalar fact; a closure is never assert-derived).
     pub(crate) fn closure(cv: ClosureVal, line: u32) -> Self {
-        Known { fact: None, line, bound: None, closure: Some(cv), stratum: Stratum::Verified, thinned: false, guarded: false }
+        Known { fact: None, line, bound: None, closure: Some(cv), member: None, stratum: Stratum::Verified, thinned: false, guarded: false }
     }
 
     /// The single proven value, when the fact is a `Singleton` (converted back to
