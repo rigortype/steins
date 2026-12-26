@@ -106,6 +106,7 @@ present, no absence claim holds.
 | `call.undefined-method` (declared-receiver half) | proof | the same ladder with **every arm `Verified`** — a native declaration PHP enforces at the call boundary (ADR-0049 A13) | **emits** |
 | `call.on-non-object` (declared-receiver half) | proof | a narrowed declared receiver with **no class arm** left (`?int $v`), every arm `Verified`; no `null` arm under `?->` | **emits** |
 | `call.non-string-method-name` | proof | a computed method name (`$o->{$n}()`, `C::{$n}()`) that is provably no string, off a value or a declared type every arm of which is `Verified` | **emits** |
+| `property.uninitialized` | proof | a read of a typed property with no default, off a variable bound by `new`, where the constructor cannot have written it and every mention since is a plain property read or assignment | **emits** |
 | `call.undefined-function` | proof | the dam clear, no candidate FQN, sidecar not-found | **emitting** (ADR-0049 S4, landed) |
 | `class.undefined` | proof | the same, at a position that breaks (`new`, static call, class-const fetch, `extends`/`implements`/`use <Trait>`, `catch`, a native type declaration) | **emitting** (S4 + ADR-0049 A15, landed) |
 | `phpdoc.undefined-class` | contract | the same, at a class-like's `@mixin`, `@property` or `@method` type (ADR-0078) | **emits** |

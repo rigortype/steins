@@ -722,6 +722,17 @@ never read: no absence claim is ever premised on it.
   `{$n + 1}`), a hint with `array` beside a class, and a local read by `$$n`, whose
   scope binds no value. The computed names of a class constant and a static property are
   not judged at all.
+- A property that a hook of an ancestor's declaration may govern takes no write check
+  (`type.property-mismatch`) and holds no written value. That is more than PHP asks: a
+  hook on a `private` property of the ancestor does not touch the child's own one, and a
+  `get`-only hook leaves the write type-checked, so a mistake there is missed.
+- `property.uninitialized` (ADR-0078, issue #1290) follows one variable from its `new`
+  through reads and assignments of its declared properties, and nothing else. It is silent
+  once the object is used in any other way, for a parameter that was reassigned, for a
+  constructor that holds anything but assignments, `if`, `return` and calls of pure
+  builtins (no method, project function, `new` or loop), and in a function that returns by
+  reference. A static property, and `$this->p` read before the
+  constructor writes it, are not judged at all.
 - `@method`/`@property`/`@mixin` are absence-proof obstacles too, not member
   sources: `$obj->scopeActive()` still resolves to nothing.
 - A `Member` fact on a `final` class is not treated as exactness in v1.

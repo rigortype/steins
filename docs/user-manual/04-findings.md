@@ -677,6 +677,44 @@ A guard discharges `offset.maybe-missing`. Wrap the read in
 `??`, and the finding goes away on that path. `strict` is the stage that
 asks you to prove presence instead of assuming it.
 
+### `property.*` — a read that finds no value
+
+**`property.uninitialized`** — a typed property with no default holds nothing after
+`new`, and reading it is an `Error`, not a `null`. Proof layer, default surface.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+final class User
+{
+    public string $name;
+    public int $visits = 0;
+}
+
+function greeting(): string
+{
+    $user = new User();
+    $user->visits = 1;
+
+    return 'Hello, ' . $user->name;
+}
+```
+
+```
+$ steins check src/User.php
+src/User.php:16:24: error[property.uninitialized]: read of $user->name before it holds a value — the property is typed and has no default, the constructor does not write it, and nothing since the `new` has — proven Error (Typed property User::$name must not be accessed before initialization)
+```
+
+Steins reports it where the `new` is in the same function, the constructor (if there
+is one) only assigns other properties and calls no code of yours, and nothing touched the object in between except reads
+and assignments of its declared properties. A method call, a copy, a pass to
+another function or a write on any path keeps it silent, and so does an `isset`,
+an `empty` or a `??` on the object. A `__get` does not help: PHP asks it only for
+a property that was `unset()`. Write a default, or set the property in the
+constructor.
+
 ### `readonly.*` — a second write to a readonly property
 
 One id, proof layer, default surface. Two proven writes on one path are a
