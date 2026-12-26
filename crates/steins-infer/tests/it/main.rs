@@ -35,6 +35,7 @@ mod byte_string_values;
 mod call_arg_survival;
 mod call_site_heap_entry;
 mod callable_obligations;
+mod callable_scope;
 mod callable_signature;
 mod callable_value;
 mod cast_value_position;

@@ -16,6 +16,7 @@ use crate::fold_args::{version_id_hi, version_id_lo};
 use crate::early_binding::{Binding, class_use, redammed};
 use crate::dump::resolved_fn_fqn;
 use crate::env::{Store, Stratum};
+use crate::inaccessible::StaticForm;
 use crate::project::{Diagnostic, MagicObstacle, Res};
 use crate::walk::WalkCx;
 use crate::fold::Folder;
@@ -471,13 +472,14 @@ pub(crate) fn reflect_builtin_node(
 /// per-scope pass (`descent.is_none()`) so a site is judged once, never re-emitted
 /// under an interprocedural descent.
 pub(crate) fn check_undefined_method(
-    cx: &Cx,
+    w: &WalkCx,
     folder: &mut dyn Folder,
     call: &CallExpr,
     store: &Store,
-    poisoned: bool,
+    form: StaticForm,
     out: &mut Vec<Diagnostic>,
 ) {
+    let (cx, poisoned) = (w.cx, w.scope.poisoned);
     // Legs (a)/(l): identify an exact receiver and the call kind, or bail.
     let Some((class_fqn, method, kind)) = undefined_method_receiver(cx, call, store, poisoned)
     else {
@@ -502,6 +504,15 @@ pub(crate) fn check_undefined_method(
     else {
         return;
     };
+    if kind == UndefKind::Static
+        && form.may_reach_this(w, &class_fqn)
+        && !matches!(
+            enumerate_method_chain(cx, &class_fqn, &method, UndefKind::Instance),
+            ChainWalk::Absent { .. }
+        )
+    {
+        return;
+    }
     // Leg A2i and early binding: a conditional declaration in the chain re-dams the
     // claim — fire only when the whole-universe dam is clear (vouch machinery is not
     // available here) — and a use above a class PHP does not bind early declines.

@@ -427,7 +427,7 @@ pub(crate) fn runs_nothing(cx: &Cx, receiver: &Callee, scope: Option<&str>) -> b
 ///
 /// A private method the enclosing class imports from a trait is its own private method
 /// (ADR-0105), and a composition that declines leaves the rule undecided.
-fn scope_private<'a>(
+pub(crate) fn scope_private<'a>(
     cx: &Cx<'a>,
     class: &str,
     method: &str,

@@ -120,7 +120,7 @@ use crate::descent::{
 };
 use crate::dump::{emit_asserts, emit_dumps};
 use crate::env::{ContractArm, Descent, HeapSummary, Known, ReturnSummary, Store};
-use crate::inaccessible::check_inaccessible_method;
+use crate::inaccessible::{StaticForm, check_inaccessible_method};
 use crate::method_call::handle_method_call;
 use crate::non_object::{check_call_on_non_object, check_call_on_null};
 use crate::out_params::check_preg_pattern;
@@ -309,8 +309,8 @@ pub(crate) fn check_stmt_calls(
                 if descent.is_none() {
                     // Absence flagship's positive twin (ADR-0078, issue #185): the
                     // method IS there, hidden by declared visibility.
-                    check_inaccessible_method(w, call, store, out);
-                    check_undefined_method(cx, folder, call, store, scope.poisoned, out);
+                    check_inaccessible_method(w, call, store, StaticForm::Written, out);
+                    check_undefined_method(w, folder, call, store, StaticForm::Written, out);
                     // Declared-receiver lane (ADR-0049 §8 / S6): a method absent on
                     // a phpdoc-declared receiver narrowed by branch analysis.
                     // Disjoint from S2 by construction — S2 fires on class_exact

@@ -15,7 +15,8 @@
 //! [$this, 'm']                     Known::member                    $this->m()
 //! [C::class, 'm']                  Known::member                    C::m(), a static m only
 //! ['C', 'm'], 'C::m'               the array or string fact         the same
-//! any of these, called in place    the call                         the same, $o read as $o
+//! any of these, called in place    the call                         the same, $o read as $o,
+//!                                                                     'C::m'() as C::m()
 //! ```
 //!
 //! # The slot
@@ -33,8 +34,9 @@
 //!
 //! # What is judged at the call
 //!
-//! `$o->m(...)` resolves `m` and its visibility where it is written, and that position reports
-//! it; the call judges arity and arguments and walks the body. An array or a string is resolved
+//! `$o->m(...)` resolves `m` and its visibility where it is written. That position reports an
+//! absent `m` and says nothing of a hidden one; the call judges arity and arguments and walks
+//! the body. An array or a string is resolved
 //! by the call, so an absent or hidden method is reported there, unless the walk passed a
 //! condition it did not decide since the value was made (`if (is_callable($f)) $f();`). A class
 //! named by a value never forwards `$this`: `[C::class, 'm']()` throws for an instance `m` even
@@ -64,7 +66,7 @@ use crate::env::{
 };
 use crate::fold::Folder;
 use crate::heap::build_closure_val;
-use crate::inaccessible::check_inaccessible_method;
+use crate::inaccessible::{StaticForm, check_inaccessible_method};
 use crate::method_call::handle_method_call;
 use crate::project::Diagnostic;
 use crate::return_arms::{fn_return_arms, method_return_arms_by_callee};
@@ -90,6 +92,7 @@ pub(crate) struct Member {
     by_class: bool,
     /// The call is what resolves the method, and it is reached whenever the value is made.
     judged: bool,
+    form: StaticForm,
 }
 
 /// The callable `$name` holds, a call at `at` asking.
@@ -107,7 +110,7 @@ fn held(known: &Known, at: u32) -> Option<Called> {
 
 fn of_array(callee: Callee, judged: bool) -> Called {
     let by_class = matches!(callee, Callee::Static { .. });
-    Called::Member(Member { callee, by_class, judged })
+    Called::Member(Member { callee, by_class, judged, form: StaticForm::ByValue })
 }
 
 fn of_closure(cv: ClosureVal) -> Called {
@@ -115,7 +118,12 @@ fn of_closure(cv: ClosureVal) -> Called {
         ClosureTarget::Scope(at) => Called::Scope(at, cv),
         ClosureTarget::Named(name) => Called::Function { name, proven: true },
         ClosureTarget::Method(callee) => {
-            Called::Member(Member { callee: *callee, by_class: false, judged: false })
+            Called::Member(Member {
+                callee: *callee,
+                by_class: false,
+                judged: false,
+                form: StaticForm::Written,
+            })
         }
     }
 }
@@ -144,7 +152,7 @@ fn by_name(value: &ArgValue, at: u32, judged: bool) -> Option<Called> {
     }
     let class = StaticClass::Named(string_callee_ref(class, at));
     let callee = Callee::Static { class, method: method.to_owned() };
-    Some(Called::Member(Member { callee, by_class: true, judged }))
+    Some(Called::Member(Member { callee, by_class: true, judged, form: StaticForm::ByValue }))
 }
 
 /// The two elements of an array callable, by the keys `0` and `1`.
@@ -191,8 +199,20 @@ fn in_place(
     if let Some(callee) = array_callee(value) {
         return Some(of_array(callee, true));
     }
+    // PHP compiles a literal `'C::m'()`, or one a constant expression folds to, as `C::m()`:
+    // `$this` is forwarded and a `__call` found.
+    let literal = matches!(value, ArgValue::Str(_));
+    let string = !matches!(value, ArgValue::Array(_));
     let (value, stratum) = cx.resolve_literal_strat_ex(value, env, false, folder, None, None)?;
-    by_name(&value, at, stratum == Stratum::Verified)
+    let called = by_name(&value, at, stratum == Stratum::Verified)?;
+    Some(match called {
+        Called::Member(m) if string => Called::Member(Member {
+            by_class: !literal,
+            form: StaticForm::Written,
+            ..m
+        }),
+        called => called,
+    })
 }
 
 /// The callable the statement's own `call` calls: `$f()`, or one written in place.
@@ -314,8 +334,8 @@ impl Member {
         let before = out.len();
         if descent.is_none() {
             if self.judged {
-                check_inaccessible_method(w, &call, store, out);
-                check_undefined_method(cx, folder, &call, store, false, out);
+                check_inaccessible_method(w, &call, store, self.form, out);
+                check_undefined_method(w, folder, &call, store, self.form, out);
                 check_phpdoc_undefined_method(cx, folder, &call, store, false, out);
             }
             check_arity(cx, folder, &call, store, false, out);

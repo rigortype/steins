@@ -25,7 +25,7 @@ use crate::cond::eval_cond;
 use crate::env::{GuardVar, Known, Store, Stratum};
 use crate::existence::{is_member_guard_call, with_stored_guard_vouches};
 use crate::fold::Folder;
-use crate::inaccessible::check_inaccessible_method;
+use crate::inaccessible::{StaticForm, check_inaccessible_method};
 use crate::non_object::{check_call_on_non_object, check_call_on_null};
 use crate::out_params::check_preg_pattern;
 use crate::project::Diagnostic;
@@ -326,7 +326,7 @@ impl Site<'_, '_, '_> {
                     let on_null = check_call_on_null(self.w, call, self.env, store, out);
                     let on_non_object =
                         check_call_on_non_object(self.w, call, self.env, store, out);
-                    check_inaccessible_method(self.w, call, store, out);
+                    check_inaccessible_method(self.w, call, store, StaticForm::Written, out);
                     // The value lane's verdict on this call goes first, as in [`super`].
                     if !on_null && !on_non_object {
                         check_phpdoc_undefined_method(
@@ -365,7 +365,8 @@ impl Site<'_, '_, '_> {
         if self.reach == Reach::Existence && self.guarded {
             return;
         }
-        let poisoned = self.w.scope.poisoned;
-        check_undefined_method(self.w.cx, self.folder, self.call, self.store, poisoned, out);
+        check_undefined_method(
+            self.w, self.folder, self.call, self.store, StaticForm::Written, out,
+        );
     }
 }
