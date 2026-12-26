@@ -56,7 +56,7 @@
 //! | `f(T)`, by-ref parameter | `T` and its base levels | `Argument` | the key or property is created: silent |
 //! | | `position: None` | `Argument`, position unknown | the parameter is unknowable: a value-dependent family declines |
 //! | `&T` | `T` and its base levels | not recorded (write) | reference taken: created, silent |
-//! | `unset(T)` | the whole statement | not a scanned statement kind | silent for an absent key |
+//! | `unset(T)` | the whole statement | computed names alone, below | silent for an absent key |
 //! | `isset(T)`, `empty(T)` | offset and property levels | not recorded | silent |
 //! | | class constant | `IssetLike` | throws |
 //! | | keys inside `T` | Plain | ordinary reads |
@@ -83,19 +83,29 @@
 //! | `f(...)`, `$o->m(...)`, `C::m(...)` | the callable | kind `CallRef`, folded like a call | throws at creation if missing; no call runs |
 //! | `f(1, ?)`, `f(n: ?, ...)` | the partial application | kind `CallPartial`, folded like a call | throws at creation if missing or unbindable; no call runs |
 //!
+//! # Computed names
+//!
+//! A computed method, property or variable name ([`ReadKind::DynName`], issue #1190) is
+//! evaluated wherever its access is, so what is made of the member does not matter: a
+//! written, `isset` or by-reference one is recorded too, and only the inherited `Conditional`
+//! and `Suppressed` reach its carrier. What PHP needs of the operand on the left before it
+//! looks at the name is in [`NameNeeds`]. The name of a target in `T = e` is read after `e`,
+//! and that of a base in `T[e]` after `e`, so it is `Conditional` where `e` throws or exits. A
+//! name scanned after a `throw` or an `exit` is not recorded. `unset(T)` is scanned for these names alone.
+//!
 //! [`string_context_sites`]: crate::lower_stmt
 //! [`scan_string_contexts`]: crate::lower_stmt::scan_string_contexts
 
 use mago_span::HasSpan;
 use mago_syntax::cst::{
-    Access, ArgumentList, ArrayElement, AssignmentOperator, BinaryOperator, Call, Construct,
-    Expression, Node, PartialArgument, PartialArgumentList, Statement, StaticItem,
-    UnaryPrefixOperator, Variable,
+    Access, ArgumentList, ArrayElement, AssignmentOperator, BinaryOperator, Call,
+    ClassLikeMemberSelector, Construct, Expression, Node, PartialArgument, PartialArgumentList,
+    Statement, StaticItem, UnaryPrefixOperator, Variable,
 };
 
 use crate::ast::{
-    ArgValue, CallExpr, Callee, Carrier, Key, Place, ReadKind, ReadPosition, ReadSet, Span,
-    StmtKind,
+    ArgValue, CallExpr, Callee, Carrier, DynName, Key, NameNeeds, NamePosition, Place, ReadKind,
+    ReadPosition, ReadSet, Span, StmtKind,
 };
 use crate::lower_expr::{
     class_const_name, destructure_reads, first_class_function_ref, lower_arg_value,
@@ -131,6 +141,12 @@ pub(crate) fn read_positions_of(s: &Statement<'_>, kind: &StmtKind) -> Option<Bo
                 if let StaticItem::Concrete(c) = item {
                     scan.plain(c.value);
                 }
+            }
+        }
+        Statement::Unset(u) => {
+            scan.names_only = true;
+            for v in u.values.iter() {
+                scan.expr(v, Ctx::default(), &Local::IssetLike);
             }
         }
         _ => {}
@@ -281,7 +297,7 @@ enum Operand<'a, 'arena> {
     /// The callee expression of `f(...)`, or the class of `new C(...)`.
     Callee(&'a Expression<'arena>),
     /// The object or class expression and the selector of a method or static call.
-    Member(&'a Expression<'arena>, &'a mago_syntax::cst::ClassLikeMemberSelector<'arena>),
+    Member(&'a Expression<'arena>, &'a ClassLikeMemberSelector<'arena>),
 }
 
 struct Scan {
@@ -292,6 +308,8 @@ struct Scan {
     own: Vec<Span>,
     /// What becomes [`ReadSet::own`].
     own_members: Vec<Span>,
+    /// Record the computed names alone ([`ReadKind::DynName`]): the operands of `unset`.
+    names_only: bool,
     /// A `throw` or an `exit` PHP certainly evaluates has been scanned, so nothing after it
     /// in the statement runs.
     left: bool,
@@ -300,7 +318,8 @@ struct Scan {
 impl Scan {
     fn of(kind: &StmtKind) -> Self {
         let own = kind.own_calls().iter().map(|c| c.span).collect();
-        Scan { out: Vec::new(), calls: Vec::new(), own, own_members: Vec::new(), left: false }
+        let (out, calls, own_members) = (Vec::new(), Vec::new(), Vec::new());
+        Scan { out, calls, own, own_members, names_only: false, left: false }
     }
 
     fn finish(mut self) -> Option<Box<ReadSet>> {
@@ -315,6 +334,7 @@ impl Scan {
     /// dynamic callee that keeps no receiver).
     fn keep_call(&mut self, call: Option<CallExpr>) {
         if let Some(call) = call
+            && !self.names_only
             && (call.receiver != Callee::Dynamic || call.receiver_call.is_some())
         {
             self.calls.push(call);
@@ -323,7 +343,9 @@ impl Scan {
 
     /// Record a position unless its carrier resolved to `None` (not judged by anyone).
     fn push(&mut self, kind: ReadKind, span: Span, carrier: Option<Carrier>) {
-        if let Some(carrier) = carrier {
+        if let Some(carrier) = carrier
+            && (!self.names_only || matches!(kind, ReadKind::DynName(_)))
+        {
             // Only where `Conditional` claims less of every kind of read. It claims that a
             // call's callee exists, which the other carriers do not.
             let carrier = match carrier {
@@ -331,6 +353,55 @@ impl Scan {
                 _ => carrier,
             };
             self.out.push(ReadPosition { span, carrier, kind });
+        }
+    }
+
+    /// Record the computed name `selector` spells, evaluated under `ctx`.
+    fn member_name(
+        &mut self,
+        selector: &ClassLikeMemberSelector<'_>,
+        position: NamePosition,
+        needs: impl FnOnce() -> NameNeeds,
+        ctx: Ctx,
+    ) {
+        let (name, span) = match selector {
+            ClassLikeMemberSelector::Variable(v) => (variable_value(v), v.span()),
+            ClassLikeMemberSelector::Expression(e) => {
+                (lower_arg_value(e.expression), e.expression.span())
+            }
+            ClassLikeMemberSelector::Identifier(_) | ClassLikeMemberSelector::Missing(_) => return,
+        };
+        self.name(name, to_span(span), position, needs, ctx);
+    }
+
+    fn name(
+        &mut self,
+        name: ArgValue,
+        span: Span,
+        position: NamePosition,
+        needs: impl FnOnce() -> NameNeeds,
+        ctx: Ctx,
+    ) {
+        // A string is any name's own type, an unspelled value proves nothing, and a name after
+        // a `throw` or an `exit` is never read.
+        if self.left || matches!(name, ArgValue::Other | ArgValue::Str(_)) {
+            return;
+        }
+        let kind = ReadKind::DynName(Box::new(DynName { name, position, needs: needs() }));
+        self.push(kind, span, resolve(Local::Plain, ctx, false));
+    }
+
+    /// PHP reads the property and variable names of a target after the value it is given,
+    /// and those of an access's base after the index: `names` are never read where what was
+    /// scanned since certainly leaves (`left` is the flag before them). A method's is read
+    /// as the call is made, before either.
+    fn read_after(&mut self, names: std::ops::Range<usize>, left: bool) {
+        if self.left && !left {
+            for p in &mut self.out[names] {
+                if matches!(&p.kind, ReadKind::DynName(n) if n.position != NamePosition::Method) {
+                    p.carrier = Carrier::Conditional;
+                }
+            }
         }
     }
 
@@ -404,6 +475,16 @@ impl Scan {
                 self.operator(node, ctx);
             }
             Node::UnaryPrefix(_) | Node::UnaryPostfix(_) => self.unary(node, ctx),
+            Node::NestedVariable(v) => {
+                let (name, span) = (variable_value(v.variable), to_span(v.variable.span()));
+                self.name(name, span, NamePosition::Variable, || NameNeeds::Nothing, ctx);
+                self.descend(node, ctx, &Local::Plain);
+            }
+            Node::IndirectVariable(v) => {
+                let (name, span) = (lower_arg_value(v.expression), to_span(v.expression.span()));
+                self.name(name, span, NamePosition::Variable, || NameNeeds::Nothing, ctx);
+                self.descend(node, ctx, &Local::Plain);
+            }
             // `isset(a, b)` stops at the first operand that is not set.
             Node::IssetConstruct(i) => {
                 for (n, v) in i.values.iter().enumerate() {
@@ -450,8 +531,11 @@ impl Scan {
                     let kind = ReadKind::Offset(Box::new((place_of(aa.array), key_of(aa.index))));
                     self.push(kind, to_span(aa.span()), Some(carrier));
                 }
+                let (from, left) = (self.out.len(), self.left);
                 self.base(aa.array, ctx, local);
+                let to = self.out.len();
                 self.expr(aa.index, inner, &Local::Plain);
+                self.read_after(from..to, left);
             }
             Node::PropertyAccess(pa) => {
                 let inner = past_nullsafe(pa.object, ctx);
@@ -461,12 +545,26 @@ impl Scan {
                     let span = to_span(pa.span());
                     self.push(ReadKind::Prop(Box::new(names)), span, Some(carrier));
                 }
+                let needs = || match local {
+                    Local::IssetLike => NameNeeds::Object(lower_arg_value(pa.object)),
+                    _ => NameNeeds::Nothing,
+                };
+                let (from, left) = (self.out.len(), self.left);
                 self.base(pa.object, ctx, local);
+                self.member_name(&pa.property, NamePosition::Property, needs, inner);
+                let to = self.out.len();
                 self.descend(&Node::ClassLikeMemberSelector(&pa.property), inner, &Local::Plain);
+                self.read_after(from..to, left);
             }
             // The member of a `?->` is itself evaluated only for a non-null receiver.
             Node::NullSafePropertyAccess(pa) => {
+                let needs = || match local {
+                    Local::IssetLike => NameNeeds::Object(lower_arg_value(pa.object)),
+                    _ => NameNeeds::NonNull(lower_arg_value(pa.object)),
+                };
+                let named = past_nullsafe(pa.object, ctx);
                 self.base(pa.object, ctx, local);
+                self.member_name(&pa.property, NamePosition::Property, needs, named);
                 let inner = ctx.conditional();
                 self.descend(&Node::ClassLikeMemberSelector(&pa.property), inner, &Local::Plain);
             }
@@ -526,7 +624,14 @@ impl Scan {
             Operand::Callee(Expression::Identifier(_)) => {}
             Operand::Callee(e) => self.expr(e, ctx, &Local::Plain),
             Operand::Member(object, selector) => {
+                let needs = || match node {
+                    Node::NullSafeMethodCall(_) => NameNeeds::NonNull(lower_arg_value(object)),
+                    Node::StaticMethodCall(_) => NameNeeds::Class(trace_static_class(object)),
+                    _ => NameNeeds::Nothing,
+                };
+                let named = past_nullsafe(object, ctx);
                 self.expr(object, ctx, &Local::Plain);
+                self.member_name(selector, NamePosition::Method, needs, named);
                 self.descend(&Node::ClassLikeMemberSelector(selector), inner, &Local::Plain);
             }
         }
@@ -577,6 +682,19 @@ impl Scan {
     /// checks at creation. A partial application with placeholders is not one: a named
     /// function's is the position [`ReadKind::CallPartial`], any other is only descended.
     fn first_class_callable(&mut self, node: &Node<'_, '_>, ctx: Ctx) {
+        match node {
+            Node::MethodPartialApplication(mpa) => {
+                let named = past_nullsafe(mpa.object, ctx);
+                let needs = || NameNeeds::Nothing;
+                self.member_name(&mpa.method, NamePosition::Method, needs, named);
+            }
+            Node::StaticMethodPartialApplication(spa) => {
+                let named = past_nullsafe(spa.class, ctx);
+                let needs = || NameNeeds::Class(trace_static_class(spa.class));
+                self.member_name(&spa.method, NamePosition::Method, needs, named);
+            }
+            _ => {}
+        }
         let (span, object, selector) = match node {
             Node::FunctionPartialApplication(fpa)
                 if fpa.argument_list.is_first_class_callable() =>
@@ -653,8 +771,11 @@ impl Scan {
                     AssignmentOperator::Coalesce(_) => (Local::IssetLike, ctx.conditional()),
                     _ => (Local::CompoundRead, ctx),
                 };
+                let (from, left) = (self.out.len(), self.left);
                 self.target(a.lhs, ctx, &local);
+                let to = self.out.len();
                 self.expr(a.rhs, rhs_ctx, &plain);
+                self.read_after(from..to, left);
             }
             _ => {}
         }
@@ -700,6 +821,15 @@ impl Scan {
             Node::UnaryPostfix(u) => self.expr(u.operand, ctx, &Local::CompoundRead),
             _ => {}
         }
+    }
+}
+
+/// The value of a computed name that is a bare variable. Another variable-variable is not a
+/// value spelled here.
+fn variable_value(v: &Variable<'_>) -> ArgValue {
+    match v {
+        Variable::Direct(dv) => ArgValue::Var(strip_dollar(bytes_to_string(dv.name))),
+        _ => ArgValue::Other,
     }
 }
 

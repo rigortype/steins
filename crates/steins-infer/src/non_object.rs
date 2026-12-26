@@ -131,7 +131,7 @@ fn definite_non_object_type(fact: &Fact) -> Option<&'static str> {
 /// <type>` messages. Witnessed at PHP 8.5.9: a bool receiver renders as `true` /
 /// `false` there rather than `bool`, but this is the *type* name the finding's
 /// sentence reports, so the base name is what both callers want.
-fn val_type_name(v: &Val) -> &'static str {
+pub(crate) fn val_type_name(v: &Val) -> &'static str {
     match v {
         Val::Int(_) => "int",
         Val::Float(_) => "float",
@@ -143,7 +143,7 @@ fn val_type_name(v: &Val) -> &'static str {
 }
 
 /// The PHP type name of a scalar base.
-fn base_type_name(base: Base) -> &'static str {
+pub(crate) fn base_type_name(base: Base) -> &'static str {
     match base {
         Base::Int => "int",
         Base::Float => "float",

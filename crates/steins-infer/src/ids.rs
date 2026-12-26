@@ -664,6 +664,17 @@ pub const PREG_INVALID_PATTERN_ID: &str = "preg.invalid-pattern";
 /// (witnessed: `$x = 1; $x?->m();`).
 pub const CALL_ON_NON_OBJECT_ID: &str = "call.on-non-object";
 
+/// The registry id for a **computed method name that is provably no string** (issue #1190,
+/// D26): `$o->{$n}()`, `$o?->{$n}()`, `$o->{$n}(...)`, `C::{$n}()`. PHP throws `Error:
+/// Method name must be a string` for every other value, a `Stringable` and a class with
+/// `__call` included, before it evaluates the arguments and before it looks at the receiver
+/// (witnessed at PHP 8.6.1). Proof layer, default floor.
+///
+/// Its own id because the rule is no string conversion: `(string)` accepts what this
+/// refuses. A computed *property* name is converted, and is
+/// [`STRING_NON_STRINGABLE_ID`]'s and [`STRING_ARRAY_CONVERSION_ID`]'s.
+pub const CALL_NON_STRING_METHOD_NAME_ID: &str = "call.non-string-method-name";
+
 /// The registry id for a property fetch on a receiver proven to be a **non-object,
 /// non-null** value (ADR-0078, issue #190): `$x = 1; $y = $x->p;` raises
 /// `Warning: Attempt to read property "p" on int` and evaluates to `null`
@@ -1283,6 +1294,7 @@ pub const ALL_EMITTABLE_IDS: &[&str] = &[
     PREG_INVALID_PATTERN_ID,
     // non-object receivers (ADR-0078, issue #190)
     CALL_ON_NON_OBJECT_ID,
+    CALL_NON_STRING_METHOD_NAME_ID,
     PROPERTY_ON_NON_OBJECT_ID,
     // end non-object receivers (ADR-0078, issue #190)
     // foreach subject (ADR-0078, issue #192)

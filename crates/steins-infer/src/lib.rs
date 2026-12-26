@@ -53,6 +53,7 @@ mod dispatch;
 mod piped;
 mod docblock_hygiene;
 mod dump;
+mod dynamic_name;
 mod early_binding;
 pub mod effects;
 mod enum_case_guard;
