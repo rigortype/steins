@@ -219,6 +219,12 @@ row!(
 row!(error_control_operand_is_silent, "echo @nope_fn();", []);
 row!(error_control_statement_is_silent, "@nope_fn();", []);
 row!(error_control_over_an_argument_is_silent, "echo @strlen(nope_fn());", []);
+row!(error_control_over_what_an_exit_leaves_is_silent, "return @[exit(0), nope_fn()];", []);
+row!(error_control_over_what_a_throw_leaves_is_silent, "return @[throw new Exception(), nope_fn()];", []);
+row!(error_control_over_an_isset_list_is_silent, "return @isset($q, $a[nope_fn()]);", []);
+row!(error_control_over_a_short_circuit_is_silent, "return @($q && nope_fn());", []);
+row!(error_control_in_an_arm_is_silent, "return $q ? @nope_fn(...) : 1;", []);
+row!(an_exit_leaves_the_value_families_silent, "$k = null; return [exit(0), $k->m()];", []);
 
 // ---- Stale entry facts: a name the statement may rebind is not read ----
 

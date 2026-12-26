@@ -618,3 +618,56 @@ fn print_lowers_like_echo() {
         .expect("the function's scope");
     assert!(matches!(&f.stmts[0].kind, steins_syntax::StmtKind::Echo(calls) if calls.len() == 1));
 }
+
+/// Every combination of an arm, an `@` and an operand that leaves. For a call `@` claims
+/// least, for every other read the arm does.
+#[test]
+fn an_arm_an_at_and_an_exit_combine() {
+    for (read, plain) in [("f()", "plain"), ("$a['k']", "plain"), ("$o->p", "plain"), ("f(...)", "fcc"), ("C::Q", "plain")] {
+        let call = read.starts_with("f(");
+        for (cond, at, left) in (0..8).map(|n| (n & 1 != 0, n & 2 != 0, n & 4 != 0)) {
+            let mut e = read.to_owned();
+            if cond { e = format!("($x && {e})"); }
+            if at { e = format!("@{e}"); }
+            if left { e = format!("exit(0), {e}"); }
+            let want = match (cond || left, at) {
+                (_, true) if call || !cond => "suppressed",
+                (true, _) => "cond",
+                _ => plain,
+            };
+            let got = reads(&format!("return [{e}];")).pop().unwrap();
+            let want = if read == "f(...)" && want != "fcc" { format!("fcc,{want}") } else { want.to_owned() };
+            assert_eq!(got, format!("{read} [{want}]"), "{e}");
+        }
+    }
+    assert_eq!(reads("return @isset($a, $o[f()]);"), ["f() [suppressed]"]);
+}
+
+/// `isset(a, b)` stops at the first operand that is not set, and nothing after a `throw` or
+/// an `exit` that is certainly evaluated runs.
+#[test]
+fn an_operand_php_may_not_reach_is_conditional() {
+    assert_eq!(reads("return isset($a[f()], $a[g()]);"), ["f() [plain]", "g() [cond]"]);
+    assert_eq!(reads("return [f(), throw $x, g()];"), ["f() [plain]", "g() [cond]"]);
+    assert_eq!(reads("return [exit(f()), g()];"), ["f() [plain]", "g() [cond]"]);
+    assert_eq!(reads("return [$a ?: throw $x, g()];"), ["g() [plain]"]);
+    assert_eq!(reads("$a[f()] = throw $x;"), ["f() [plain]"]);
+    // One row a carrier: only the two that claim more than `Conditional` move.
+    for (read, before, after) in [
+        ("f()", "plain", "cond"),
+        ("$a['k']", "plain", "cond"),
+        ("strlen($a['k'])", "arg(strlen,0)", "cond"),
+        ("($x && f())", "cond", "cond"),
+        ("@f()", "suppressed", "suppressed"),
+        ("@$a['k']", "suppressed", "suppressed"),
+        ("(C::B ?? 1)", "isset", "isset"),
+        ("$a['k']++", "compound", "compound"),
+    ] {
+        let last = |body: String| reads(&body).pop().unwrap();
+        let ends = |s: &str, carrier: &str| s.ends_with(&format!(" [{carrier}]"));
+        let alone = last(format!("return [{read}];"));
+        assert!(ends(&alone, before), "{alone}");
+        let left = last(format!("return [exit(0), {read}];"));
+        assert!(ends(&left, after), "{left}");
+    }
+}
