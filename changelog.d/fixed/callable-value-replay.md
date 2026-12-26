@@ -1,0 +1,2 @@
+- **A warm run no longer replays a file past an edit of what a callable value names.** A file whose only mention of a function or class was `f(...)`, `Repo::class` or a string such as `'f'`, `'Repo::find'` or `['Repo', 'find']` had no edge to the file declaring it, so an edit there could leave a stale finding. A name built from several strings still has none.
+  - An edit of a file declaring a class now also walks again each file that names it as `Repo::class` or in a string.

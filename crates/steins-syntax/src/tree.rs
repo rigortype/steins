@@ -3,10 +3,13 @@
 //! the CST to the private lowering modules. [`Lowered`] is the file-wide walk's
 //! hand-off into `parse`.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use mago_span::HasSpan;
-use mago_syntax::cst::{Access, ArrayElement, Expression, Node, Program, Statement};
+use mago_syntax::cst::{
+    Access, ArrayElement, Expression, LiteralString, Node, Program, Statement,
+};
 
 use crate::ast::{
     AnonClassEdge, ArrayLiteralSite, CallExpr, ClassAliasEdge, ClassDecl, Comment, DynamismKind,
@@ -87,6 +90,10 @@ pub struct SourceTree {
     hard_class_refs: Vec<NameRef>,
     /// See [`Self::callable_class_refs`].
     callable_class_refs: Vec<NameRef>,
+    /// See [`Self::function_value_refs`].
+    function_value_refs: Vec<NameRef>,
+    /// See [`Self::name_strings`].
+    name_strings: Vec<String>,
     // member absence (ADR-0078, issue #197)
     /// Every property name written anywhere in this file, and whether any write
     /// went through a computed name. See [`SourceTree::property_write_names`].
@@ -361,6 +368,8 @@ impl SourceTree {
             operand_sites,
             hard_class_refs: lowered.hard_class_refs,
             callable_class_refs: lowered.callable_class_refs,
+            function_value_refs: lowered.function_value_refs,
+            name_strings: lowered.name_strings.into_iter().collect(),
             // member absence (ADR-0078, issue #197)
             property_writes: lowered.property_writes,
             // end member absence (ADR-0078, issue #197)
@@ -474,12 +483,27 @@ impl SourceTree {
     }
 
     /// The classes named by a static method taken as a value, `C::m(...)` or a partial
-    /// application `C::m(?)`, a pipe's right operand included. What the file reads of them,
-    /// as for [`Self::hard_class_refs`], which does not list them: taking the callable is
-    /// no `class.undefined` position.
+    /// application `C::m(?)`, a pipe's right operand included, or by `C::class`, which names
+    /// the class of a callable array. What the file reads of them, as for
+    /// [`Self::hard_class_refs`], which does not list them: neither is a `class.undefined`
+    /// position.
     #[must_use]
     pub fn callable_class_refs(&self) -> &[NameRef] {
         &self.callable_class_refs
+    }
+
+    /// The functions taken as a value, `f(...)`. A partial application's are in
+    /// [`Self::partial_function_refs`].
+    #[must_use]
+    pub fn function_value_refs(&self) -> &[NameRef] {
+        &self.function_value_refs
+    }
+
+    /// The name each string literal of the file could be a callable by, once: `f` of `'f'`,
+    /// and the class of `'C::m'` and of `['C', 'm']`. PHP reads one as fully qualified.
+    #[must_use]
+    pub fn name_strings(&self) -> &[String] {
+        &self.name_strings
     }
 
     /// Every global constant declaration the file makes (ADR-0078, issue #198): `const FOO`
@@ -940,6 +964,10 @@ pub(crate) struct Lowered {
     pub(crate) hard_class_refs: Vec<NameRef>,
     /// See [`SourceTree::callable_class_refs`].
     pub(crate) callable_class_refs: Vec<NameRef>,
+    /// See [`SourceTree::function_value_refs`].
+    pub(crate) function_value_refs: Vec<NameRef>,
+    /// See [`SourceTree::name_strings`].
+    pub(crate) name_strings: BTreeSet<String>,
     // member absence (ADR-0078, issue #197)
     pub(crate) property_writes: PropertyWrites,
     // end member absence (ADR-0078, issue #197)
@@ -963,6 +991,25 @@ pub(crate) struct PropertyWrites {
     /// `true` when the file writes a property through a runtime-computed name (`$o->$n = …`).
     /// Such a write can create any name, so one anywhere takes the whole id off the surface.
     pub(crate) dynamic: bool,
+}
+
+impl Lowered {
+    /// Record the name a string literal spells, if it spells one ([`SourceTree::name_strings`]).
+    pub(crate) fn push_name_string(&mut self, ls: &LiteralString<'_>) {
+        let Some(bytes) = ls.value else { return };
+        let bytes = bytes.strip_prefix(b"\\").unwrap_or(bytes);
+        let end = bytes.windows(2).position(|w| w == b"::").unwrap_or(bytes.len());
+        let name = &bytes[..end];
+        let part = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'\\') || *b >= 0x80;
+        if name.is_empty() || name[0].is_ascii_digit() || !name.iter().all(part) {
+            return;
+        }
+        if let Ok(name) = std::str::from_utf8(name)
+            && !self.name_strings.contains(name)
+        {
+            self.name_strings.insert(name.to_owned());
+        }
+    }
 }
 
 impl PropertyWrites {

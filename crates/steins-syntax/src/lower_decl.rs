@@ -168,8 +168,10 @@ pub(crate) fn walk(
         // (`'f'(?)`, `'f'(...)`) names a function as a string callable does: fully
         // qualified, whatever the file imports.
         Node::FunctionPartialApplication(fpa) => match fpa.function.unparenthesized() {
-            Expression::Identifier(id) if !fpa.argument_list.is_first_class_callable() => {
-                out.partial_function_refs.push(name_ref(id));
+            Expression::Identifier(id) => {
+                let partial = !fpa.argument_list.is_first_class_callable();
+                let refs = if partial { &mut out.partial_function_refs } else { &mut out.function_value_refs };
+                refs.push(name_ref(id));
             }
             Expression::Literal(Literal::String(ls)) => {
                 if let Some(raw) = utf8_loss::restore_literal(ls)
@@ -235,6 +237,7 @@ pub(crate) fn walk(
                 out.hard_class_refs.push(r);
             }
         }
+        Node::LiteralString(ls) => out.push_name_string(ls),
         // The callee of a static first-class callable or partial application: read, but no
         // hard reference.
         Node::StaticMethodPartialApplication(spa) => {
@@ -246,10 +249,10 @@ pub(crate) fn walk(
             // `X::class` is a plain string since PHP 8.0 — never a hard-error site.
             let is_class_const =
                 class_const_name(&cc.constant).is_some_and(|n| n.eq_ignore_ascii_case("class"));
-            if !is_class_const
-                && let Some(StaticClass::Named(r)) = trace_static_class(cc.class)
-            {
-                out.hard_class_refs.push(r);
+            if let Some(StaticClass::Named(r)) = trace_static_class(cc.class) {
+                let refs =
+                    if is_class_const { &mut out.callable_class_refs } else { &mut out.hard_class_refs };
+                refs.push(r);
             }
         }
         Node::StaticPropertyAccess(sp) => {

@@ -164,7 +164,9 @@
 //!
 //! `footprint(F)` is a projection of F's loaded trace IR — never a walk, and no
 //! new persistence: statically-named function references, `hard_class_refs`,
-//! `callable_class_refs` (the `C` of `C::m(...)`),
+//! `callable_class_refs` (the `C` of `C::m(...)` and `C::class`), the functions
+//! taken as a value (`f(...)`, `f(1, ?)`), the names a string literal spells
+//! (`'f'`, the `C` of `'C::m'` and `['C', 'm']`: such a value can be called),
 //! `const_refs`, the `class_alias` ends, and the **type expressions** of F's
 //! comments. Names are normalized the way the index keys them, and every
 //! spelling a resolution *could* take is emitted, not just the one it takes
@@ -172,8 +174,8 @@
 //! and both candidates go in, because a definition appearing at either is a
 //! resolution that moved.
 //!
-//! **Not emitted**: a function named as a value, `f(...)`, `f(1, ?)` or a string
-//! that is called. A file whose only mention of `f` is one of these has no edge to it.
+//! **Not emitted**: a name no one literal spells, as in `'Ns\\' . 'f'`. A file that calls
+//! it and mentions it in no other way has no edge to it.
 //!
 //! **No `m:` key at all** (issue #513). A method name is not a delta key — a
 //! shard carries no method table, by `PackageShard`'s own documented design —
@@ -858,6 +860,16 @@ fn footprint(tree: &SourceTree, sink: &mut dyn FnMut(&str)) {
     // `X::m(...)` names its class as `X::m()` does and is no hard reference.
     for r in tree.hard_class_refs().iter().chain(tree.callable_class_refs()) {
         emit("c:", &tree.resolve_class_fqn(r).to_ascii_lowercase(), sink);
+    }
+    for r in tree.function_value_refs().iter().chain(tree.partial_function_refs()) {
+        for candidate in function_candidates(tree, r) {
+            emit("f:", &candidate, sink);
+        }
+    }
+    for name in tree.name_strings() {
+        let name = name.to_ascii_lowercase();
+        emit("c:", &name, sink);
+        emit("f:", &name, sink);
     }
     // A literal `class_alias('target', 'alias')` names both ends in string
     // arguments, which no `NameRef` list carries. The aliasing file depends on
