@@ -181,21 +181,21 @@ its `Config + active surface` section:
 ```
 $ steins doctor --no-php .
   active profile: `default` (from built-in default)
-  surface: layers [mechanics, proof], 52 checked id(s)
+  surface: layers [mechanics, proof], 53 checked id(s)
 ```
 
 | Profile | Base | What it adds | Checked ids |
 | --- | --- | --- | --- |
-| `default` | — | — | 52 |
-| `throws-direct` | `default` | `throw.undeclared`, direct escapes only | 53 |
-| `contracts` | `default` | the contract layer, except the strict and pedantic rungs | 71 |
-| `strict` | `contracts` | the some-paths-only claims — `offset.maybe-missing`, `variable.maybe-undefined`, `property.maybe-undefined`, `type.return-maybe-missing`, `type.maybe-argument-mismatch`, `phpdoc.maybe-argument-mismatch`, `type.maybe-return-mismatch`, `phpdoc.maybe-return-mismatch`, `effect.maybe-envelope-exceeded`, `throw.maybe-undeclared` | 81 |
-| `pedantic` | `contracts` | the house-style asks — `untyped.class-constant` | 72 |
+| `default` | — | — | 53 |
+| `throws-direct` | `default` | `throw.undeclared`, direct escapes only | 54 |
+| `contracts` | `default` | the contract layer, except the strict and pedantic rungs | 72 |
+| `strict` | `contracts` | the some-paths-only claims — `offset.maybe-missing`, `variable.maybe-undefined`, `property.maybe-undefined`, `type.return-maybe-missing`, `type.maybe-argument-mismatch`, `phpdoc.maybe-argument-mismatch`, `type.maybe-return-mismatch`, `phpdoc.maybe-return-mismatch`, `effect.maybe-envelope-exceeded`, `throw.maybe-undeclared` | 82 |
+| `pedantic` | `contracts` | the house-style asks — `untyped.class-constant` | 73 |
 
 Only the `default` / `contracts` / `strict` rows nest. `throws-direct` and
 `pedantic` branch off their base, so neither contains nor is contained by
-`strict` — 72 and 81 are not steps on one scale, they are two different
-supersets of the same 71.
+`strict` — 73 and 82 are not steps on one scale, they are two different
+supersets of the same 72.
 
 `boundary` is a reserved name (ADR-0050 §5, deferred to ADR-0042). Selecting
 it or defining `[profile.boundary]` is a config error until its design lands.
