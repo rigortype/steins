@@ -4636,7 +4636,9 @@ pub enum Key {
 /// A read can sit under several constructs at once (`@f($a['k'] && $b['j'])`). The lowering
 /// keeps the **weakest claim** any of them makes, in this order: write (not recorded, see
 /// below), [`Self::IssetLike`], [`Self::Conditional`], [`Self::Suppressed`],
-/// [`Self::CompoundRead`], [`Self::Argument`], then [`Self::Plain`]. It is the order a
+/// [`Self::CompoundRead`], [`Self::Argument`], then [`Self::Plain`]. For a call
+/// [`Self::Suppressed`] comes before [`Self::Conditional`], which claims that the callee
+/// exists. It is the order a
 /// consumer that declines on doubt wants: each variant before [`Self::Plain`] is a reason
 /// for a value-dependent family to decline or fall silent. An environment-free family (an
 /// undefined function, an undeclared constant) judges in all of them except where a decided

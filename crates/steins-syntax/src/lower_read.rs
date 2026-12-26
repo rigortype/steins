@@ -60,6 +60,10 @@
 //! | `isset(T)`, `empty(T)` | offset and property levels | not recorded | silent |
 //! | | class constant | `IssetLike` | throws |
 //! | | keys inside `T` | Plain | ordinary reads |
+//! | `isset(a, b)` | `b` | `Conditional` | evaluated only when `a` is set |
+//! | `throw e`, `exit(e)` | `e` | inherited | evaluated |
+//! | | a `Plain` or `Argument` read scanned after it | `Conditional` | never evaluated |
+//! | | any other read after it | inherited, which claims no more | never evaluated |
 //! | `T ?? e`, `T ??= e` | `T` | as `isset`, silent | silent |
 //! | | `e` | `Conditional` | evaluated only when `T` is unset or null |
 //! | `a ?-> b ...` | the receiver `a` | inherited | evaluated |
@@ -72,7 +76,8 @@
 //! | | `a`, `b` | `Conditional` | one of them runs |
 //! | `c ?: b` | `c` | inherited | evaluated |
 //! | | `b` | `Conditional` | runs only when `c` is falsy |
-//! | `@e` | everything in `e` | `Suppressed` unless a weaker claim holds | warns and runs the handler |
+//! | `@e` | a call in `e` | `Suppressed`, also where it is conditional | an undefined callee throws; silent at the default floor |
+//! | | any other read in `e` | `Suppressed` unless a weaker claim holds | warns and runs the handler |
 //! | `match (s) { ... }` | `s` | inherited | evaluated first |
 //! | | the arms, conditions and bodies | not descended | bodies are statements of their own; conditions belong to the headers |
 //! | `f(...)`, `$o->m(...)`, `C::m(...)` | the callable | kind `CallRef`, folded like a call | throws at creation if missing; no call runs |
@@ -263,6 +268,14 @@ fn resolve(local: Local, ctx: Ctx, isset_recorded: bool) -> Option<Carrier> {
     })
 }
 
+/// [`resolve`] for a call, a first-class callable or a partial application. Nothing is
+/// claimed of one under `@`, but `Conditional` claims that its callee exists, so `@` is the
+/// weaker of the two here. For every other read it is the stronger: an access under `@` is
+/// judged, one that may not run is not.
+fn resolve_call(local: Local, ctx: Ctx) -> Option<Carrier> {
+    resolve(local, Ctx { conditional: ctx.conditional && !ctx.suppressed, ..ctx }, false)
+}
+
 /// What a call is made on, as far as its operands go.
 enum Operand<'a, 'arena> {
     /// The callee expression of `f(...)`, or the class of `new C(...)`.
@@ -279,12 +292,15 @@ struct Scan {
     own: Vec<Span>,
     /// What becomes [`ReadSet::own`].
     own_members: Vec<Span>,
+    /// A `throw` or an `exit` PHP certainly evaluates has been scanned, so nothing after it
+    /// in the statement runs.
+    left: bool,
 }
 
 impl Scan {
     fn of(kind: &StmtKind) -> Self {
         let own = kind.own_calls().iter().map(|c| c.span).collect();
-        Scan { out: Vec::new(), calls: Vec::new(), own, own_members: Vec::new() }
+        Scan { out: Vec::new(), calls: Vec::new(), own, own_members: Vec::new(), left: false }
     }
 
     fn finish(mut self) -> Option<Box<ReadSet>> {
@@ -308,6 +324,12 @@ impl Scan {
     /// Record a position unless its carrier resolved to `None` (not judged by anyone).
     fn push(&mut self, kind: ReadKind, span: Span, carrier: Option<Carrier>) {
         if let Some(carrier) = carrier {
+            // Only where `Conditional` claims less of every kind of read. It claims that a
+            // call's callee exists, which the other carriers do not.
+            let carrier = match carrier {
+                Carrier::Plain | Carrier::Argument { .. } if self.left => Carrier::Conditional,
+                _ => carrier,
+            };
             self.out.push(ReadPosition { span, carrier, kind });
         }
     }
@@ -382,8 +404,16 @@ impl Scan {
                 self.operator(node, ctx);
             }
             Node::UnaryPrefix(_) | Node::UnaryPostfix(_) => self.unary(node, ctx),
+            // `isset(a, b)` stops at the first operand that is not set.
             Node::IssetConstruct(i) => {
-                i.values.iter().for_each(|v| self.expr(v, ctx, &Local::IssetLike));
+                for (n, v) in i.values.iter().enumerate() {
+                    let ctx = if n == 0 { ctx } else { ctx.conditional() };
+                    self.expr(v, ctx, &Local::IssetLike);
+                }
+            }
+            Node::Throw(_) | Node::ExitConstruct(_) | Node::DieConstruct(_) => {
+                self.descend(node, ctx, &Local::Plain);
+                self.left |= !ctx.conditional;
             }
             Node::EmptyConstruct(e) => self.expr(e.value, ctx, &Local::IssetLike),
             // `T[] = e` creates `T`: its levels are fetched for write, never read.
@@ -484,7 +514,7 @@ impl Scan {
         };
         // Recorded by span alone and before its operands, so an argument can name it by index.
         let index = u32::try_from(self.out.len()).ok();
-        self.push(ReadKind::Call, to_span(span), resolve(*local, inner, false));
+        self.push(ReadKind::Call, to_span(span), resolve_call(*local, inner));
         // Only a `new` is kept: the other calls are in the tree's and the scope's lists.
         if let Node::Instantiation(inst) = node
             && !self.own.contains(&to_span(span))
@@ -569,7 +599,7 @@ impl Scan {
                     && let Some(partial) = lower_partial(fpa)
                 {
                     let kind = ReadKind::CallPartial(Box::new(partial));
-                    self.push(kind, to_span(fpa.span()), resolve(Local::Plain, ctx, false));
+                    self.push(kind, to_span(fpa.span()), resolve_call(Local::Plain, ctx));
                 }
                 return;
             }
@@ -581,7 +611,7 @@ impl Scan {
         if let Some(selector) = selector {
             self.descend(&Node::ClassLikeMemberSelector(selector), inner, &Local::Plain);
         }
-        self.push(ReadKind::CallRef, to_span(span), resolve(Local::Plain, inner, false));
+        self.push(ReadKind::CallRef, to_span(span), resolve_call(Local::Plain, inner));
         if let Node::FunctionPartialApplication(fpa) = node {
             self.keep_call(Some(first_class_function_ref(fpa.function, to_span(fpa.span()))));
         }
